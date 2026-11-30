@@ -4,13 +4,19 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const http=require('node:http');
 const root=path.resolve(__dirname,'../dist');
 const count=100000,tracks=Array.from({length:count},(_,i)=>({id:i.toString(16).padStart(32,'0'),source:'music',name:'song'+i+'.pt3',path:'ZX/deep/song'+i+'.pt3',mode:'ay',format:'pt3',size:300}));
-let lists=[{name:'Test',ids:[]}],uploads=[],activeTheme='default';const palette=Object.fromEntries('bg panel line text muted accent primary hover buttonText heroA heroB personal zx ts tracker audio'.split(' ').map(k=>[k,'#123456']));
+let duplicateMockState='idle',lists=[{name:'Test',ids:[]}],uploads=[],activeTheme='default';const palette=Object.fromEntries('bg panel line text muted accent primary hover buttonText heroA heroB personal zx ts tracker audio'.split(' ').map(k=>[k,'#123456']));
 const json=(res,x)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://localhost');
  if(u.pathname==='/api/library'||u.pathname==='/api/rescan')return json(res,tracks);
  if(u.pathname==='/api/upload'||u.pathname==='/api/import-zip'){let chunks=[];req.on('data',x=>chunks.push(x));req.on('end',()=>{uploads.push({path:u.pathname,dir:u.searchParams.get('dir'),source:u.searchParams.get('source'),body:Buffer.concat(chunks).toString()});json(res,u.pathname.endsWith('zip')?{tracks:2,archives:1,duplicates:0,skipped:0}:tracks[0])});return}
  if(u.pathname==='/api/admin/metadata'&&req.method==='PATCH'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{const {ids,fields}=JSON.parse(body),chosen=new Set(ids);for(const t of tracks)if(chosen.has(t.id))for(const [k,v] of Object.entries(fields))if(v===null)delete t[k];else t[k]=v;json(res,{updated:ids.length})});return}
+ if(u.pathname==='/api/admin/duplicates'){
+  if(req.method==='POST')duplicateMockState='running';
+  else if(req.method==='DELETE')duplicateMockState='cancelled';
+  else if(duplicateMockState==='running')duplicateMockState='done';
+  return json(res,{state:duplicateMockState,started:'2026-12-01T00:00:00Z',total:100000,candidates:2,checked:duplicateMockState==='done'?2:0,skipped:0,exact:duplicateMockState==='done'?[{label:'example-sha256',ids:[tracks[0].id,tracks[1].id],size:300}]:[],possible:duplicateMockState==='done'?[{label:'Demo author — Demo song',ids:[tracks[2].id,tracks[3].id]}]:[]})
+ }
  if(u.pathname==='/api/me')return json(res,{role:'admin',name:'test'});
  if(u.pathname==='/api/theme')return json(res,activeTheme==='default'?{id:'default'}:{id:'example',manifest:{version:1,name:'Example',dark:palette,light:{...palette,bg:'#eeeeee'},radius:2,typography:'serif',artwork:'records'}});
  if(u.pathname==='/api/admin/themes')return json(res,[{id:'default',name:'Factory'},{id:'example',name:'Example'}]);
@@ -82,6 +88,17 @@ const server=http.createServer((req,res)=>{
  assert((await page.locator('#library .track').first().textContent()).includes('Demo Author 2026'));
  await page.locator('#clearTracks').click();await page.locator('#search').fill('');
  console.log('PASS metadata editor, selected tracks and tag search');
+ await page.locator('#libraryGroupMode').selectOption('author');await page.locator('#libraryGroupSearch').fill('Demo Author');await page.locator('#libraryGroupList button[title="Demo Author 2026"]').click();await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 '));assert(await page.locator('#folderTreeBody').isHidden());
+ await page.locator('#libraryGroupClear').click();await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('100000 '));
+ await page.locator('#libraryGroupMode').selectOption('format');await page.locator('#libraryGroupList button[title="PT3"]').click();await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('100000 '));
+ await page.locator('#libraryGroupMode').selectOption('folders');assert(await page.locator('#folderTreeBody').isVisible());
+ console.log('PASS library groups, metadata lookup, filter and return to folders');
+ await page.locator('#duplicateOpen').click();await page.locator('#duplicateStart').click();await page.waitForFunction(()=>document.querySelector('#duplicateCount').textContent==='1 групп');
+ await page.locator('#duplicateGroups .catalog-row button').click();assert.equal(await page.locator('#duplicateTracks .catalog-row').count(),2);assert((await page.locator('#duplicateTracks').textContent()).includes('ZX/deep/song0.pt3'));
+ await page.locator('#duplicateMode').selectOption('possible');await page.locator('#duplicateGroups .catalog-row button').click();assert((await page.locator('#duplicateGroups').textContent()).includes('Demo author — Demo song'));assert.equal(await page.locator('#duplicateTracks .catalog-row').count(),2);
+ await page.setViewportSize({width:390,height:844});assert(await page.locator('#duplicateDialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));await page.setViewportSize({width:1440,height:900});
+ await page.locator('#duplicateClose').click();await page.locator('#duplicateDialog').waitFor({state:'hidden'});
+ console.log('PASS duplicate report, progress polling, group detail and mobile layout');
  await page.locator('#radioNav').click();await page.locator('#stationSection').waitFor({state:'visible'});await page.locator('#libraryPanel').waitFor({state:'hidden'});
  await page.goBack();await page.locator('#libraryPanel').waitFor({state:'visible'});assert(page.url().endsWith('/library'));
  await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.setViewportSize({width:1440,height:900});

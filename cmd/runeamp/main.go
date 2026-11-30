@@ -41,6 +41,8 @@ type App struct {
 	roots         map[string]*os.Root
 	mu            sync.RWMutex
 	scanMu        sync.Mutex
+	duplicateMu   sync.Mutex
+	duplicateJob  *duplicateJob
 	tracks        map[string]Track
 	db            *sql.DB
 	slots         chan struct{}
@@ -498,6 +500,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/library", a.library)
 	mux.HandleFunc("PATCH /api/admin/metadata", accounts.require("admin", a.updateMetadata))
+	mux.HandleFunc("GET /api/admin/duplicates", accounts.require("admin", a.duplicateStatus))
+	mux.HandleFunc("POST /api/admin/duplicates", accounts.require("admin", a.duplicateStart))
+	mux.HandleFunc("DELETE /api/admin/duplicates", accounts.require("admin", a.duplicateCancel))
 	mux.HandleFunc("POST /api/rescan", accounts.require("admin", a.rescan))
 	mux.HandleFunc("GET /api/media/{id}", a.media)
 	mux.HandleFunc("GET /api/stream/{id}", a.stream)
