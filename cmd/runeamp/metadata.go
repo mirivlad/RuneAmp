@@ -44,7 +44,7 @@ func extractMetadata(t Track, root *os.Root, name string) Track {
 		t.Chip = "AY/YM"
 	}
 	switch t.Format {
-	case "pt3", "ts", "xm", "it", "nsf", "spc":
+	case "pt3", "ts", "xm", "it", "nsf", "spc", "pt1", "pt2", "stc", "psc", "s3m", "mod", "mtm", "stm", "mp3", "aac", "flac", "ogg", "opus", "m4a", "wav", "ym", "vtx", "vgm", "vgz", "gbs":
 	default:
 		return t
 	}
@@ -53,27 +53,86 @@ func extractMetadata(t Track, root *os.Root, name string) Track {
 		return t
 	}
 	defer f.Close()
+	switch t.Format {
+	case "mp3", "aac":
+		extractID3(f, t.Size, &t.Metadata)
+		return t
+	case "flac":
+		extractFLAC(f, t.Size, &t.Metadata)
+		return t
+	case "ogg", "opus":
+		extractOgg(f, t.Size, &t.Metadata)
+		return t
+	case "m4a":
+		extractMP4(f, t.Size, &t.Metadata)
+		return t
+	case "wav":
+		extractRIFF(f, t.Size, &t.Metadata)
+		return t
+	case "ym", "vtx":
+		extractRegisters(f, t.Size, t.Format, &t.Metadata)
+		return t
+	case "vgm":
+		extractVGM(f, t.Size, &t.Metadata)
+		return t
+	case "vgz":
+		extractVGZ(f, &t.Metadata)
+		return t
+	case "mod":
+		var sig [4]byte
+		if _, e := f.ReadAt(sig[:], 1080); e == nil && (string(sig[:]) == "M.K." || string(sig[:]) == "M!K!" || string(sig[:]) == "4CHN" || string(sig[:]) == "6CHN" || string(sig[:]) == "8CHN" || string(sig[:]) == "FLT4" || string(sig[:]) == "FLT8") {
+			var title [20]byte
+			if _, e = f.ReadAt(title[:], 0); e == nil {
+				t.Title = legacyTag(title[:])
+			}
+		}
+		return t
+	}
 	b := make([]byte, 256)
 	n, _ := io.ReadFull(f, b)
 	b = b[:n]
 	switch {
 	case (t.Format == "pt3" || t.Format == "ts") && len(b) >= 203 &&
 		(bytes.HasPrefix(b, []byte("ProTracker 3.")) || bytes.HasPrefix(b, []byte("Vortex Tracker"))) && bytes.EqualFold(b[62:66], []byte(" by ")):
-		t.Title = metadataText(b[30:62])
-		t.Author = metadataText(b[66:98])
+		t.Title = legacyTag(b[30:62])
+		t.Author = legacyTag(b[66:98])
+	case t.Format == "pt1" && len(b) >= 99 && b[0] > 0 && b[1] > 0 && b[2] < b[1]:
+		t.Title = legacyTag(b[69:99])
+	case t.Format == "pt2" && len(b) >= 131 && b[0] > 0 && b[1] > 0 && b[2] < b[1]:
+		t.Title = legacyTag(b[101:131])
+	case t.Format == "stc" && len(b) >= 27 && b[0] > 0:
+		t.Title = legacyTag(b[7:25])
+	case t.Format == "psc" && len(b) >= 140 && bytes.HasPrefix(b, []byte("PSC")):
+		t.Title = legacyTag(b[:69])
+	case t.Format == "s3m" && len(b) >= 48 && string(b[44:48]) == "SCRM":
+		t.Title = legacyTag(b[:28])
+	case t.Format == "mtm" && len(b) >= 24 && string(b[:3]) == "MTM":
+		t.Title = legacyTag(b[4:24])
+	case t.Format == "stm" && len(b) >= 29 && (string(b[20:28]) == "!Scream!" || string(b[20:28]) == "BMOD2STM"):
+		t.Title = legacyTag(b[:20])
 	case t.Format == "xm" && len(b) >= 60 && bytes.HasPrefix(b, []byte("Extended Module: ")) && b[37] == 0x1a:
-		t.Title = metadataText(b[17:37])
+		t.Title = legacyTag(b[17:37])
 	case t.Format == "it" && len(b) >= 30 && bytes.HasPrefix(b, []byte("IMPM")):
-		t.Title = metadataText(b[4:30])
+		t.Title = legacyTag(b[4:30])
+	case t.Format == "gbs" && len(b) >= 112 && string(b[:3]) == "GBS" && b[3] == 1:
+		t.Title = legacyTag(b[16:48])
+		t.Author = legacyTag(b[48:80])
+		t.Platform = "Game Boy"
+		t.Chip = "Game Boy APU"
 	case t.Format == "nsf" && len(b) >= 128 && bytes.HasPrefix(b, []byte("NESM\x1a")):
-		t.Title = metadataText(b[14:46])
-		t.Author = metadataText(b[46:78])
+		t.Title = legacyTag(b[14:46])
+		t.Author = legacyTag(b[46:78])
 		t.Platform = "NES"
 		if b[123] == 0 {
 			t.Chip = "NES APU"
 		}
 	case t.Format == "spc" && len(b) >= 256 && bytes.HasPrefix(b, []byte("SNES-SPC700 Sound File Data")) && b[35] == 0x1a:
-		t.Title = metadataText(b[46:78])
+		if b[35] == 0x1a {
+			t.Title = legacyTag(b[46:78])
+			if len(b) >= 209 && b[160] == '/' && b[163] == '/' {
+				t.Author = legacyTag(b[177:209])
+			}
+		}
 		t.Platform = "SNES"
 		t.Chip = "SPC700"
 	}

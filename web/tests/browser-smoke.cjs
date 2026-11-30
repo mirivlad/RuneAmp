@@ -123,6 +123,19 @@ const server=http.createServer((req,res)=>{
   console.log('PASS browser: Winamp title jump opens collapsed queue and selects current track');
  }
  assert.deepEqual(errors,[]);console.log('PASS browser: locate shuffled track 54321 in a 100000-track queue');
+ // Regression: a browser with no audio output must stop rather than hang forever or skip the queue.
+ const blocked=await browser.newPage();
+ try{
+  await blocked.addInitScript(()=>{const Native=window.AudioContext;window.AudioContext=class extends Native{get state(){return 'suspended'}resume(){return new Promise(()=>{})}}});
+  await blocked.goto(url);
+  await blocked.waitForFunction(()=>document.querySelector('#libcount').textContent.includes('100000'));
+  await blocked.locator('#radioAll').click();
+  await blocked.waitForFunction(()=>document.querySelector('#status').textContent==='Звук недоступен',null,{timeout:15000});
+  assert.equal(await blocked.locator('#stop').isDisabled(),true);
+  assert((await blocked.locator('#playerNotice').textContent()).includes('Проверьте устройство вывода'));
+  console.log('PASS stalled audio context stops with retry guidance');
+ }finally{await blocked.close()}
+
  if(process.env.TS_COLLECTION){
   const dir=process.env.TS_COLLECTION,files=fs.readdirSync(dir,{recursive:true,encoding:'utf8'}).filter(n=>/\.pt3$/i.test(n)).map(n=>path.join(dir,n));
   const packed=files.find(f=>fs.readFileSync(f).subarray(-4).toString()==='02TS');
