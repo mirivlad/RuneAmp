@@ -96,6 +96,12 @@ const server=http.createServer((req,res)=>{
  await page.locator('#miniNow').dblclick();
  await page.locator('#playerWindow').waitFor({state:'visible'});
  await locate('#now');
+ await page.locator('#wszShowSettings').click();
+ await page.locator('#shuffleProfile').selectOption('discovery');
+ assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('runeamp-pref')).shuffleProfile),'discovery');
+ await page.reload();await page.waitForFunction(()=>document.querySelector('#shuffleProfile').value==='discovery');
+ await page.locator('#miniNow').dblclick();
+ console.log('PASS smart shuffle profile setting and persistence');
  if(process.env.WSZ_FIXTURE){
   await page.locator('#skinFile').setInputFiles(process.env.WSZ_FIXTURE);
   await page.locator('#wszPanel').waitFor({state:'visible'});
