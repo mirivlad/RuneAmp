@@ -33,7 +33,11 @@ func setup(t *testing.T) *App {
 	if _, e = db.Exec("CREATE TABLE playlists(name TEXT PRIMARY KEY, ids TEXT NOT NULL)"); e != nil {
 		t.Fatal(e)
 	}
-	return &App{roots: roots, tracks: map[string]Track{}, db: db, slots: make(chan struct{}, 2), uploadSlots: make(chan struct{}, 2)}
+	a := &App{roots: roots, tracks: map[string]Track{}, db: db, slots: make(chan struct{}, 2), uploadSlots: make(chan struct{}, 2)}
+	if e := a.initMetadata(); e != nil {
+		t.Fatal(e)
+	}
+	return a
 }
 func TestScanRangeAndEscape(t *testing.T) {
 	a := setup(t)

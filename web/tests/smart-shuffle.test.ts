@@ -22,3 +22,10 @@ test('large queue uses bounded samples and returns valid slot',()=>{
  assert.ok(slot>=0&&slot<bag.length);
  assert.ok(calls<=65);
 });
+test('author metadata lowers repeat probability without excluding a track',()=>{
+ const tracks=[{id:'playing',author:'Composer'},{id:'same',author:' composer '},{id:'other',author:'Other'}];
+ const neutral={likes:[],dislikes:[],recent:[],plays:{same:1,other:1}};
+ let same=0;
+ for(let i=0;i<1000;i++)if(chooseShuffleSlot([1,2],tracks,0,neutral,'balanced',()=>i/1000)===0)same++;
+ assert.ok(same>0&&same<100);
+});

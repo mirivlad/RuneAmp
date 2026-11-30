@@ -10,6 +10,7 @@ const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://localhost');
  if(u.pathname==='/api/library'||u.pathname==='/api/rescan')return json(res,tracks);
  if(u.pathname==='/api/upload'||u.pathname==='/api/import-zip'){let chunks=[];req.on('data',x=>chunks.push(x));req.on('end',()=>{uploads.push({path:u.pathname,dir:u.searchParams.get('dir'),source:u.searchParams.get('source'),body:Buffer.concat(chunks).toString()});json(res,u.pathname.endsWith('zip')?{tracks:2,archives:1,duplicates:0,skipped:0}:tracks[0])});return}
+ if(u.pathname==='/api/admin/metadata'&&req.method==='PATCH'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{const {ids,fields}=JSON.parse(body),chosen=new Set(ids);for(const t of tracks)if(chosen.has(t.id))for(const [k,v] of Object.entries(fields))if(v===null)delete t[k];else t[k]=v;json(res,{updated:ids.length})});return}
  if(u.pathname==='/api/me')return json(res,{role:'admin',name:'test'});
  if(u.pathname==='/api/theme')return json(res,activeTheme==='default'?{id:'default'}:{id:'example',manifest:{version:1,name:'Example',dark:palette,light:{...palette,bg:'#eeeeee'},radius:2,typography:'serif',artwork:'records'}});
  if(u.pathname==='/api/admin/themes')return json(res,[{id:'default',name:'Factory'},{id:'example',name:'Example'}]);
@@ -63,6 +64,15 @@ const server=http.createServer((req,res)=>{
  assert((await page.locator('#library .track').count())<100);
  await page.locator('#toggleFolders').click();await page.locator('#folderTreeBody').waitFor({state:'hidden'});await page.locator('#toggleFolders').click();
  console.log('PASS library: nested tree, direct/recursive filters, format, search, sort, virtualization and collapse');
+ await page.locator('#search').fill('song99999.pt3');await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 '));
+ await page.locator('#selectTracks').check();await page.locator('#editMetadata').click();
+ await page.locator('#metadataFields select[data-field="author"]').selectOption('set');
+ await page.locator('#metadataFields input[data-field="author"]').fill('Demo Author 2026');
+ await page.locator('#metadataSave').click();await page.locator('#metadataDialog').waitFor({state:'hidden'});
+ await page.locator('#search').fill('Demo Author 2026');await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 '));
+ assert((await page.locator('#library .track').first().textContent()).includes('Demo Author 2026'));
+ await page.locator('#clearTracks').click();await page.locator('#search').fill('');
+ console.log('PASS metadata editor, selected tracks and tag search');
  await page.locator('#radioNav').click();await page.locator('#stationSection').waitFor({state:'visible'});await page.locator('#libraryPanel').waitFor({state:'hidden'});
  await page.goBack();await page.locator('#libraryPanel').waitFor({state:'visible'});assert(page.url().endsWith('/library'));
  await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.setViewportSize({width:1440,height:900});

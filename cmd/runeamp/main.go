@@ -24,6 +24,7 @@ import (
 )
 
 type Track struct {
+	Metadata
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Path   string `json:"path"`
@@ -79,7 +80,7 @@ func makeTrack(source, path string, size int64) (Track, bool) {
 	if !ok || size <= 0 || (mode == "ay" && size > aySizeLimit(ext)) {
 		return Track{}, false
 	}
-	return Track{trackID(source, path), filepath.Base(path), path, source, ext, size, mode}, true
+	return Track{ID: trackID(source, path), Name: filepath.Base(path), Path: path, Source: source, Format: ext, Size: size, Mode: mode}, true
 }
 func (a *App) scan() error {
 	a.scanMu.Lock()
@@ -107,7 +108,7 @@ func (a *App) scan() error {
 				return e
 			}
 			if t, ok := makeTrack(source, path, info.Size()); ok {
-				t = classifyAY(t, root, path)
+				t = extractMetadata(classifyAY(t, root, path), root, path)
 				t = a.resolveID(t)
 				next[t.ID] = t
 			}
@@ -138,6 +139,11 @@ func (a *App) library(w http.ResponseWriter, r *http.Request) {
 		ts = append(ts, t)
 	}
 	a.mu.RUnlock()
+	if err := a.applyMetadata(ts); err != nil {
+		log.Print(err)
+		fail(w, 500, "Ошибка метаданных")
+		return
+	}
 	sort.Slice(ts, func(i, j int) bool {
 		if ts[i].Source != ts[j].Source {
 			return ts[i].Source < ts[j].Source
@@ -343,7 +349,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, _ = makeTrack(source, name, n)
-	t = classifyAY(t, root, name)
+	t = extractMetadata(classifyAY(t, root, name), root, name)
 	t = a.resolveID(t)
 	a.mu.Lock()
 	a.tracks[t.ID] = t
@@ -477,6 +483,9 @@ func main() {
 	if e = a.initIDs(); e != nil {
 		log.Fatal(e)
 	}
+	if e = a.initMetadata(); e != nil {
+		log.Fatal(e)
+	}
 	if e = a.initSkins(); e != nil {
 		log.Fatal(e)
 	}
@@ -488,6 +497,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/library", a.library)
+	mux.HandleFunc("PATCH /api/admin/metadata", accounts.require("admin", a.updateMetadata))
 	mux.HandleFunc("POST /api/rescan", accounts.require("admin", a.rescan))
 	mux.HandleFunc("GET /api/media/{id}", a.media)
 	mux.HandleFunc("GET /api/stream/{id}", a.stream)

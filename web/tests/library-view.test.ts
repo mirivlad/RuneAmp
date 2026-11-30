@@ -6,3 +6,8 @@ const f={query:'',source:'all',folder:'ZX/A',recursive:true,format:'all',sort:'o
 test('folder and source boundaries, recursive and direct',()=>{assert.deepEqual(filterLibrary(tracks,f).map(t=>t.id),['1','2','4']);assert.deepEqual(filterLibrary(tracks,{...f,recursive:false,source:'music'}).map(t=>t.id),['1'])});
 test('format, search, numeric title sort and size',()=>{assert.deepEqual(filterLibrary(tracks,{...f,format:'ts',sort:'name',query:'song'}).map(t=>t.id),['4','1']);assert.deepEqual(filterLibrary(tracks,{...f,sort:'size'}).map(t=>t.id),['2','1','4'])});
 test('recent order and ancestor paths',()=>{assert.deepEqual(filterLibrary(tracks,{...f,ids:['4','1'],sort:'recent'}).map(t=>t.id),['4','1']);assert.deepEqual(ancestors('ZX/A/sub'),['ZX','ZX/A','ZX/A/sub'])});
+
+test('search includes metadata without hiding filename and path',()=>{
+ const tagged=[{...tracks[0],author:'Мелодист',group:'Demo Crew',title:'Night Sky',year:'1998',platform:'ZX Spectrum',chip:'AY/YM'},tracks[1]];
+ for(const query of ['мелодист','demo crew','night sky','1998','spectrum','ay/ym','song10'])assert.deepEqual(filterLibrary(tagged,{...f,query}).map(t=>t.id),['1']);
+});

@@ -300,3 +300,8 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
  #service main .section-head h2{min-width:0}
  #service main .station-section .stations button{min-height:110px}
 }
+
+#metadataDialog{width:min(580px,95vw);max-height:90vh;overflow:auto}
+.metadata-field{display:grid;grid-template-columns: minmax(75px,1fr) minmax(120px,1.4fr) minmax(80px,1.6fr);align-items:center;gap:6px;margin:6px 0}
+.metadata-field input,.metadata-field select{min-width:0;width:100%}
+@media(max-width:480px){.metadata-field{grid-template-columns:1fr 1fr}.metadata-field input{grid-column:1/-1}}

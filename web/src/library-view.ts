@@ -1,4 +1,4 @@
-export type LibraryTrack={id:string;name:string;path:string;source:string;format:string;mode:string;size:number};
+export type LibraryTrack={id:string;name:string;path:string;source:string;format:string;mode:string;size:number;title?:string;author?:string;group?:string;year?:string;platform?:string;chip?:string};
 export type LibraryFilter={query:string;source:string;folder:string;recursive:boolean;format:string;sort:string;ids?:readonly string[]};
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 export function filterLibrary<T extends LibraryTrack>(tracks:readonly T[],f:LibraryFilter):T[]{
@@ -7,7 +7,7 @@ export function filterLibrary<T extends LibraryTrack>(tracks:readonly T[],f:Libr
   const parent=t.path.includes('/')?t.path.slice(0,t.path.lastIndexOf('/')):'';
   return (!ids||ids.has(t.id))&&(f.source==='all'||t.source===f.source)&&
    (f.recursive?(!f.folder||parent===f.folder||parent.startsWith(f.folder+'/')):parent===f.folder)&&
-   (f.format==='all'||t.format===f.format)&&(!q||(t.name+' '+t.path).toLocaleLowerCase().includes(q));
+   (f.format==='all'||t.format===f.format)&&(!q||[t.name,t.path,t.title,t.author,t.group,t.year,t.platform,t.chip].join(' ').toLocaleLowerCase().includes(q));
  });
  const cmp=(a:T,b:T)=>collator.compare(a.name,b.name)||collator.compare(a.path,b.path)||collator.compare(a.id,b.id);
  if(f.sort==='name')out.sort(cmp);
