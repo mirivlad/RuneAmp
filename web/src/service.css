@@ -305,3 +305,14 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 .metadata-field{display:grid;grid-template-columns: minmax(75px,1fr) minmax(120px,1.4fr) minmax(80px,1.6fr);align-items:center;gap:6px;margin:6px 0}
 .metadata-field input,.metadata-field select{min-width:0;width:100%}
 @media(max-width:480px){.metadata-field{grid-template-columns:1fr 1fr}.metadata-field input{grid-column:1/-1}}
+
+#service .editor-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+#service .editor-controls input[type=search]{flex:1 1 180px;width:auto;min-width:0}
+#service .editor-controls input[type=checkbox]{width:auto}
+#service .editor-controls label{display:flex;align-items:center;gap:5px;font-size:12px}
+#service .editor-folder-bar{display:flex;gap:5px;align-items:center;min-width:0}
+#service #editorCrumbs{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
+#service #editorCrumbs button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#service .editor-folders{display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto;margin:6px 0}
+#service .editor-folders button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}
+#service #editorTrackCount,#service #editorMatchCount{font-size:12px;color:var(--app-muted)}
