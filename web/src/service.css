@@ -357,3 +357,17 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service .custom-station-heading h3{margin:0;font-size:16px}
 #service .custom-station-heading button{flex-shrink:0}
 #service #customStationsEmpty[hidden]{display:none}
+
+/* Explorer: stable tree on the left, files in the selected directory on the right. */
+#service .explorer-editor{display:grid;grid-template-columns:minmax(180px,235px) minmax(0,1.15fr) minmax(0,1fr);gap:10px;align-items:stretch}
+#service .editor-tree-pane,#service .editor-file-pane{min-width:0}
+#service .editor-tree-pane input{width:100%;margin-bottom:8px}
+#service #editorFolders{max-height:clamp(300px,62vh,720px);min-height:120px}
+#service .editor-file-pane .editor-controls{align-items:flex-start}
+#service #editorCrumbs{align-items:center;font-size:12px}
+#service #editorCrumbs button{padding:4px 6px;min-height:28px}
+#service .explorer-editor .catalog-row .info{min-width:0}
+#service .folder-tree small{flex-shrink:0}
+#service .explorer-editor #editorLibrary,#service .explorer-editor #editorTracks{height:clamp(300px,56vh,720px)}
+@media(max-width:1150px){#service .explorer-editor{grid-template-columns:minmax(150px,195px) minmax(0,1fr)}#service .explorer-editor>div:last-child{grid-column:1/-1}}
+@media(max-width:760px){#service .explorer-editor{grid-template-columns:minmax(0,1fr)}#service #editorFolders{max-height:34vh;min-height:0}}
