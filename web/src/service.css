@@ -371,3 +371,13 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service .explorer-editor #editorLibrary,#service .explorer-editor #editorTracks{height:clamp(300px,56vh,720px)}
 @media(max-width:1150px){#service .explorer-editor{grid-template-columns:minmax(150px,195px) minmax(0,1fr)}#service .explorer-editor>div:last-child{grid-column:1/-1}}
 @media(max-width:760px){#service .explorer-editor{grid-template-columns:minmax(0,1fr)}#service #editorFolders{max-height:34vh;min-height:0}}
+
+/* Favorites are a personal list, not a directory browser. */
+#service #libraryPanel.favorites-view .library-toolbar,
+#service #libraryPanel.favorites-view .library-group-tools,
+#service #libraryPanel.favorites-view #libraryFolders,
+#service #libraryPanel.favorites-view .folder-nav-head,
+#service #libraryPanel.favorites-view .folder-nav-actions,
+#service #libraryPanel.favorites-view .selection-tools{display:none}
+#service #libraryPanel.favorites-view .library-layout{grid-template-columns:minmax(0,1fr)}
+#service #libraryPanel.favorites-view .favorite-track button:last-child{font-size:19px;line-height:1}
