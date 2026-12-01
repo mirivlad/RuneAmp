@@ -44,7 +44,7 @@ func extractMetadata(t Track, root *os.Root, name string) Track {
 		t.Chip = "AY/YM"
 	}
 	switch t.Format {
-	case "pt3", "ts", "xm", "it", "nsf", "spc", "pt1", "pt2", "stc", "psc", "s3m", "mod", "mtm", "stm", "mp3", "aac", "flac", "ogg", "opus", "m4a", "wav", "ym", "vtx", "vgm", "vgz", "gbs":
+	case "pt3", "ts", "xm", "it", "nsf", "spc", "pt1", "pt2", "stc", "psc", "s3m", "mod", "m15", "nst", "stk", "asc", "as0", "stp", "mtm", "stm", "mp3", "aac", "flac", "ogg", "opus", "m4a", "wav", "ym", "vtx", "vgm", "vgz", "gbs":
 	default:
 		return t
 	}
@@ -78,14 +78,14 @@ func extractMetadata(t Track, root *os.Root, name string) Track {
 	case "vgz":
 		extractVGZ(f, &t.Metadata)
 		return t
-	case "mod":
-		var sig [4]byte
-		if _, e := f.ReadAt(sig[:], 1080); e == nil && (string(sig[:]) == "M.K." || string(sig[:]) == "M!K!" || string(sig[:]) == "4CHN" || string(sig[:]) == "6CHN" || string(sig[:]) == "8CHN" || string(sig[:]) == "FLT4" || string(sig[:]) == "FLT8") {
-			var title [20]byte
-			if _, e = f.ReadAt(title[:], 0); e == nil {
-				t.Title = legacyTag(title[:])
-			}
-		}
+	case "mod", "m15", "nst", "stk":
+		extractMOD(f, t.Size, &t.Metadata)
+		return t
+	case "asc", "as0":
+		extractASC(f, t.Size, t.Format, &t.Metadata)
+		return t
+	case "stp":
+		extractSTP(f, t.Size, &t.Metadata)
 		return t
 	}
 	b := make([]byte, 256)

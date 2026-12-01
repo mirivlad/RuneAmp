@@ -51,7 +51,7 @@ type App struct {
 	pathIDs       map[string]string
 }
 
-var formats = map[string]string{"mp3": "native", "flac": "native", "wav": "native", "ogg": "native", "opus": "native", "m4a": "native", "aac": "convert", "aiff": "convert", "wma": "convert", "pt1": "ay", "pt2": "ay", "pt3": "ay", "ts": "ay", "stp": "ay", "asc": "ay", "as0": "ay", "psc": "ay", "sqt": "ay", "stc": "ay", "psg": "ay", "ym": "ay", "vtx": "ay", "mod": "module", "xm": "module", "s3m": "module", "it": "module", "mptm": "module", "med": "module", "stm": "module", "mtm": "module", "669": "module", "ult": "module", "far": "module", "nsf": "gme", "spc": "gme", "gbs": "gme", "vgm": "gme", "vgz": "gme", "ay": "gme"}
+var formats = map[string]string{"mp3": "native", "flac": "native", "wav": "native", "ogg": "native", "opus": "native", "m4a": "native", "aac": "convert", "aiff": "convert", "wma": "convert", "pt1": "ay", "pt2": "ay", "pt3": "ay", "ts": "ay", "stp": "ay", "asc": "ay", "as0": "ay", "psc": "ay", "sqt": "ay", "stc": "ay", "psg": "ay", "ym": "ay", "vtx": "ay", "mod": "module", "xm": "module", "s3m": "module", "it": "module", "mptm": "module", "med": "module", "stm": "module", "mtm": "module", "669": "module", "ult": "module", "far": "module", "m15": "module", "nst": "module", "stk": "module", "nsf": "gme", "spc": "gme", "gbs": "gme", "vgm": "gme", "vgz": "gme", "ay": "gme"}
 
 const maxUpload = 256 << 20
 
@@ -193,7 +193,7 @@ func (a *App) media(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if t.Mode == "ay" {
-		if st.Size() > 65536 {
+		if st.Size() > aySizeLimit(t.Format) {
 			fail(w, 400, "Модуль слишком большой")
 			return
 		}
