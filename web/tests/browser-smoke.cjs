@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const http=require('node:http');
 const root=path.resolve(__dirname,'../dist');
 const count=100000,tracks=Array.from({length:count},(_,i)=>({id:i.toString(16).padStart(32,'0'),source:'music',name:'song'+i+'.pt3',path:'ZX/deep/song'+i+'.pt3',mode:'ay',format:'pt3',size:300}));
-let duplicateMockState='idle',lists=[{name:'Test',ids:[]}],uploads=[],activeTheme='default';const palette=Object.fromEntries('bg panel line text muted accent primary hover buttonText heroA heroB personal zx ts tracker audio'.split(' ').map(k=>[k,'#123456']));
+let stations=[],duplicateMockState='idle',lists=[{name:'Test',ids:[]}],uploads=[],activeTheme='default';const palette=Object.fromEntries('bg panel line text muted accent primary hover buttonText heroA heroB personal zx ts tracker audio'.split(' ').map(k=>[k,'#123456']));
 const json=(res,x)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://localhost');
@@ -17,6 +17,12 @@ const server=http.createServer((req,res)=>{
   else if(duplicateMockState==='running')duplicateMockState='done';
   return json(res,{state:duplicateMockState,started:'2026-12-01T00:00:00Z',total:100000,candidates:2,checked:duplicateMockState==='done'?2:0,skipped:0,exact:duplicateMockState==='done'?[{label:'example-sha256',ids:[tracks[0].id,tracks[1].id],size:300}]:[],possible:duplicateMockState==='done'?[{label:'Demo author — Demo song',ids:[tracks[2].id,tracks[3].id]}]:[]})
  }
+ if(u.pathname==='/api/stations')return json(res,stations.filter(s=>s.public));
+ if(u.pathname==='/api/admin/stations'){
+  if(req.method==='PUT'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{const s=JSON.parse(body);s.id=s.id||'test-station';stations=stations.filter(t=>t.id!==s.id).concat(s);json(res,s)});return}
+  return json(res,stations)
+ }
+ if(u.pathname.startsWith('/api/admin/stations/')&&req.method==='DELETE'){stations=stations.filter(s=>s.id!==u.pathname.split('/').at(-1));return json(res,{ok:true})}
  if(u.pathname==='/api/me')return json(res,{role:'admin',name:'test'});
  if(u.pathname==='/api/theme')return json(res,activeTheme==='default'?{id:'default'}:{id:'example',manifest:{version:1,name:'Example',dark:palette,light:{...palette,bg:'#eeeeee'},radius:2,typography:'serif',artwork:'records'}});
  if(u.pathname==='/api/admin/themes')return json(res,[{id:'default',name:'Factory'},{id:'example',name:'Example'}]);
@@ -63,6 +69,13 @@ const server=http.createServer((req,res)=>{
  await page.locator('#editorCancel').click();console.log('PASS playlist editor: folder navigation, global and playlist search, bulk add, no duplicates, mobile');
  await page.locator('#tabSkins').click();await page.locator('#serverSkinGrid .server-skin-card').first().waitFor();assert.equal(await page.locator('.default-skin').count(),1);await page.locator('#adminSkinFilter').selectOption('hidden');await page.waitForFunction(()=>document.querySelectorAll('#serverSkinGrid .server-skin-card').length===1&&document.querySelector('#serverSkinGrid .server-skin-card strong').textContent==='Blue');await page.locator('#serverSkinGrid').getByRole('button',{name:'⋯ Действия'}).click();await page.locator('#serviceActions').getByRole('button',{name:'Показать',exact:true}).waitFor();await page.keyboard.press('Escape');
  console.log('PASS admin editor virtualization, skin filtering and actions');
+ await page.locator('#tabStations').click();await page.locator('#stationNew').click();
+ await page.locator('#stationName').fill('Test smart station');await page.locator('#stationFolder').fill('ZX/deep');await page.locator('#stationQuery').fill('song99999.pt3');
+ await page.waitForFunction(()=>document.querySelector('#stationPreview').textContent.startsWith('1 треков'));
+ await page.locator('#stationPublic').uncheck();await page.locator('#stationSave').click();await page.locator('#stationAdminList .catalog-row').first().waitFor();assert.equal(stations.length,1);assert.equal(stations[0].public,false);
+ await page.locator('#stationAdminList').getByRole('button',{name:'Изменить'}).click();await page.locator('#stationPublic').check();await page.locator('#stationSave').click();await page.waitForFunction(()=>document.querySelector('#stationAdminStatus').textContent==='Станция сохранена');await page.waitForFunction(()=>document.querySelector('#customStations button')?.textContent.includes('Test smart station'));
+ assert.equal(stations.length,1);assert.equal(stations[0].public,true);
+ console.log('PASS station editor, rule preview, persistence and public visibility');
  await page.locator('#tabThemes').click();await page.locator('#themeList .catalog-row').filter({hasText:'Example'}).getByRole('button',{name:'Применить',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#themeStatus').textContent.includes('Тема применена'));
  assert.equal(await page.locator('#service').getAttribute('data-service-theme'),null);
  await page.locator('#home').click();await page.waitForFunction(()=>document.querySelector('#service').dataset.serviceTheme==='custom');assert.equal(await page.locator('#service').evaluate(e=>getComputedStyle(e).getPropertyValue('--app-bg').trim()),'#123456');

@@ -333,3 +333,14 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #duplicateGroups .info,#duplicateTracks .info{flex:1;min-width:0;overflow:hidden}
 #duplicateGroups .info small,#duplicateTracks .info small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:620px){.duplicate-grid{grid-template-columns:1fr}#duplicateGroups,#duplicateTracks{height:240px}}
+
+#service #customStations:empty{display:none}
+#service #customStations button{--station-a:#31546c;--station-b:#3e3869}
+#service #activeStation{color:var(--app-accent);margin:8px 0}
+#service .station-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#service .station-fields label{display:flex;flex-direction:column;gap:4px;min-width:0}
+#service .station-fields input,#service .station-fields select{width:100%;min-width:0}
+#service .station-formats{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0}
+#service .station-formats label{display:flex;gap:4px;align-items:center}
+#service #stationForm{margin-top:16px}
+@media(max-width:620px){#service .station-fields{grid-template-columns:1fr}}

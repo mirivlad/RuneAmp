@@ -488,6 +488,9 @@ func main() {
 	if e = a.initMetadata(); e != nil {
 		log.Fatal(e)
 	}
+	if e = a.initStations(); e != nil {
+		log.Fatal(e)
+	}
 	if e = a.initSkins(); e != nil {
 		log.Fatal(e)
 	}
@@ -499,6 +502,11 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/library", a.library)
+	mux.HandleFunc("GET /api/stations", a.stationList(false))
+	mux.HandleFunc("GET /api/admin/stations", accounts.require("admin", a.stationList(true)))
+	mux.HandleFunc("PUT /api/admin/stations", accounts.require("admin", a.stationSave))
+	mux.HandleFunc("DELETE /api/admin/stations/{id}", accounts.require("admin", a.stationDelete))
+
 	mux.HandleFunc("PATCH /api/admin/metadata", accounts.require("admin", a.updateMetadata))
 	mux.HandleFunc("GET /api/admin/duplicates", accounts.require("admin", a.duplicateStatus))
 	mux.HandleFunc("POST /api/admin/duplicates", accounts.require("admin", a.duplicateStart))
