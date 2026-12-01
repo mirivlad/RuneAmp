@@ -82,8 +82,8 @@ let folderChildren=new Map<string,FolderNode[]>();const expandedFolders=new Set<
 function sourceCount(n:FolderNode){return n.counts[select('source').value]??0}
 function indexFolders(){folderIndex=new Map();folderChildren=new Map();for(const t of library){const parts=t.path.split('/');parts.pop();let parent='';for(const name of parts){const path=parent?parent+'/'+name:name;let n=folderIndex.get(path);if(!n){n={path,name,parent,counts:{all:0}};folderIndex.set(path,n)}n.counts.all++;n.counts[t.source]=(n.counts[t.source]??0)+1;parent=path}}for(const n of folderIndex.values()){const children=folderChildren.get(n.parent)??[];children.push(n);folderChildren.set(n.parent,children)}for(const children of folderChildren.values())children.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));}
 function validFolder(){while(folderPath&&(!folderIndex.has(folderPath)||!sourceCount(folderIndex.get(folderPath)!)))folderPath=folderPath.includes('/')?folderPath.slice(0,folderPath.lastIndexOf('/')):''}
-function browseLibraryFolder(path:string){folderPath=path;for(const p of ancestors(path))expandedFolders.add(p);folderPage=0;input('folderSearch').value='';renderLibrary()}
-function renderFolderNav(){validFolder();const crumbs=el('folderCrumbs'),root=action('Все каталоги',()=>browseLibraryFolder(''));crumbs.replaceChildren(root);if(!folderPath)root.setAttribute('aria-current','page');let prefix='';for(const part of folderPath.split('/').filter(Boolean)){prefix=prefix?prefix+'/'+part:part;const dest=prefix;const sep=document.createElement('span');sep.textContent=' / ';const b=action(part,()=>browseLibraryFolder(dest));b.title=dest;if(dest===folderPath)b.setAttribute('aria-current','page');crumbs.append(sep,b)}btn('folderUp').disabled=!folderPath;
+function browseLibraryFolder(path:string){folderPath=path;input('folderRecursive').checked=true;input('search').value='';select('libraryFormat').value='all';for(const p of ancestors(path))expandedFolders.add(p);folderPage=0;input('folderSearch').value='';renderLibrary()}
+function renderFolderNav(){validFolder();const crumbs=el('folderCrumbs'),root=action('Все каталоги',()=>browseLibraryFolder(''));crumbs.replaceChildren(root);if(!folderPath)root.setAttribute('aria-current','page');let prefix='';for(const part of folderPath.split('/').filter(Boolean)){prefix=prefix?prefix+'/'+part:part;const dest=prefix;const sep=document.createElement('span');sep.textContent=' / ';const b=action(part,()=>browseLibraryFolder(dest));b.title=dest;if(dest===folderPath)b.setAttribute('aria-current','page');crumbs.append(sep,b)}btn('folderUp').disabled=!folderPath;input('folderRecursive').disabled=!folderPath;
 
  const q=input('folderSearch').value.trim().toLocaleLowerCase(),grid=el('folderGrid');grid.replaceChildren();
  const make=(n:FolderNode,depth:number,search=false)=>{
@@ -129,14 +129,14 @@ function renderGroupNav(){
 }
 function filtered(){
  const ts=groupMode!=='folders'&&activeGroup!==null?library.filter(t=>groupKey(t,groupMode as GroupField)===activeGroup):library;
- return filterLibrary(ts,{query:input('search').value,source:select('source').value,folder:groupMode==='folders'?folderPath:'',recursive:groupMode==='folders'?input('folderRecursive').checked:true,format:select('libraryFormat').value,sort:select('librarySort').value,ids:libraryView==='all'?undefined:libraryView==='likes'?taste.likes:taste.recent});
+ return filterLibrary(ts,{query:input('search').value,source:select('source').value,folder:groupMode==='folders'?folderPath:'',recursive:groupMode==='folders'?(!folderPath||input('folderRecursive').checked):true,format:select('libraryFormat').value,sort:select('librarySort').value,ids:libraryView==='all'?undefined:libraryView==='likes'?taste.likes:taste.recent});
 }
 select('libraryGroupMode').onchange=()=>{const v=select('libraryGroupMode').value;groupMode=groupFields.includes(v as GroupField)?v as GroupField:'folders';activeGroup=null;groupPage=0;input('libraryGroupSearch').value='';renderLibrary()};
 input('libraryGroupSearch').oninput=()=>{groupPage=0;renderGroupNav()};
 btn('libraryGroupPrev').onclick=()=>{groupPage--;renderGroupNav()};btn('libraryGroupNext').onclick=()=>{groupPage++;renderGroupNav()};
 btn('libraryGroupClear').onclick=()=>{activeGroup=null;renderLibrary()};
 
-function row(t:Track,i:number,forQueue:boolean,selectable=false){const r=document.createElement('div');r.className='track'+(forQueue&&i===selected?' selected':'')+(forQueue&&i===current?' current':'');r.tabIndex=0;const info=document.createElement('div');info.className='info';const title=document.createElement('strong');title.textContent=(forQueue?String(i+1).padStart(2,'0')+'  ':'')+t.name;const sub=document.createElement('small');sub.textContent=t.source==='local'?'Локальный файл':identity.role==='admin'?(t.source==='uploads'?'Загрузки':'Сервер')+' / '+t.path:t.path;const tags=[t.author,t.title,t.group,t.year,t.platform,t.chip].filter(Boolean).join(' · ');if(tags)sub.textContent=tags+' — '+sub.textContent;info.append(title);if(!forQueue)info.append(sub);else r.title=sub.textContent;const ext=document.createElement('span');ext.className='ext';ext.textContent=t.format.toUpperCase();const b=document.createElement('button');b.textContent='▶';b.title='Играть';b.onclick=e=>{e.stopPropagation();if(forQueue){failed.clear();void playAt(i)}else{add([t]);failed.clear();void playAt(queue.findIndex(x=>x.id===t.id))}};const open=()=>{if(!forQueue)add([t]);failed.clear();void playAt(forQueue?i:queue.findIndex(x=>x.id===t.id))};if(selectable){const check=document.createElement('input');check.type='checkbox';check.className='track-select';check.dataset.id=t.id;check.checked=selectedTrackIDs.has(t.id);check.setAttribute('aria-label','Выбрать '+t.name);check.onclick=e=>{e.stopPropagation();const list=filtered(),start=list.findIndex(x=>x.id===selectionAnchor),end=list.findIndex(x=>x.id===t.id);if(e.shiftKey&&start>=0&&end>=0){for(const x of list.slice(Math.min(start,end),Math.max(start,end)+1))check.checked?selectedTrackIDs.add(x.id):selectedTrackIDs.delete(x.id)}else check.checked?selectedTrackIDs.add(t.id):selectedTrackIDs.delete(t.id);selectionAnchor=t.id;updateSelection()};r.append(check)}r.append(info,ext);if(!forQueue)r.append(b);if(!t.file){const rating=makeRating(t,true);const negative=makeRating(t,false);r.append(rating,negative)}if(!forQueue){const plus=document.createElement('button');plus.textContent='+';plus.title='В очередь';plus.onclick=e=>{e.stopPropagation();add([t])};r.append(plus)}r.onclick=()=>{if(forQueue){selected=i;for(const node of Array.from(el('queue').querySelectorAll<HTMLElement>('[data-index]')))node.classList.toggle('selected',Number(node.dataset.index)===i);scheduleQueueSave();if(matchMedia('(pointer:coarse)').matches)open()}};r.ondblclick=e=>{if(!(e.target as HTMLElement).closest('button,input'))open()};r.onkeydown=e=>{if(e.key==='Enter'&&e.target===r)open()};return r}
+function row(t:Track,i:number,forQueue:boolean,selectable=false){const r=document.createElement('div');r.className='track'+(forQueue&&i===selected?' selected':'')+(forQueue&&i===current?' current':'');r.tabIndex=0;const info=document.createElement('div');info.className='info';const title=document.createElement('strong');title.textContent=(forQueue?String(i+1).padStart(2,'0')+'  ':'')+t.name;const sub=document.createElement('small');sub.textContent=t.source==='local'?'Локальный файл':identity.role==='admin'?(t.source==='uploads'?'Загрузки':'Сервер')+' / '+t.path:t.path;const tags=[t.author,t.title,t.group,t.year,t.platform,t.chip].filter(Boolean).join(' · ');if(tags)sub.textContent=tags+' — '+sub.textContent;info.append(title);if(!forQueue)info.append(sub);else r.title=sub.textContent;const ext=document.createElement('span');ext.className='ext';ext.textContent=t.format.toUpperCase();const b=document.createElement('button');b.textContent='▶';b.title='Играть';b.onclick=e=>{e.stopPropagation();if(forQueue){failed.clear();void playAt(i)}else{add([t]);failed.clear();void playAt(queue.findIndex(x=>x.id===t.id))}};const open=()=>{if(!forQueue)add([t]);failed.clear();void playAt(forQueue?i:queue.findIndex(x=>x.id===t.id))};if(selectable){const check=document.createElement('input');check.type='checkbox';check.className='track-select';check.dataset.id=t.id;check.checked=selectedTrackIDs.has(t.id);check.setAttribute('aria-label','Выбрать '+t.name);check.onclick=e=>{e.stopPropagation();const list=filtered(),start=list.findIndex(x=>x.id===selectionAnchor),end=list.findIndex(x=>x.id===t.id);if(e.shiftKey&&start>=0&&end>=0){for(const x of list.slice(Math.min(start,end),Math.max(start,end)+1))check.checked?selectedTrackIDs.add(x.id):selectedTrackIDs.delete(x.id)}else check.checked?selectedTrackIDs.add(t.id):selectedTrackIDs.delete(t.id);selectionAnchor=t.id;updateSelection()};r.append(check)}r.append(info,ext);if(!forQueue)r.append(b);if(!t.file){const rating=makeRating(t,true);const negative=makeRating(t,false);r.append(rating,negative)}if(!forQueue&&identity.role==='admin'){const edit=action('⋯',()=>openMetadata([t.id]));edit.title='Редактировать метаданные';edit.setAttribute('aria-label','Метаданные: '+t.name);edit.onclick=e=>{e.stopPropagation();openMetadata([t.id])};r.append(edit)}if(!forQueue){const plus=document.createElement('button');plus.textContent='+';plus.title='В очередь';plus.onclick=e=>{e.stopPropagation();add([t])};r.append(plus)}r.onclick=()=>{if(forQueue){selected=i;for(const node of Array.from(el('queue').querySelectorAll<HTMLElement>('[data-index]')))node.classList.toggle('selected',Number(node.dataset.index)===i);scheduleQueueSave();if(matchMedia('(pointer:coarse)').matches)open()}};r.ondblclick=e=>{if(!(e.target as HTMLElement).closest('button,input'))open()};r.onkeydown=e=>{if(e.key==='Enter'&&e.target===r)open()};return r}
 function renderLibrary(){renderFolderNav();renderGroupNav();el('folderCrumbs').hidden=btn('folderUp').hidden=input('folderRecursive').parentElement!.hidden=groupMode!=='folders';btn('duplicateOpen').hidden=identity.role!=='admin';const ts=filtered(),l=el('library');l.scrollTop=0;el('libcount').textContent=ts.length+' / '+library.length;el('folderSummary').textContent=ts.length+' треков в выборке';btn('addAll').disabled=btn('playSelection').disabled=!ts.length;libraryRows.set(ts.length,i=>row(ts[i],i,false,true));if(!ts.length){const e=document.createElement('p');e.className='empty';e.textContent=libraryView==='likes'?'Здесь появятся понравившиеся композиции.':libraryView==='recent'?'Здесь появятся недавно прослушанные композиции.':library.length?'Ничего не найдено. Попробуйте изменить фильтры.':identity.role==='admin'?'Библиотека пуста. Добавьте музыку в разделе управления.':'В библиотеке пока нет музыки.';l.append(e)}updateSelection(ts);}
 const queueRows=new VirtualRows(el('queue'),44);
 const libraryRows=new VirtualRows(el('library'),64);
@@ -177,7 +177,7 @@ function restoreQueue(){
 }
 window.addEventListener('pagehide',saveQueue);setInterval(()=>{if(activeSmart&&!activeSmart.preview&&active)saveQueue()},10000);
 function renderQueue(){const l=el('queue');queueRows.set(queue.length,i=>row(queue[i],i,true));el('playlistcount').textContent=String(queue.length);el('wszCount').textContent=queue.length+' треков';requestAnimationFrame(renderFrame);if(!queue.length){const e=document.createElement('p');e.className='empty';e.textContent='Добавьте музыку из библиотеки или LOCAL.';l.append(e)}if(queueRestored)scheduleQueueSave()}
-function setLibrary(ts:Track[]){library=ts;groupCache.clear();if(!el('stationForm').hidden)renderStationPreview();const fmt=select('libraryFormat'),old=fmt.value;fmt.replaceChildren(new Option('Все форматы','all'),...[...new Set(ts.map(t=>t.format))].sort().map(f=>new Option(f==='ts'?'TurboSound':f.toUpperCase(),f)));if([...Array.from(fmt.options)].some(o=>o.value===old))fmt.value=old;const ids=new Set(ts.map(t=>t.id));for(const id of selectedTrackIDs)if(!ids.has(id))selectedTrackIDs.delete(id);indexFolders();validFolder();renderLibrary();if(queueRestored){const byID=new Map(ts.map(t=>[t.id,t]));queue=queue.map(t=>t.file?t:byID.get(t.id)??t);renderQueue();updateNow()}else restoreQueue();if(location.pathname==='/playlists')syncPlaylistRoute()}
+function setLibrary(ts:Track[]){library=ts;groupCache.clear();if(!el('stationForm').hidden)renderStationPreview();const fmt=select('libraryFormat'),old=fmt.value;fmt.replaceChildren(new Option('Все форматы','all'),...[...new Set(ts.map(t=>t.format))].sort().map(f=>new Option(f==='ts'?'TurboSound':f.toUpperCase(),f)));if([...Array.from(fmt.options)].some(o=>o.value===old))fmt.value=old;const ids=new Set(ts.map(t=>t.id));for(const id of selectedTrackIDs)if(!ids.has(id))selectedTrackIDs.delete(id);indexFolders();validFolder();renderLibrary();if(queueRestored){const byID=new Map(ts.map(t=>[t.id,t]));queue=queue.map(t=>t.file?t:byID.get(t.id)??t);renderQueue();updateNow()}else restoreQueue();if(location.pathname==='/playlists')syncPlaylistRoute();if(!el('listEditor').hidden){const f=select('editorFormat'),v=f.value;f.replaceChildren(new Option('Все форматы','all'),...[...new Set(ts.map(t=>t.format))].sort().map(x=>new Option(x.toUpperCase(),x)));if(Array.from(f.options).some(o=>o.value===v))f.value=v;renderEditor()}}
 async function fetchLibrary(scan=false){try{setLibrary(await api<Track[]>(scan?'rescan':'library',scan?'POST':'GET'));message('В библиотеке: '+library.length+' композиций');if(location.pathname==='/admin'&&identity.role==='admin'){await browseFolder()}}catch(e){message(String(e))}}
 async function fetchSaved(){try{const id=identity;const pub=await api<Playlist[]>('playlists');const personal=id.role==='guest'?[]:await api<Playlist[]>('personal-playlists');if(id!==identity)return;saved=[...pub.map(p=>({...p,scope:'public' as const})),...personal.map(p=>({...p,scope:'personal' as const}))];renderLists();syncPlaylistRoute()}catch(e){message(String(e))}}
 function remove(){if(selected<0||selected>=queue.length)return;leaveStation();const i=selected;if(i===current){stopPlayback();current=-1}else if(i<current)current--;queue.splice(i,1);selected=Math.min(i,queue.length-1);bag=[];history=[];failed.clear();renderQueue();updateNow()}
@@ -234,7 +234,7 @@ win.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();showP
 const auth=el<HTMLDialogElement>('authDialog');function openAuth(){el('authError').textContent='';input('loginPassword').value='';if(!auth.open)auth.showModal()}
 function applyRole(){
  const admin=identityReady&&identity.role==='admin',signed=identityReady&&identity.role!=='guest';
- btn('adminNav').hidden=!admin;btn('playlistSelected').hidden=!signed;select('source').hidden=!admin;if(!admin)select('source').value='all';
+ btn('adminNav').hidden=!admin;btn('manageStations').hidden=btn('createStation').hidden=!admin;btn('playlistSelected').hidden=!signed;select('source').hidden=!admin;if(!admin)select('source').value='all';
  el('saveTools').hidden=!signed;select('saveScope').hidden=!admin;const publicOption=select('saveScope').options[1];publicOption.hidden=!admin;publicOption.disabled=!admin;if(!admin)select('saveScope').value='personal';
  select('listsScope').hidden=!signed;if(!signed)select('listsScope').value='public';else if(select('listsScope').value==='public'&&identity.role!=='guest')select('listsScope').value='all';
  el('personalHome').hidden=!signed;btn('account').textContent=signed?identity.name+' · Выйти':'Войти';installServiceIcons();
@@ -325,19 +325,19 @@ function openEditor(p?:Playlist,ids:string[]=[]){
  input('editorName').value=p?.name??'';input('editorName').readOnly=!!p;
  editorFolder='';editorFolderPage=0;
  for(const id of ['editorSearch','editorFolderSearch','editorTrackSearch'])input(id).value='';
- input('editorGlobal').checked=input('editorRecursive').checked=false;
+ input('editorGlobal').checked=false;input('editorRecursive').checked=true;
  select('editorFormat').replaceChildren(new Option('Все форматы','all'),...[...new Set(library.map(t=>t.format))].sort().map(f=>new Option(f.toUpperCase(),f)));
  el('editorLibrary').scrollTop=el('editorTracks').scrollTop=0;el('listEditor').hidden=false;renderEditor();el('listEditor').scrollIntoView({block:'nearest'});
 }
 function editorBrowse(path:string){
- editorFolder=path;editorFolderPage=0;input('editorFolderSearch').value='';input('editorGlobal').checked=false;
+ editorFolder=path;editorFolderPage=0;input('editorFolderSearch').value='';input('editorGlobal').checked=false;input('editorRecursive').checked=true;input('editorSearch').value='';select('editorFormat').value='all';
  el('editorLibrary').scrollTop=0;renderEditor();
 }
 function renderEditorFolders(){
  while(editorFolder&&!folderIndex.has(editorFolder))editorFolder=editorFolder.includes('/')?editorFolder.slice(0,editorFolder.lastIndexOf('/')):'';
  const crumbs=el('editorCrumbs');crumbs.replaceChildren(action('Все каталоги',()=>editorBrowse('')));
  for(const path of ancestors(editorFolder)){const node=action(path.split('/').at(-1)!,()=>editorBrowse(path));node.title=path;crumbs.append(node)}
- btn('editorUp').disabled=!editorFolder;
+ btn('editorUp').disabled=!editorFolder;input('editorRecursive').disabled=!editorFolder||input('editorGlobal').checked;
  const q=input('editorFolderSearch').value.trim().toLocaleLowerCase();
  const folders=q?[...folderIndex.values()].filter(n=>n.path.toLocaleLowerCase().includes(q)).sort((a,b)=>a.path.localeCompare(b.path,undefined,{numeric:true,sensitivity:'base'})):(folderChildren.get(editorFolder)??[]);
  const pages=Math.max(1,Math.ceil(folders.length/24));editorFolderPage=Math.min(editorFolderPage,pages-1);
@@ -350,7 +350,7 @@ function renderEditorFolders(){
 function renderEditor(){
  renderEditorFolders();
  const global=input('editorGlobal').checked,query=input('editorSearch').value,recursive=input('editorRecursive').checked;
- editorMatches=filterLibrary(library,{query,source:'all',folder:global?'':editorFolder,recursive:global||recursive,format:select('editorFormat').value,sort:'name'});
+ editorMatches=filterLibrary(library,{query,source:'all',folder:global?'':editorFolder,recursive:global||!editorFolder||recursive,format:select('editorFormat').value,sort:'name'});
  const known=new Set(editorIDs),byId=new Map(library.map(t=>[t.id,t]));
  const available=editorMatches.reduce((n,t)=>n+Number(!known.has(t.id)),0);
  el('editorMatchCount').textContent=editorMatches.length+' найдено · '+available+' новых';btn('editorAddMatches').disabled=!available;
@@ -358,7 +358,7 @@ function renderEditor(){
   const t=editorMatches[i],r=infoRow(t.title||t.name,[t.author,t.path,t.format.toUpperCase()].filter(Boolean).join(' · '));
   const add=action(known.has(t.id)?'✓':'+',()=>{if(!known.has(t.id)){editorIDs.push(t.id);renderEditor()}});add.title=known.has(t.id)?'Уже в плейлисте':'Добавить в плейлист';add.disabled=known.has(t.id);r.append(add);return r;
  });
- if(!editorMatches.length)el('editorLibrary').textContent=(!editorFolder&&!global&&!recursive&&!query)?'Откройте каталог или включите поиск по всей библиотеке.':'Ничего не найдено';
+ if(!editorMatches.length)el('editorLibrary').textContent=(!global&&!recursive&&editorFolder&&(folderChildren.get(editorFolder)?.length??0)>0)?'В этом каталоге нет файлов. Включите подпапки или откройте вложенный каталог.':'Ничего не найдено. Проверьте фильтры.';
  const q=input('editorTrackSearch').value.trim().toLocaleLowerCase();
  const indices=editorIDs.map((_,i)=>i).filter(i=>{const t=byId.get(editorIDs[i]);return !q||[t?.name,t?.path,t?.title,t?.author,t?.group,t?.year,t?.platform,t?.chip,t?.format,editorIDs[i]].join(' ').toLocaleLowerCase().includes(q)});
  editorTrackRows.set(indices.length,j=>{
@@ -371,6 +371,8 @@ function renderEditor(){
  el('editorTrackCount').textContent=indices.length+' / '+editorIDs.length+' треков';
  el('editorTitle').textContent='Редактор плейлиста · '+editorIDs.length+' треков';
 }
+btn('editorReset').onclick=()=>editorBrowse('');
+btn('libraryReset').onclick=()=>{resetGroups();select('source').value='all';browseLibraryFolder('')};
 input('editorSearch').oninput=()=>{if(!editorFolder&&input('editorSearch').value.trim())input('editorGlobal').checked=true;el('editorLibrary').scrollTop=0;renderEditor()};
 input('editorTrackSearch').oninput=()=>{el('editorTracks').scrollTop=0;renderEditor()};
 input('editorFolderSearch').oninput=()=>{editorFolderPage=0;renderEditorFolders()};
@@ -401,7 +403,7 @@ btn('resetTheme').onclick=()=>void changeTheme('default');btn('uploadTheme').onc
 input('themeFile').onchange=async()=>{const f=input('themeFile').files?.[0];input('themeFile').value='';if(!f||themeBusy||identity.role!=='admin')return;themeBusy=true;btn('uploadTheme').disabled=btn('resetTheme').disabled=true;try{const form=new FormData();form.append('file',f);await api('admin/themes','POST',form);el('themeStatus').textContent='Тема проверена и загружена. Для активации нажмите «Применить».'}catch(e){el('themeStatus').textContent=String(e)}finally{themeBusy=false;btn('uploadTheme').disabled=btn('resetTheme').disabled=false;await loadAdminThemes()}};
 function adminKey(source:string,p:string){return source+'\0'+p}
 function currentAdminTracks(){return selectedFolderTracks(library,[...adminSelected.values()])}
-function updateFileTools(){const source=select('browseSource').value;const can=writable&&!fileBusy&&identity.role==='admin';select('browseSource').disabled=fileBusy;btn('adminUp').disabled=fileBusy||adminDir==='.';btn('browseRefresh').disabled=fileBusy;for(const id of ['mkdir','upload'])btn(id).disabled=!can;el('dropHint').hidden=!can;btn('pasteEntries').hidden=!moveClipboard.length;btn('pasteEntries').disabled=!can||moveClipboard.some(x=>x.source!==source);btn('cancelMove').hidden=!moveClipboard.length;const n=adminSelected.size;el('adminBulk').hidden=!n;el('selectedEntries').textContent=n+' выбрано';btn('clearEntries').disabled=!n;const trackCount=currentAdminTracks().length;el('selectedEntries').textContent=n+' выбрано · '+trackCount+' треков';const hasTracks=trackCount>0;btn('sendEntries').disabled=!hasTracks||fileBusy;btn('queueEntries').disabled=!hasTracks||fileBusy;for(const id of ['cutEntries','deleteEntries'])btn(id).disabled=!can||!n||[...adminSelected.values()].some(x=>x.source!==source)}
+function updateFileTools(){const source=select('browseSource').value;const can=writable&&!fileBusy&&identity.role==='admin';select('browseSource').disabled=fileBusy;btn('adminUp').disabled=fileBusy||adminDir==='.';btn('browseRefresh').disabled=fileBusy;for(const id of ['mkdir','upload'])btn(id).disabled=!can;el('dropHint').hidden=!can;btn('pasteEntries').hidden=!moveClipboard.length;btn('pasteEntries').disabled=!can||moveClipboard.some(x=>x.source!==source);btn('cancelMove').hidden=!moveClipboard.length;const n=adminSelected.size;el('adminBulk').hidden=!n;el('selectedEntries').textContent=n+' выбрано';btn('clearEntries').disabled=!n;const trackCount=currentAdminTracks().length;el('selectedEntries').textContent=n+' выбрано · '+trackCount+' треков';const hasTracks=trackCount>0;btn('adminEditMetadata').disabled=!hasTracks||trackCount>10000||fileBusy;btn('sendEntries').disabled=!hasTracks||fileBusy;btn('queueEntries').disabled=!hasTracks||fileBusy;for(const id of ['cutEntries','deleteEntries'])btn(id).disabled=!can||!n||[...adminSelected.values()].some(x=>x.source!==source)}
 function openAdminDir(dir:string){if(fileBusy)return;adminDir=dir;adminAnchor='';input('adminFileSearch').value='';void browseFolder()}
 function visibleEntries(){const q=input('adminFileSearch').value.trim().toLowerCase(),sort=select('adminFileSort').value;return adminEntries.filter(e=>e.name.toLowerCase().includes(q)).sort((a,b)=>Number(b.directory)-Number(a.directory)||(sort==='size'?(b.size??0)-(a.size??0):sort==='type'?(a.format??'').localeCompare(b.format??''):0)||a.name.localeCompare(b.name,undefined,{numeric:true}))}
 const adminFileRows=new VirtualRows(el('folderContents'),56);
@@ -422,6 +424,7 @@ function renderAdminEntries(){
    ...(e.directory?[{label:'Открыть папку',run:open,disabled:fileBusy}]:t?[{label:'Воспроизвести',run:open,disabled:fileBusy}]:[]),
    {label:'В очередь',run:()=>add(selectedFolderTracks(library,[{source,entry:e}])),disabled:fileBusy||(!e.directory&&!e.indexed)},
    {label:'В плейлист',run:()=>void openAppend(selectedFolderTracks(library,[{source,entry:e}]).map(x=>x.id)),disabled:fileBusy||(!e.directory&&!e.indexed)},
+   ...(t?[{label:'Редактировать метаданные',run:()=>openMetadata([t.id]),disabled:fileBusy}]:[]),
    {label:'Переименовать',run:()=>void renameEntry(source,e),disabled:!can},
    {label:'Переместить',run:()=>{moveClipboard=[{source,entry:e}];updateFileTools();el('deleteStatus').textContent='Откройте папку назначения и нажмите «Переместить сюда»'},disabled:!can},
    {label:'Удалить',run:()=>void deleteMusic(source,e),disabled:!can,danger:true}
@@ -582,7 +585,7 @@ async function changeServerSkin(s:ServerSkin,patch?:{visible:boolean,default:boo
 let skinSearchTimer:number|undefined;input('adminSkinSearch').oninput=()=>{skinPage=0;clearTimeout(skinSearchTimer);skinSearchTimer=window.setTimeout(()=>void loadAdminSkins(),200)};select('adminSkinFilter').onchange=()=>{skinPage=0;void loadAdminSkins()};
 btn('serverSkinUpload').onclick=()=>input('serverSkinFiles').click();
 input('serverSkinFiles').onchange=async()=>{if(identity.role!=='admin')return;const files=Array.from(input('serverSkinFiles').files??[]);input('serverSkinFiles').value='';btn('serverSkinUpload').disabled=true;let count=0;const errors:string[]=[];try{for(const file of files){if(identity.role!=='admin')break;el('serverSkinStatus').textContent='Загрузка '+file.name;try{const decoded=await decodeSkin(file);disposeSkin(decoded);const form=new FormData();form.append('file',file);await api('admin/skins','POST',form);count++}catch(e){errors.push(file.name+': '+String(e))}}el('serverSkinStatus').textContent='Загружено: '+count+(errors.length?' · '+errors.join('; '):'');await refreshServerSkins();await loadAdminSkins()}finally{btn('serverSkinUpload').disabled=false}};
-function updateSelection(ts=filtered()){const count=selectedTrackIDs.size;el('libraryBulk').hidden=!count;el('selectedTracks').textContent=count+' выбрано';btn('clearTracks').disabled=!count;btn('queueSelected').disabled=!count;btn('playlistSelected').disabled=!count;btn('playlistSelected').hidden=identity.role==='guest';btn('editMetadata').hidden=identity.role!=='admin';btn('editMetadata').disabled=!count||count>10000;btn('editMetadata').title=count>10000?'Выберите не более 10 000 треков':'';let n=0;for(const t of ts)if(selectedTrackIDs.has(t.id))n++;input('selectTracks').checked=ts.length>0&&n===ts.length;input('selectTracks').indeterminate=n>0&&n<ts.length;document.querySelectorAll<HTMLInputElement>('#library .track-select').forEach(c=>c.checked=selectedTrackIDs.has(c.dataset.id??''))}
+function updateSelection(ts=filtered()){const count=selectedTrackIDs.size;el('libraryBulk').hidden=!count;el('selectedTracks').textContent=count+' выбрано';btn('clearTracks').disabled=!count;btn('queueSelected').disabled=!count;btn('playlistSelected').disabled=!count;btn('playlistSelected').hidden=identity.role==='guest';btn('editMetadata').hidden=identity.role!=='admin';btn('editMetadata').disabled=!count||count>10000;btn('editMetadata').title=count>10000?'Выберите не более 10 000 треков':!count?'Выберите треки галочками для редактирования метаданных':'';let n=0;for(const t of ts)if(selectedTrackIDs.has(t.id))n++;input('selectTracks').checked=ts.length>0&&n===ts.length;input('selectTracks').indeterminate=n>0&&n<ts.length;document.querySelectorAll<HTMLInputElement>('#library .track-select').forEach(c=>c.checked=selectedTrackIDs.has(c.dataset.id??''))}
 input('selectTracks').onchange=()=>{for(const t of filtered())input('selectTracks').checked?selectedTrackIDs.add(t.id):selectedTrackIDs.delete(t.id);updateSelection()};
 btn('clearTracks').onclick=()=>{selectedTrackIDs.clear();selectionAnchor='';updateSelection()};btn('queueSelected').onclick=()=>add(library.filter(t=>selectedTrackIDs.has(t.id)));btn('playlistSelected').onclick=()=>void openAppend([...selectedTrackIDs]);
 let appendIDs:string[]=[],appendOwner:Identity|undefined;const appendDialog=el<HTMLDialogElement>('appendDialog');
@@ -608,9 +611,9 @@ void restoreSkins();void loadServiceTheme();
 const metadataFields=[['title','Название'],['author','Автор'],['group','Группа'],['year','Год'],['platform','Платформа'],['chip','Звуковой чип']] as const;
 let metadataIDs:string[]=[];
 const metadataDialog=el<HTMLDialogElement>('metadataDialog');
-btn('editMetadata').onclick=()=>{
- if(identity.role!=='admin'||!selectedTrackIDs.size||selectedTrackIDs.size>10000)return;
- metadataIDs=[...selectedTrackIDs];
+function openMetadata(ids:string[]){
+ if(identity.role!=='admin'||!ids.length||ids.length>10000)return;
+ metadataIDs=[...new Set(ids)];
  const single=metadataIDs.length===1?library.find(t=>t.id===metadataIDs[0]):undefined;
  el('metadataCount').textContent=metadataIDs.length+' треков';
  el('metadataStatus').textContent='';
@@ -623,7 +626,9 @@ btn('editMetadata').onclick=()=>{
   row.append(title,mode,value);return row;
  }));
  metadataDialog.showModal();
-};
+}
+btn('editMetadata').onclick=()=>openMetadata([...selectedTrackIDs]);
+btn('adminEditMetadata').onclick=()=>openMetadata(currentAdminTracks().map(t=>t.id));
 btn('metadataCancel').onclick=()=>metadataDialog.close();
 btn('metadataSave').onclick=async()=>{
  if(identity.role!=='admin'||btn('metadataSave').disabled)return;
@@ -768,7 +773,7 @@ async function replenishStation(){
  }finally{if(activeSmart===state&&generation===g)stationPending=false}
 }
 async function loadPublicStations(){
- try{publicStations=await api<Station[]>('stations');el('customStations').replaceChildren(...publicStations.map(s=>{
+ try{publicStations=await api<Station[]>('stations');el('customStationsEmpty').hidden=publicStations.length>0;el('customStations').replaceChildren(...publicStations.map(s=>{
   const b=action('',()=>startSmartStation(s));b.dataset.art='♫';b.dataset.station=s.id;const name=document.createElement('strong');name.textContent=s.name;const desc=document.createElement('span');desc.textContent=s.description||'Умная подборка';b.append(name,desc);return b
  }))}catch(e){message(String(e))}
 }
@@ -796,14 +801,14 @@ async function loadAdminStations(){
    const r=infoRow(s.name,(s.public?'Публичная':'Скрытая')+' · '+(s.description||'Умная подборка'));
    r.append(action('Изменить',()=>editStation(s)),action('▶',()=>startSmartStation(s,true)),action('Удалить',()=>{if(confirm('Удалить станцию «'+s.name+'»?'))void deleteStation(s.id)}));return r
   }));
-  if(!items.length)el('stationAdminList').textContent='Создайте первую радиостанцию.';
+  if(!items.length)el('stationAdminList').textContent='Пока нет станций. Нажмите «Создать», задайте правила отбора и опубликуйте станцию.';
  }catch(e){if(epoch===stationAdminEpoch)el('stationAdminStatus').textContent=String(e)}
 }
 async function deleteStation(id:string){
  if(identity.role!=='admin'||stationAdminBusy)return;stationAdminBusy=true;
  try{await api('admin/stations/'+encodeURIComponent(id),'DELETE');if(stationEditing===id)el('stationForm').hidden=true;await loadAdminStations();await loadPublicStations()}catch(e){el('stationAdminStatus').textContent=String(e)}finally{stationAdminBusy=false}
 }
-btn('stationNew').onclick=()=>editStation();btn('stationCancel').onclick=()=>{el('stationForm').hidden=true};
+btn('manageStations').onclick=()=>{if(identity.role==='admin')navigate('/admin?tab=stations')};btn('createStation').onclick=()=>{if(identity.role==='admin'){navigate('/admin?tab=stations');editStation()}};btn('stationNew').onclick=()=>editStation();btn('stationCancel').onclick=()=>{el('stationForm').hidden=true};
 el<HTMLFormElement>('stationForm').oninput=renderStationPreview;
 btn('stationTest').onclick=()=>startSmartStation(stationFormValue(),true);
 el<HTMLFormElement>('stationForm').onsubmit=async e=>{

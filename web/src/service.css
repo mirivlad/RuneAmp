@@ -348,3 +348,12 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service #activeStationBar{flex-wrap:wrap;margin-top:8px}
 #service #miniStationExit{font-size:11px;padding:2px 6px;max-width:100%;width:max-content}
 #service #miniStationExit[hidden],#service #activeStationBar[hidden]{display:none}
+
+/* Equal-height playlist cards, also when a custom theme wraps the count. */
+#service .playlist-catalog:not(.compact),#service .public-lists{align-items:stretch}
+#service .playlist-card:not(.compact) .playlist-card-info small{line-height:1.35;min-height:2.7em;overflow-wrap:anywhere}
+#service .playlist-card:not(.compact) .playlist-card-actions{margin-top:auto;padding-top:10px}
+#service .custom-station-heading{margin-top:24px}
+#service .custom-station-heading h3{margin:0;font-size:16px}
+#service .custom-station-heading button{flex-shrink:0}
+#service #customStationsEmpty[hidden]{display:none}

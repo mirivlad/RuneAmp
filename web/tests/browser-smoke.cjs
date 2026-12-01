@@ -57,7 +57,7 @@ const server=http.createServer((req,res)=>{
  await page.locator('#selectEntries').check();await page.waitForFunction(()=>document.querySelector('#selectedEntries').textContent.includes('100000'));
  await page.locator('#queueEntries').click();await page.waitForFunction(()=>document.querySelector('#queuecount').textContent.includes('100000'));
  await page.locator('#sendEntries').click();await page.locator('#appendTarget').selectOption('Test');await page.locator('#appendCommit').click();await page.locator('#appendDialog').waitFor({state:'hidden',timeout:60000});assert.equal(lists[0].ids.length,count);
- await page.locator('#tabLists').click();await page.locator('#adminLists .catalog-row').first().waitFor();await page.locator('#adminLists').getByRole('button',{name:'Изменить'}).first().click();await page.locator('#editorTracks .catalog-row').first().waitFor();assert((await page.locator('#editorTracks .catalog-row').count())<100);assert.equal(await page.locator('#editorLibrary .catalog-row').count(),0);
+ await page.locator('#tabLists').click();await page.locator('#adminLists .catalog-row').first().waitFor();await page.locator('#adminLists').getByRole('button',{name:'Изменить'}).first().click();await page.locator('#editorTracks .catalog-row').first().waitFor();assert((await page.locator('#editorTracks .catalog-row').count())<100);assert((await page.locator('#editorLibrary .catalog-row').count())>0);await page.waitForFunction(()=>document.querySelector('#editorMatchCount').textContent.startsWith('100000 найдено'));
  await page.locator('#editorFolders button[title="ZX"]').click();await page.locator('#editorFolders button[title="ZX/deep"]').click();assert((await page.locator('#editorLibrary .catalog-row').count())>0);assert((await page.locator('#editorLibrary .catalog-row').count())<100);
  await page.locator('#editorSearch').fill('song99999.pt3');await page.waitForFunction(()=>document.querySelector('#editorMatchCount').textContent.startsWith('1 найдено'));
  await page.locator('#editorTrackSearch').fill('song99999.pt3');await page.waitForFunction(()=>document.querySelector('#editorTrackCount').textContent.startsWith('1 /'));
@@ -69,7 +69,7 @@ const server=http.createServer((req,res)=>{
  await page.locator('#editorCancel').click();console.log('PASS playlist editor: folder navigation, global and playlist search, bulk add, no duplicates, mobile');
  await page.locator('#tabSkins').click();await page.locator('#serverSkinGrid .server-skin-card').first().waitFor();assert.equal(await page.locator('.default-skin').count(),1);await page.locator('#adminSkinFilter').selectOption('hidden');await page.waitForFunction(()=>document.querySelectorAll('#serverSkinGrid .server-skin-card').length===1&&document.querySelector('#serverSkinGrid .server-skin-card strong').textContent==='Blue');await page.locator('#serverSkinGrid').getByRole('button',{name:'⋯ Действия'}).click();await page.locator('#serviceActions').getByRole('button',{name:'Показать',exact:true}).waitFor();await page.keyboard.press('Escape');
  console.log('PASS admin editor virtualization, skin filtering and actions');
- await page.locator('#tabStations').click();await page.locator('#stationNew').click();
+ await page.locator('#radioNav').click();await page.locator('#customStationsEmpty').waitFor({state:'visible'});await page.locator('#createStation').click();await page.locator('#stationForm').waitFor({state:'visible'});
  await page.locator('#stationName').fill('Test smart station');await page.locator('#stationFolder').fill('ZX/deep');await page.locator('#stationQuery').fill('song99999.pt3');
  await page.waitForFunction(()=>document.querySelector('#stationPreview').textContent.startsWith('1 треков'));
  await page.locator('#stationPublic').uncheck();await page.locator('#stationSave').click();await page.locator('#stationAdminList .catalog-row').first().waitFor();assert.equal(stations.length,1);assert.equal(stations[0].public,false);
@@ -86,14 +86,14 @@ const server=http.createServer((req,res)=>{
  await page.locator('#libraryNav').click();await page.locator('#libraryPanel').waitFor({state:'visible'});await page.locator('#homeHero').waitFor({state:'hidden'});assert(page.url().endsWith('/library'));
  await page.locator('#folderGrid button[title="ZX"]').click();await page.locator('#folderGrid button[title="ZX/deep"]').click();
  await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.includes('100000'));
- await page.locator('#folderRecursive').uncheck();await page.locator('#folderGrid button[title="ZX"]').click();await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('0 '));
+ await page.locator('#folderGrid button[title="ZX"]').click();await page.locator('#folderRecursive').uncheck();await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('0 '));await page.locator('#folderGrid button[title="ZX/deep"]').click();assert(await page.locator('#folderRecursive').isChecked());
  await page.locator('#folderRecursive').check();await page.locator('#libraryFormat').selectOption('pt3');await page.locator('#search').fill('song99999.pt3');await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 '));
  await page.locator('#search').fill('');await page.locator('#librarySort').selectOption('name-desc');await page.waitForFunction(()=>document.querySelector('#library .track').textContent.includes('song99999'));
  assert((await page.locator('#library .track').count())<100);
  await page.locator('#toggleFolders').click();await page.locator('#folderTreeBody').waitFor({state:'hidden'});await page.locator('#toggleFolders').click();
  console.log('PASS library: nested tree, direct/recursive filters, format, search, sort, virtualization and collapse');
  await page.locator('#search').fill('song99999.pt3');await page.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 '));
- await page.locator('#selectTracks').check();await page.locator('#editMetadata').click();
+ assert(await page.locator('#editMetadata').isVisible());await page.locator('#library').getByRole('button',{name:'Метаданные: song99999.pt3'}).click();await page.locator('#metadataDialog').waitFor({state:'visible'});await page.locator('#metadataCancel').click();await page.locator('#selectTracks').check();await page.locator('#editMetadata').click();
  await page.locator('#metadataFields select[data-field="author"]').selectOption('set');
  await page.locator('#metadataFields input[data-field="author"]').fill('Demo Author 2026');
  await page.locator('#metadataSave').click();await page.locator('#metadataDialog').waitFor({state:'hidden'});
@@ -117,7 +117,7 @@ const server=http.createServer((req,res)=>{
  await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.setViewportSize({width:1440,height:900});
  console.log('PASS service navigation, history and mobile width');
  await page.locator('#listsNav').click();await page.locator('#listsCatalog .playlist-card').first().waitFor();await page.waitForFunction(()=>document.querySelectorAll('#listsCatalog .playlist-card').length===2);
- assert.equal(await page.locator('#listsCatalog .playlist-cover').count(),2);
+ assert.equal(await page.locator('#listsCatalog .playlist-cover').count(),2);const cards=await page.locator('#listsCatalog .playlist-card').evaluateAll(es=>es.map(e=>({h:e.getBoundingClientRect().height,action:e.querySelector('.playlist-card-actions').getBoundingClientRect().bottom})));assert(Math.abs(cards[0].h-cards[1].h)<1);assert(Math.abs(cards[0].action-cards[1].action)<1);
  await page.locator('#listsRows').click();assert.equal(await page.locator('#listsCatalog.compact .playlist-card').count(),2);
  await page.locator('#listsCards').click();await page.locator('#listsCatalog .playlist-card').filter({hasText:'Публичный'}).getByRole('button',{name:'Открыть Test'}).click();
  await page.locator('#detailTracks .track').first().waitFor();assert(new URL(page.url()).searchParams.get('scope')==='public');
