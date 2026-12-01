@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {stationPool,stationBatch,type Station} from '../src/smart-stations.ts';
+import {stationPool,stationBatch,readStationSession,type Station} from '../src/smart-stations.ts';
 const base={id:'a',name:'a.pt3',path:'ZX/Music/a.pt3',source:'music',format:'pt3',mode:'ay',size:10,author:'Demo',platform:'ZX Spectrum',chip:'AY'};
 const station:Station={id:'s',name:'Station',description:'',public:true,query:'',folder:'',formats:[],author:'',platform:'',chip:'',group:'',year:'',profile:'balanced'};
 const taste={likes:[],dislikes:['bad'],recent:[],plays:{}};
@@ -21,4 +21,12 @@ test('small pool never immediately repeats across cycle, excludes dislikes, hand
  const y=stationBatch([a,b,bad,c],seen,taste,'random',b,()=>0);assert.deepEqual(y.map(t=>t.id),['c']);
  const z=stationBatch([a,b,bad,c],seen,taste,'random',c,()=>0);assert.notEqual(z[0].id,'c');assert.ok(!z.some(t=>t.id==='bad'));
  assert.deepEqual(stationBatch([bad],new Set(),taste,'balanced',undefined),[]);
+});
+
+test('saved station state validates identity, bounded history and finite seek offsets',()=>{
+ const id='a'.repeat(32);
+ assert.deepEqual(readStationSession({id:'s',owner:'guest:',seen:[id,null,'x'],seconds:42.5}),{id:'s',owner:'guest:',seen:[id],seconds:42.5});
+ assert.equal(readStationSession({id:'s',seen:[]}),undefined);
+ assert.equal(readStationSession({id:'s',owner:'guest:',seen:[],seconds:Infinity})?.seconds,0);
+ assert.equal(readStationSession({id:'s',owner:'guest:',seen:[],seconds:-2})?.seconds,0);
 });

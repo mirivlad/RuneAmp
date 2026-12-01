@@ -21,7 +21,45 @@ const {chromium,firefox}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   assert.equal(new Set(played.slice(3,6)).size,3);
   assert.notEqual(played[2],played[3]);assert.notEqual(played[5],played[6]);
   assert.equal(await p.locator('#activeStation').textContent(),'Радио: Station test');
-  await p.locator('#miniNow').dblclick();await p.locator('#stop').click();assert(await p.locator('#activeStation').isHidden());
-  assert.deepEqual(errors,[]);console.log('PASS real WAV playback, station replenishment across cycles, no adjacent duplicate, stop');
+  // Stop preserves the station. Reload validates the public config and restores without autoplay.
+  await p.waitForFunction(()=>document.querySelector('#audio').currentTime>.45);
+  const old=await p.locator('#now').textContent();
+  await p.locator('#miniNow').dblclick();await p.locator('#stop').click();
+  assert(await p.locator('#activeStationBar').isVisible());
+  await p.waitForFunction(()=>JSON.parse(localStorage.getItem('runeamp-queue-v1')).station?.seconds>.4);
+  const saved=await p.evaluate(()=>JSON.parse(localStorage.getItem('runeamp-queue-v1')));
+  assert.equal(saved.station.seen.length,3);
+  await p.reload();
+  await p.waitForFunction(()=>document.querySelector('#activeStation').textContent==='Радио: Station test');
+  assert.equal(await p.locator('#now').textContent(),old);assert.equal(await p.locator('#audio').evaluate(a=>a.paused),true);
+  await p.locator('#miniPlay').click();
+  await p.waitForFunction(()=>document.querySelector('#status').textContent==='Воспроизведение');
+  assert.equal(await p.locator('#now').textContent(),old);
+  assert((await p.locator('#audio').evaluate(a=>a.currentTime))>=saved.station.seconds-.2,'restored native position');
+  await p.locator('#miniNow').dblclick();await p.locator('#stop').click();
+  await p.locator('#miniStationExit').click();assert(await p.locator('#activeStationBar').isHidden());
+  await p.waitForFunction(()=>!JSON.parse(localStorage.getItem('runeamp-queue-v1')).station);
+  await p.reload();assert(await p.locator('#activeStationBar').isHidden());
+  // Seed storage before the application starts in separate contexts.
+  async function seeded(state,changeRules=false){
+   const q=await b.newPage();
+   q.on('pageerror',e=>errors.push(String(e)));
+   await q.addInitScript(s=>{if(window.top===window)localStorage.setItem('runeamp-queue-v1',JSON.stringify(s))},state);
+   if(changeRules)await q.route('**/api/stations',async route=>{
+    const response=await route.fetch(),stations=await response.json();
+    await route.fulfill({response,json:stations.map(s=>({...s,query:'tone-0.wav'}))});
+   });
+   await q.goto(url+'/radio');return q;
+  }
+  const gone=await seeded({...saved,station:{...saved.station,id:'deleted-station'}});
+  await gone.waitForFunction(()=>document.querySelector('#playerNotice').textContent.includes('больше не опубликована'));
+  assert(await gone.locator('#activeStationBar').isHidden());await gone.close();
+  const foreign=await seeded({...saved,station:{...saved.station,owner:'admin:someone'}});
+  await foreign.waitForFunction(()=>!JSON.parse(localStorage.getItem('runeamp-queue-v1')).station);
+  assert(await foreign.locator('#activeStationBar').isHidden());await foreign.close();
+  const changed=await seeded(saved,true);
+  await changed.waitForFunction(()=>document.querySelector('#activeStation').textContent==='Радио: Station test');
+  assert.equal(await changed.locator('#queuecount').textContent(),'1 треков');assert.equal(await changed.locator('#now').textContent(),'tone-0.wav');await changed.close();
+  assert.deepEqual(errors,[]);console.log('PASS real WAV playback, station replenishment, no adjacent duplicate, stop/resume, reload with seek, explicit exit, invalid station and identity');
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

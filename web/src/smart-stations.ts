@@ -26,3 +26,11 @@ export function stationBatch<T extends LibraryTrack>(pool:readonly T[],seen:Set<
  }
  return out;
 }
+
+export type StationSession={id:string;owner:string;seen:string[];seconds:number};
+export function readStationSession(value:unknown):StationSession|undefined{
+ if(!value||typeof value!=='object')return;
+ const s=value as Record<string,unknown>;
+ if(typeof s.id!=='string'||!s.id||s.id.length>128||typeof s.owner!=='string'||s.owner.length>256||!Array.isArray(s.seen))return;
+ return {id:s.id,owner:s.owner,seen:s.seen.slice(-100000).filter((v):v is string=>typeof v==='string'&&v.length===32),seconds:typeof s.seconds==='number'&&Number.isFinite(s.seconds)&&s.seconds>=0?Math.min(s.seconds,604800):0};
+}

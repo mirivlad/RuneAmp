@@ -344,3 +344,7 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service .station-formats label{display:flex;gap:4px;align-items:center}
 #service #stationForm{margin-top:16px}
 @media(max-width:620px){#service .station-fields{grid-template-columns:1fr}}
+
+#service #activeStationBar{flex-wrap:wrap;margin-top:8px}
+#service #miniStationExit{font-size:11px;padding:2px 6px;max-width:100%;width:max-content}
+#service #miniStationExit[hidden],#service #activeStationBar[hidden]{display:none}
