@@ -2,8 +2,8 @@
 
 [![Угостить разработчика кофе / Buy me a coffee](https://img.shields.io/badge/Support-Buy%20me%20a%20coffee-7055a5?style=flat-square&logo=buymeacoffee&logoColor=white)](https://mirv.top/support/)
 
-**From chiptune to lossless.** Self-hosted музыкальный проигрыватель,
-выросший из Runes & Ramparts. Go, SQLite, TypeScript, Web Audio, WebAssembly.
+**From chiptune to lossless.** Self-hosted музыкальный проигрыватель.
+Go, SQLite, TypeScript, Web Audio, WebAssembly.
 GPL-3.0. Один контейнер, без внешней БД.
 
 **Текущая версия: 0.9.3.** [Релизы](https://github.com/mirivlad/RuneAmp/releases) · [История изменений](CHANGELOG.md) · [Темы сервиса](SERVICE-THEMES.md).
@@ -135,7 +135,7 @@ Go 1.26+, Node.js 22+, FFmpeg с libopenmpt и libgme.
 `cd web && npm ci && npm run build`; затем `go test ./...` и `go build ./cmd/runeamp`.
 Задайте RUNEAMP_MUSIC, RUNEAMP_UPLOADS, RUNEAMP_DATA, RUNEAMP_WEB=web/dist и RUNEAMP_PASSWORD.
 
-AY-декодеры перенесены из R&R; исходники и лицензии в third_party/ayfly и third_party/pt3.
+Исходники и лицензии AY-декодеров находятся в third_party/ayfly и third_party/pt3.
 Музыкальные композиции в репозиторий не включены.
 
 
