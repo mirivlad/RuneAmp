@@ -6,7 +6,7 @@
 Go, SQLite, TypeScript, Web Audio, WebAssembly.
 GPL-3.0. Один контейнер, без внешней БД.
 
-**Текущая версия: 0.9.3.** [Релизы](https://github.com/mirivlad/RuneAmp/releases) · [История изменений](CHANGELOG.md) · [Темы сервиса](SERVICE-THEMES.md).
+**Текущая версия: 0.9.4.** [Релизы](https://github.com/mirivlad/RuneAmp/releases) · [История изменений](CHANGELOG.md) · [Темы сервиса](SERVICE-THEMES.md).
 
 RuneAmp объединяет современную музыкальную библиотеку, классический проигрыватель в стиле Winamp и браузерные декодеры ретромузыки. Подходит для больших коллекций обычного аудио, чиптюна и трекерной музыки. Не требует установки клиента.
 

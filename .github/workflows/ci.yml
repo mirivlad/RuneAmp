@@ -27,6 +27,12 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      - name: Install browser regression test dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/runeamp-browser" --no-audit --no-fund playwright@1.62.1
+          "$RUNNER_TEMP/runeamp-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Mobile queue and skin regression
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/mobile-skins.cjs
   image:
     if: github.event_name != 'pull_request'
     needs: test
