@@ -65,7 +65,7 @@
 /* WSZ uses a 275x116 logical surface; controls share its exact coordinate system. */
 #playerWindow #wszPanel{width:100%;max-width:none;aspect-ratio:275/116;margin:5px 0;flex:none;border:0;position:relative;overflow:hidden}
 #playerWindow #wszCanvas{display:block;width:100%;height:100%;max-width:none;max-height:none;image-rendering:pixelated}
-#playerWindow.imported-skin>.display,#playerWindow.imported-skin>#seek,#playerWindow.imported-skin>.transport,#playerWindow.imported-skin .native-option{display:none!important}
+#playerWindow.imported-skin #playerTop>.display,#playerWindow.imported-skin #playerTop>#seek,#playerWindow.imported-skin #playerTop>.transport,#playerWindow.imported-skin .native-option{display:none!important}
 #playerWindow #wszPanel .wsz-controls{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 #playerWindow #wszPanel .wsz-controls button,#playerWindow #wszPanel .wsz-controls input{position:absolute;pointer-events:auto;margin:0;padding:0;border:0;border-radius:0;min-width:0;background:transparent;opacity:0;cursor:pointer}
 #playerWindow #wszPanel .wsz-controls button:focus-visible,#playerWindow #wszPanel .wsz-controls input:focus-visible{opacity:.35;outline:2px solid white;outline-offset:-2px;background:#fff;color:transparent}
@@ -96,7 +96,7 @@
 
 /* 0.2.8: a WSZ is the window, not a picture inside a second player. */
 #playerWindow.imported-skin{padding:3px;border:0;background:var(--shell-b)}
-#playerWindow.imported-skin>#dragHandle,#playerWindow.imported-skin>#wszTrackInfo,#playerWindow .options>#like,#playerWindow .options>#dislike,#playerWindow.imported-skin>.options{display:none!important}
+#playerWindow.imported-skin #playerTop>#dragHandle,#playerWindow.imported-skin #playerTop>#wszTrackInfo,#playerWindow .options>#like,#playerWindow .options>#dislike,#playerWindow.imported-skin #playerTop>.options{display:none!important}
 #playerWindow.imported-skin #wszPanel{margin:0}
 #playerWindow #wszDrag{position:absolute;left:7%;top:0;width:80%;height:12.1%;pointer-events:auto;cursor:move;touch-action:none}
 #wszMenu{left:0;top:0;width:7%!important;height:12.1%!important}
@@ -217,9 +217,34 @@ button.rating svg{vertical-align:middle;pointer-events:none}
 #now,#miniNow,#wszTrackName{cursor:pointer;user-select:none}
 #now:focus-visible,#miniNow:focus-visible,#wszTrackName:focus-visible{outline:1px solid currentColor;outline-offset:2px}
 
-/* Keep the virtual queue inside its own scrollport on mobile, even with tens of thousands of rows. */
-#playerWindow #nativeSkinSettings{flex:none;padding:0 8px;line-height:19px;font-size:16px}
+
+/* One bounded queue scrollport for every skin. Content/spacer height must never size the player. */
+#playerWindow{display:flex;flex-direction:column;overflow:hidden;min-height:0}
+#playerWindow[hidden]{display:none!important}
+#playerWindow #playerTop,#playerWindow #playerBottom{flex:0 0 auto;min-width:0;min-height:0}
+#playerWindow #playerTop{max-height:65%;overflow:auto;overscroll-behavior:contain}
+#playerWindow #playerBottom{max-height:30%;overflow:auto;overscroll-behavior:contain}
+#playerWindow #dragHandle{position:sticky;top:0;z-index:2;min-height:32px;flex-shrink:0;gap:5px}
+#playerWindow #dragHandle strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#playerWindow #format{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#playerWindow #nativeSkinSettings,#playerWindow #minimize{flex:none;padding:0 8px;line-height:19px;font-size:16px}
+#playerWindow #playlistBody:not([hidden]){display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden}
+#playerWindow #playlistTitle,#playerWindow #queueResize,#playerWindow #playlistActions{flex:0 0 auto}
+#playerWindow #wszPlaylistFrame{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+#playerWindow #queue,#playerWindow.wsz-framed #queue{flex:1 1 auto;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;contain:size layout}
+#playerWindow #wszBottom{position:sticky;top:0;z-index:2;background:var(--shell-b)}
+#playerWindow #playlistActions{max-height:40%;overflow:auto}
+@media(min-width:761px){
+ #playerWindow{max-height:calc(100dvh - 8px)}
+ #playerWindow #playerTop{max-height:60dvh}
+ #playerWindow #playerBottom{max-height:30dvh}
+ #playerWindow #queue,#playerWindow.wsz-framed #queue{height:var(--queue-height,187px)}
+}
 @media(max-width:760px){
- #playerWindow:not(.wsz-framed) #wszPlaylistFrame{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
- #playerWindow:not(.wsz-framed) #queue{height:0;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain}
+ #playerWindow{inset:auto 0 auto 0!important;top:var(--player-viewport-top,0px)!important;height:var(--player-viewport-height,100dvh);max-height:none;overflow:hidden}
+ body.visual-docked-mobile #playerWindow{height:calc(var(--player-viewport-height,100dvh)*.58)!important}
+ #playerWindow #playlistBody:not([hidden]),#playerWindow #wszPlaylistFrame{flex:1 1 0;min-height:0}
+ #playerWindow #queue,#playerWindow.wsz-framed #queue{height:0;flex:1 1 0;min-height:0}
+ #playerWindow #dragHandle{min-height:38px;touch-action:auto}
+ #playerWindow #dragHandle strong{letter-spacing:.7px}
 }

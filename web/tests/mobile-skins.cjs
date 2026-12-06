@@ -3,8 +3,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const http=require('node:http'),{zipSync}=require('fflate');
 const root=path.resolve(__dirname,'../dist');
 const tracks=Array.from({length:27275},(_,i)=>({id:i.toString(16).padStart(32,'0'),source:'music',name:'song'+i+'.pt3',path:'ZX/song'+i+'.pt3',mode:'ay',format:'pt3',size:300}));
-function bmp(color){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h,color);b.fill(0,0,54);b.write('BM');b.writeUInt32LE(b.length,2);b.writeUInt32LE(54,10);b.writeUInt32LE(40,14);b.writeInt32LE(w,18);b.writeInt32LE(h,22);b.writeUInt16LE(1,26);b.writeUInt16LE(24,28);return b}
-const archives={a:zipSync({'main.bmp':bmp(40)}),b:zipSync({'main.bmp':bmp(90)})};
+function bmp(color,w=275,h=116){const stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h,color);b.fill(0,0,54);b.write('BM');b.writeUInt32LE(b.length,2);b.writeUInt32LE(54,10);b.writeUInt32LE(40,14);b.writeInt32LE(w,18);b.writeInt32LE(h,22);b.writeUInt16LE(1,26);b.writeUInt16LE(24,28);return b}
+const archives={a:zipSync({'main.bmp':bmp(40)}),b:process.env.LAYOUT_WSZ_FIXTURE?fs.readFileSync(process.env.LAYOUT_WSZ_FIXTURE):zipSync({'main.bmp':bmp(90),'pledit.bmp':bmp(70,280,120)})};
 let preferred='a';
 const skins=()=>['a','b','broken'].map(id=>({id,name:id,size:archives[id]?.length||1,visible:true,default:id===preferred}));
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');const json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
@@ -24,16 +24,19 @@ try{
  const url='http://127.0.0.1:'+server.address().port;
  const waitSkin=async(s,explicit)=>p.waitForFunction(([s,e])=>{const v=JSON.parse(localStorage.getItem('runeamp-visual-v1')||'{}');return v.skin===s&&v.explicit===e&&document.querySelector('#playerWindow').classList.contains('imported-skin')===s.startsWith('server:')},[s,explicit]);
  const open=()=>p.locator('#openPlayer').click(),settings=()=>p.locator('#wszShowSettings').click();
+ const checkLayout=async()=>{const l=await p.evaluate(()=>{const q=document.querySelector('#queue'),w=document.querySelector('#playerWindow'),b=document.querySelector('#wszShowSettings'),r=b.getBoundingClientRect(),t=document.querySelector(w.classList.contains('imported-skin')?'#wszPanel':'#dragHandle').getBoundingClientRect(),v=visualViewport;return {queue:q.clientHeight,scroll:q.scrollHeight,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.id,top:t.top,headerBottom:t.bottom,headerLimit:document.querySelector('#playerTop').getBoundingClientRect().bottom,bottom:r.bottom,viewTop:v.offsetTop,viewBottom:v.offsetTop+v.height,windowBottom:w.getBoundingClientRect().bottom,scrollTop:w.scrollTop}});assert(l.queue>0&&l.queue<l.viewBottom-l.viewTop&&l.scroll>100000,JSON.stringify(l));assert.equal(l.hit,'wszShowSettings',JSON.stringify(l));assert(l.top>=l.viewTop-1&&l.headerBottom<=l.headerLimit+1&&l.bottom<=l.viewBottom+1&&l.windowBottom<=l.viewBottom+1&&l.scrollTop===0,JSON.stringify(l));};
+ const checkSizes=async()=>{for(const viewport of [{width:360,height:640},{width:393,height:738},{width:412,height:860},{width:393,height:520}]){await p.setViewportSize(viewport);await p.waitForTimeout(100);await checkLayout()}};
  await p.goto(url);await p.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='27275');await waitSkin('silver',true);await open();
  const layout=await p.evaluate(()=>{const q=document.querySelector('#queue'),b=document.querySelector('#wszShowSettings'),r=b.getBoundingClientRect();return {height:q.clientHeight,scroll:q.scrollHeight,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.id,windowScroll:document.querySelector('#playerWindow').scrollHeight,viewport:innerHeight}});
  assert(layout.height>0&&layout.height<layout.viewport&&layout.scroll>100000);assert.equal(layout.hit,'wszShowSettings');assert(layout.windowScroll<=layout.viewport+2);
- await p.locator('#queue').evaluate(e=>e.scrollTop=e.scrollHeight);await p.waitForFunction(()=>Array.from(document.querySelectorAll('#queue .track')).some(e=>e.textContent.includes('song27274')));
- await p.locator('#nativeSkinSettings').click();await p.locator('#skin').selectOption('default');await waitSkin('server:a',false);
+ await checkSizes();await p.setViewportSize({width:393,height:738});await p.locator('#queue').evaluate(e=>e.scrollTop=e.scrollHeight);await p.waitForFunction(()=>Array.from(document.querySelectorAll('#queue .track')).some(e=>e.textContent.includes('song27274')));
+ await checkLayout();await p.locator('#nativeSkinSettings').click();await checkLayout();await p.locator('#skin').selectOption('default');await waitSkin('server:a',false);
  await settings();await p.locator('#skin').selectOption('server:broken');await p.waitForFunction(()=>document.querySelector('#playerNotice').textContent.includes('Скин недоступен'));await waitSkin('server:a',false);
- await p.locator('#skin').selectOption('server:b');await waitSkin('server:b',true);
+ await p.locator('#skin').selectOption('server:b');await waitSkin('server:b',true);await checkSizes();await p.setViewportSize({width:393,height:738});await p.locator('#eqToggle').click();await settings();await checkLayout();await p.locator('#eqToggle').click();await settings();
  await p.locator('#wszMin').click();await open();await waitSkin('server:b',true);
  await settings();await p.locator('#skin').selectOption('default');await waitSkin('server:a',false);
  await p.locator('#wszMin').click();preferred='b';await open();await waitSkin('server:b',false);
  await p.reload();await waitSkin('server:b',false);assert.equal(await p.locator('#skin').inputValue(),'default');
- assert.deepEqual(errors,[]);console.log('PASS 27275-track mobile queue, header and footer settings, default, explicit choice, failed download, reopen and reload');
+ await p.setViewportSize({width:1280,height:720});await open();await p.locator('#queueResize').focus();await p.keyboard.press('End');await p.waitForTimeout(150);await checkLayout();await p.setViewportSize({width:1024,height:500});await p.waitForTimeout(150);await checkLayout();await p.locator('#wszMin').click();await p.setViewportSize({width:393,height:738});await open();await checkLayout();
+ assert.deepEqual(errors,[]);console.log('PASS native and framed WSZ layout, 27275 tracks, four mobile viewports, header/footer, desktop resizing, default and manual skin choices, failed download, reopen and reload');
 }finally{await browser?.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
