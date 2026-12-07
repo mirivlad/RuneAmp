@@ -248,3 +248,9 @@ button.rating svg{vertical-align:middle;pointer-events:none}
  #playerWindow #dragHandle{min-height:38px;touch-action:auto}
  #playerWindow #dragHandle strong{letter-spacing:.7px}
 }
+
+/* Sharing uses a distinct icon from the expand-player arrow. */
+.track-share svg{display:block;flex:none;pointer-events:none}
+#playerWindow #queue .track-share{display:flex;align-items:center;justify-content:center;flex:0 0 26px;width:26px;min-width:0;padding:3px}
+#playerWindow #queue .track .info{min-width:0;flex:1}
+#playerWindow #playerShare{display:inline-flex;align-items:center;justify-content:center}

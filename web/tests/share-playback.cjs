@@ -20,11 +20,34 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  const register=await owner.request.post(url+'/api/register',{headers:jsonHeaders,data:{name:'alice',password:'test-password'}});assert(register.ok(),await register.text());
  const tracks=await owner.request.get(url+'/api/library').then(r=>r.json());assert.equal(tracks.length,3);const alpha=tracks.find(t=>t.name==='Alpha.wav'),beta=tracks.find(t=>t.name==='Beta.wav'),gamma=tracks.find(t=>t.name==='Gamma.wav');
  let r=await owner.request.put(url+'/api/personal-playlists',{headers:jsonHeaders,data:{name:'Private selection',ids:[beta.id,alpha.id]}});assert(r.ok(),await r.text());
- await page.goto(url+'/library');await page.waitForFunction(()=>document.querySelector('#account').textContent.includes('alice'));
+ await page.addInitScript(ids=>{if(window===window.top&&!localStorage.getItem('runeamp-queue-v1'))localStorage.setItem('runeamp-queue-v1',JSON.stringify({ids,current:ids[0],selected:ids[0]}))},[alpha.id,beta.id]);
+ await page.goto(url+'/library');await page.waitForFunction(()=>document.querySelector('#account').textContent.includes('alice')&&document.querySelector('#playlistcount').textContent==='2');
  await page.locator('#openPlayer').click();await page.locator('#nativeSkinSettings').click();
  await page.locator('#skinFile').setInputFiles({name:'Red test.wsz',mimeType:'application/zip',buffer:Buffer.from(zipSync({'main.bmp':bmp()}))});
- await page.waitForFunction(()=>document.querySelector('#playerWindow').classList.contains('imported-skin'));await page.locator('#wszMin').click();
- await page.getByRole('button',{name:'Поделиться Alpha.wav',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('#playerWindow').classList.contains('imported-skin'));
+ // Share the queued non-current track without changing selection or playback,
+ // both in the desktop window and in a mobile full-screen player.
+ for(const width of [1440,390,320]){
+  await page.setViewportSize({width,height:800});
+  const q=page.locator('#queue').getByRole('button',{name:'Поделиться Beta.wav',exact:true});await q.waitFor();
+  assert(await q.evaluate(b=>{const r=b.getBoundingClientRect(),c=b.closest('.track').getBoundingClientRect();return r.left>=c.left-1&&r.right<=c.right+1&&r.bottom<=c.bottom+1}));
+  await q.click();await page.locator('#shareDialog').waitFor({state:'visible'});
+  assert.equal(await page.locator('#shareTarget').textContent(),'Beta.wav');
+  await page.locator('#shareClose').click();assert.equal(await page.locator('#now').textContent(),'Alpha.wav');
+  assert((await page.locator('#queue .selected').textContent()).includes('Alpha.wav'));
+ }
+ await page.locator('#wszMin').click();
+ for(const width of [320,390,1440]){
+  await page.setViewportSize({width,height:800});
+  assert(await page.locator('#miniShare').evaluate(b=>{const r=b.getBoundingClientRect(),p=b.closest('.mini').getBoundingClientRect(),o=document.querySelector('#miniOpen').getBoundingClientRect();return r.left>=p.left&&r.right<=p.right&&r.right<=o.left&&o.right<=innerWidth+1}));
+  await page.locator('#miniShare').click();await page.locator('#shareDialog').waitFor({state:'visible'});
+  assert.equal(await page.locator('#shareTarget').textContent(),'Alpha.wav');
+  await page.locator('#shareClose').click();
+ }
+ // The ordinary library action still opens the same dialog.
+ await page.locator('#library').getByRole('button',{name:'Поделиться Alpha.wav',exact:true}).click();
+ await page.locator('#shareClose').click();
+ await page.locator('#miniShare').click();
  await page.waitForFunction(()=>!document.querySelector('#shareCreate').disabled);
  const pixel=await page.locator('#sharePreview').evaluate(c=>Array.from(c.getContext('2d').getImageData(190,200,1,1).data));assert(pixel[0]>150&&pixel[1]<100&&pixel[2]<80,'actual skin pixel '+pixel);
  await page.locator('#shareCreate').click();await page.locator('#shareURL').waitFor({state:'visible'});const single=await page.locator('#shareURL').inputValue();assert(single.startsWith(url+'/s/'));
@@ -48,12 +71,19 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  await listener.addInitScript(saved=>{if(window===window.top&&!localStorage.getItem('runeamp-queue-v1'))localStorage.setItem('runeamp-queue-v1',saved)},saved);
  r=await guest.request.get(single);assert(r.ok());let html=await r.text();assert(html.includes('property="og:title" content="Alpha.wav"')&&html.includes(single+'/preview.png'));
  r=await guest.request.get(single+'/preview.png');assert(r.ok()&&r.headers()['content-type']==='image/png');assert.equal((await r.body()).subarray(1,4).toString(),'PNG');
- await listener.goto(playlist);await listener.waitForFunction(()=>document.querySelector('#sharedTitle').textContent==='Private selection'&&document.querySelector('#playlistcount').textContent==='2');
- assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert(await listener.locator('#playerWindow').isVisible());assert(await listener.locator('#publicPage').isHidden());
+ await listener.goto(playlist);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='2'&&!document.querySelector('#playerWindow').hidden);
+ assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert(await listener.locator('#playerWindow').isVisible());assert(await listener.locator('#publicPage').isVisible());assert(await listener.locator('#homeHero').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#sharedPage').count(),0);assert((await listener.locator('#queue .track').nth(1).textContent()).includes('Alpha.wav'));
  if(await listener.locator('#audio').evaluate(a=>a.paused))await listener.locator('#play').click();
  await listener.waitForFunction(()=>{const a=document.querySelector('#audio');return !a.paused&&a.currentTime>0},{},{timeout:15000});
  await listener.waitForTimeout(500);assert.equal(await listener.evaluate(()=>localStorage.getItem('runeamp-queue-v1')),saved);
- await listener.goto(single);await listener.waitForFunction(()=>document.querySelector('#sharedTitle').textContent==='Alpha.wav'&&document.querySelector('#playlistcount').textContent==='1');assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');
+ // The link uses the normal SPA; navigation must not replace its temporary queue.
+ await listener.locator('#minimize').click();await listener.locator('#libraryNav').click();
+ await listener.waitForURL('**/library');assert(await listener.locator('#libraryPanel').isVisible());assert.equal(await listener.locator('#playlistcount').textContent(),'2');assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert.equal(await listener.evaluate(()=>localStorage.getItem('runeamp-queue-v1')),saved);
+ await listener.locator('#home').click();assert(await listener.locator('#homeHero').isVisible());assert.equal(await listener.locator('#playlistcount').textContent(),'2');
+ await listener.setViewportSize({width:1440,height:900});
+ await listener.goto(single);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='1'&&!document.querySelector('#playerWindow').hidden);
+ assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');assert(await listener.locator('#homeHero').isVisible());assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert.equal(await listener.locator('#sharedPage').count(),0);
+ await listener.setViewportSize({width:393,height:738});
  await listener.goto(url+'/library');await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='1');assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');
  // Long press through Chromium's real touch input, then tap another track.
  const first=listener.locator('#library .track').nth(0).locator('.info');await first.waitFor();await first.evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest'}));await delay(200);
@@ -66,6 +96,6 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  await page.locator('#listsNav').click();await page.locator('#manageShares').click();await page.waitForFunction(()=>document.querySelectorAll('#shareListItems .catalog-row').length===2);page.once('dialog',d=>d.accept());await page.locator('#shareListItems .catalog-row').filter({hasText:'Alpha.wav'}).getByRole('button',{name:'Отозвать'}).click();await page.waitForFunction(()=>document.querySelectorAll('#shareListItems .catalog-row').length===1);
  assert.deepEqual(errors,[]);
  for(const endpoint of [single,single+'/preview.png',single.replace('/s/','/api/shares/')])assert.equal((await guest.request.get(endpoint)).status(),404);
- console.log('PASS real server: WSZ preview, private playlist, guest playback, saved queue isolation, Open Graph, revoke, group/folder drag and touch long press');
+ console.log('PASS real server: queue and mini-player sharing, WSZ preview, private playlist, guest playback, saved queue isolation, Open Graph, revoke, group/folder drag and touch long press');
  }finally{await browser?.close();if(server){server.kill();await new Promise(r=>{if(server.exitCode!==null)return r();server.once('exit',r);setTimeout(r,1000).unref()})}fs.rmSync(root,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});
