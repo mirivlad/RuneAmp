@@ -393,7 +393,6 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service #shareListItems .catalog-row{display:flex;flex-wrap:wrap;gap:8px;padding:8px}
 #service #shareListItems .catalog-row .info{flex:1 1 100%;min-width:0}
 #service #shareListItems input{flex:1;min-width:120px}
-#service #sharedPage a{color:var(--app-accent)}
 
 /* Playlist actions must fit the actual card, not the viewport width.
    Secondary actions live in the same accessible service action dialog. */

@@ -71,12 +71,19 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  await listener.addInitScript(saved=>{if(window===window.top&&!localStorage.getItem('runeamp-queue-v1'))localStorage.setItem('runeamp-queue-v1',saved)},saved);
  r=await guest.request.get(single);assert(r.ok());let html=await r.text();assert(html.includes('property="og:title" content="Alpha.wav"')&&html.includes(single+'/preview.png'));
  r=await guest.request.get(single+'/preview.png');assert(r.ok()&&r.headers()['content-type']==='image/png');assert.equal((await r.body()).subarray(1,4).toString(),'PNG');
- await listener.goto(playlist);await listener.waitForFunction(()=>document.querySelector('#sharedTitle').textContent==='Private selection'&&document.querySelector('#playlistcount').textContent==='2');
- assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert(await listener.locator('#playerWindow').isVisible());assert(await listener.locator('#publicPage').isHidden());
+ await listener.goto(playlist);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='2'&&!document.querySelector('#playerWindow').hidden);
+ assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert(await listener.locator('#playerWindow').isVisible());assert(await listener.locator('#publicPage').isVisible());assert(await listener.locator('#homeHero').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#sharedPage').count(),0);assert((await listener.locator('#queue .track').nth(1).textContent()).includes('Alpha.wav'));
  if(await listener.locator('#audio').evaluate(a=>a.paused))await listener.locator('#play').click();
  await listener.waitForFunction(()=>{const a=document.querySelector('#audio');return !a.paused&&a.currentTime>0},{},{timeout:15000});
  await listener.waitForTimeout(500);assert.equal(await listener.evaluate(()=>localStorage.getItem('runeamp-queue-v1')),saved);
- await listener.goto(single);await listener.waitForFunction(()=>document.querySelector('#sharedTitle').textContent==='Alpha.wav'&&document.querySelector('#playlistcount').textContent==='1');assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');
+ // The link uses the normal SPA; navigation must not replace its temporary queue.
+ await listener.locator('#minimize').click();await listener.locator('#libraryNav').click();
+ await listener.waitForURL('**/library');assert(await listener.locator('#libraryPanel').isVisible());assert.equal(await listener.locator('#playlistcount').textContent(),'2');assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert.equal(await listener.evaluate(()=>localStorage.getItem('runeamp-queue-v1')),saved);
+ await listener.locator('#home').click();assert(await listener.locator('#homeHero').isVisible());assert.equal(await listener.locator('#playlistcount').textContent(),'2');
+ await listener.setViewportSize({width:1440,height:900});
+ await listener.goto(single);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='1'&&!document.querySelector('#playerWindow').hidden);
+ assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');assert(await listener.locator('#homeHero').isVisible());assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert.equal(await listener.locator('#sharedPage').count(),0);
+ await listener.setViewportSize({width:393,height:738});
  await listener.goto(url+'/library');await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='1');assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');
  // Long press through Chromium's real touch input, then tap another track.
  const first=listener.locator('#library .track').nth(0).locator('.info');await first.waitFor();await first.evaluate(e=>e.scrollIntoView({block:'center',inline:'nearest'}));await delay(200);

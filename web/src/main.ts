@@ -319,7 +319,6 @@ async function initIdentity(){if(identityCheck||authBusy)return;identityCheck=tr
 async function authenticate(register:boolean){if(authBusy||identity.role!=='guest')return;const name=input('loginName').value,password=input('loginPassword').value;authBusy=true;authEpoch++;btn('login').disabled=btn('register').disabled=true;try{const id=await api<Identity>(register?'register':'login','POST',JSON.stringify({name,password}));auth.close();input('loginPassword').value='';await setIdentity(id)}catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('login').disabled=btn('register').disabled=false}}
 el<HTMLFormElement>('authForm').onsubmit=e=>{e.preventDefault();void authenticate(false)};btn('register').onclick=()=>void authenticate(true);btn('authClose').onclick=()=>auth.close();btn('account').onclick=async()=>{if(authBusy)return;if(identity.role==='guest'){openAuth();return}authBusy=true;authEpoch++;try{await setIdentity(await api<Identity>('logout','POST'))}catch(e){message(String(e))}finally{authBusy=false}};
 function routePage(){
- if(sharedToken){el('publicPage').hidden=el('listsPage').hidden=el('adminPage').hidden=true;el('sharedPage').hidden=false;return}
  const wantsAdmin=location.pathname==='/admin';if(location.pathname!=='/playlists'&&!wantsAdmin)el('listEditor').hidden=true;
  if(wantsAdmin&&identityReady&&identity.role==='listener'){window.history.replaceState(null,'','/');message('Раздел доступен только администратору.')}
  renderServiceTheme();const path=location.pathname,admin=path==='/admin',lists=path==='/playlists',radio=path==='/radio',libraryPage=['/library','/favorites','/recent'].includes(path);
@@ -330,7 +329,7 @@ function routePage(){
  if(radio)void loadPublicStations();if(admin&&identity.role==='admin'){showAdminTab();void fetchSaved()}else if(lists){syncPlaylistRoute();void fetchSaved()}
  for(const [id,on] of [['home',!admin&&!lists&&!radio&&!libraryPage],['radioNav',radio],['libraryNav',path==='/library'],['favoritesNav',path==='/favorites'],['recentNav',path==='/recent'],['listsNav',lists],['adminNav',admin&&identity.role==='admin']] as const){if(on)btn(id).setAttribute('aria-current','page');else btn(id).removeAttribute('aria-current')}
 }
-function navigate(path:string){if(sharedToken){location.assign(path);return}if(location.pathname+location.search!==path){el('listEditor').hidden=true;historyAPI(path)}routePage();window.scrollTo(0,0)}
+function navigate(path:string){if(location.pathname+location.search!==path){el('listEditor').hidden=true;historyAPI(path)}routePage();window.scrollTo(0,0)}
 function historyAPI(path:string){window.history.pushState(null,'',path)}
 window.addEventListener('popstate',()=>{el('listEditor').hidden=true;routePage()});btn('home').onclick=btn('adminBack').onclick=()=>navigate('/');btn('adminNav').onclick=()=>{if(identity.role==='admin')navigate('/admin'+(adminTab?'?tab='+adminTab:''))};btn('adminLogin').onclick=openAuth;btn('radioNav').onclick=()=>navigate('/radio');btn('libraryNav').onclick=()=>showLibrary('all');btn('favoritesNav').onclick=()=>showLibrary('likes');btn('recentNav').onclick=()=>showLibrary('recent');
 
@@ -750,7 +749,7 @@ btn('eqNativePresets').onclick=btn('eqSkinPresets').onclick=()=>{el('eqPresetToo
 for(const id of ['balance','wszBalance']){input(id).oninput=()=>{eq.balance=Number(input(id).value)/100;eqChange()};input(id).ondblclick=()=>{eq.balance=0;eqChange()}}
 btn('queueActionsToggle').onclick=()=>{if(el('playlistBody').hidden)el('playlistBody').hidden=false;el('playlistActions').hidden=!el('playlistActions').hidden;el('playerSettings').hidden=true;el('wszActionMenu').hidden=true;fitQueue();clampWindow()};
 installServiceIcons();if(matchMedia('(max-width:760px)').matches){el('folderTreeBody').hidden=true;btn('toggleFolders').setAttribute('aria-expanded','false')}readTaste();settings();changeVolume();syncEQ();renderQueue();updateNow();applyRole();routePage();void fetchLibrary();void initIdentity();document.addEventListener('visibilitychange',()=>{if(!document.hidden)void initIdentity()});window.addEventListener('focus',()=>void initIdentity());setInterval(()=>{if(!document.hidden)void initIdentity()},60000);
-void restoreSkins().then(()=>{if(sharedToken)void loadSharedPage()});void loadServiceTheme();
+void restoreSkins().then(()=>{if(sharedToken)void loadSharedQueue()});void loadServiceTheme();
 
 const metadataFields=[['title','Название'],['author','Автор'],['group','Группа'],['year','Год'],['platform','Платформа'],['chip','Звуковой чип']] as const;
 let metadataIDs:string[]=[];
@@ -1038,16 +1037,16 @@ async function loadShareList(){
 }
 function openShareList(all=false){if(identity.role==='guest')return;el('shareAllLabel').hidden=identity.role!=='admin';input('shareAll').checked=all&&identity.role==='admin';if(!shareListDialog.open)shareListDialog.showModal();void loadShareList()}
 btn('manageShares').onclick=()=>openShareList();btn('adminShareLinks').onclick=()=>openShareList(true);btn('shareListClose').onclick=()=>shareListDialog.close();input('shareAll').onchange=()=>void loadShareList();
-async function loadSharedPage(){
+async function loadSharedQueue(){
  if(!sharedToken)return;
- try{const v=await api<ShareView>('shares/'+sharedToken);el('sharedTitle').textContent=v.title;el('sharedDescription').textContent=v.description;
-  if(!v.tracks.length){el('sharedDescription').textContent='В плейлисте нет доступных композиций.';return}
+ try{const v=await api<ShareView>('shares/'+sharedToken);
+  if(!v.tracks.length){message('В плейлисте нет доступных композиций.');return}
   if(v.skin!=='receiver'){if(v.skin.startsWith('server:')&&!serverSkins.some(s=>'server:'+s.id===v.skin))await chooseSkin('default');else await chooseSkin(v.skin)}
-  stopPlayback();queueRestored=true;queue=v.tracks;current=selected=0;bag=[];history=[];failed.clear();shuffle=false;repeat='off';input('shuffle').checked=false;select('repeat').value='off';renderQueue();updateNow();showPlayer(true);btn('sharedPlay').disabled=btn('sharedOpenPlayer').disabled=false;
+  stopPlayback();queueRestored=true;queue=v.tracks;current=selected=0;bag=[];history=[];failed.clear();shuffle=false;repeat='off';input('shuffle').checked=false;select('repeat').value='off';renderQueue();updateNow();showPlayer(true);el('playlistBody').hidden=false;renderWSZ();fitQueue();
   // Respect the browser's autoplay policy. Without a trusted gesture the
   // explicit Play button remains available, including for Web Audio formats.
   const policy=(navigator as Navigator&{getAutoplayPolicy?:(type:string)=>string}).getAutoplayPolicy?.('audiocontext');
   if(policy!=='disallowed'&&policy!=='allowed-muted'){sharedAutoplayPending=true;void playAt(0).finally(()=>{sharedAutoplayPending=false})}
- }catch(e){el('sharedDescription').textContent='Ссылка недоступна: '+String(e)}
+ }catch(e){message('Ссылка недоступна: '+String(e))}
 }
-btn('sharedPlay').onclick=()=>{showPlayer(true);if(sharedAutoplayPending||!active||paused)togglePlay()};btn('sharedOpenPlayer').onclick=()=>showPlayer(true);
+
