@@ -394,3 +394,27 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service #shareListItems .catalog-row .info{flex:1 1 100%;min-width:0}
 #service #shareListItems input{flex:1;min-width:120px}
 #service #sharedPage a{color:var(--app-accent)}
+
+/* Playlist actions must fit the actual card, not the viewport width.
+   Secondary actions live in the same accessible service action dialog. */
+#service main .playlist-section-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px}
+#service main .playlist-section-head h2{margin:0;flex:0 0 auto}
+#service main .playlist-header-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;min-width:0;margin-left:auto}
+#service main .playlist-card-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%;min-width:0;align-items:stretch}
+#service main .playlist-card-actions:has(.playlist-more){grid-template-columns:repeat(4,minmax(0,1fr))}
+#service main .playlist-card-actions button{width:100%;min-width:0;min-height:36px;padding:4px 0;white-space:nowrap;line-height:1;font-size:15px;display:flex;align-items:center;justify-content:center}
+#service main .playlist-card.compact{width:100%;min-width:0}
+#service main .playlist-card.compact .playlist-open{min-width:0;flex:1}
+#service main .playlist-card.compact .playlist-card-actions{flex:0 0 auto;width:140px}
+#service main .playlist-card.compact .playlist-card-info{overflow:hidden}
+#service main .public-lists:empty{display:none}
+#service main .public-lists .playlist-empty{grid-column:1/-1;margin:0}
+@media(max-width:480px){
+ #service main .playlist-section-head{align-items:flex-start}
+ #service main .playlist-header-actions{justify-content:flex-start;margin-left:0}
+ #service main .playlist-card-actions{gap:3px}
+ #service main .playlist-card-actions button{min-height:40px;padding:3px 0}
+ #service main .playlist-card.compact{flex-wrap:wrap;gap:8px}
+ #service main .playlist-card.compact .playlist-open{flex:1 1 100%}
+ #service main .playlist-card.compact .playlist-card-actions{width:100%;flex:1 1 100%}
+}
