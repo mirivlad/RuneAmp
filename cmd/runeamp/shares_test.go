@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -39,6 +41,7 @@ func TestShares(t *testing.T) {
 	mux.HandleFunc("POST /api/shares", ac.require("listener", a.shareCreate(ac)))
 	mux.HandleFunc("GET /api/shares", ac.require("listener", a.shareList(ac)))
 	mux.HandleFunc("GET /api/shares/{token}", a.shareGet)
+	mux.HandleFunc("GET /api/shares/{token}/skin", a.sharedSkin)
 	mux.HandleFunc("DELETE /api/shares/{token}", ac.require("listener", a.shareRevoke(ac)))
 	mux.HandleFunc("GET /s/{token}", a.sharePage(web))
 	mux.HandleFunc("GET /s/{token}/preview.png", a.shareImage)
@@ -171,4 +174,54 @@ func TestShares(t *testing.T) {
 	other := create(body, alice)
 	check(call("DELETE", "/api/shares/"+other.Token, "", admin), 200)
 	check(call("GET", "/api/shares/"+other.Token, "", nil), 404)
+
+	// A valid flat WSZ; unsupported entries must never be published.
+	makeArchive := func(extra bool) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		z := zip.NewWriter(&buf)
+		bmp := make([]byte, 54+((275*3+3)&^3)*116)
+		copy(bmp, "BM")
+		binary.LittleEndian.PutUint32(bmp[2:], uint32(len(bmp)))
+		binary.LittleEndian.PutUint32(bmp[10:], 54)
+		binary.LittleEndian.PutUint32(bmp[14:], 40)
+		binary.LittleEndian.PutUint32(bmp[18:], 275)
+		binary.LittleEndian.PutUint32(bmp[22:], 116)
+		binary.LittleEndian.PutUint16(bmp[26:], 1)
+		binary.LittleEndian.PutUint16(bmp[28:], 24)
+		w, err := z.Create("main.bmp")
+		if err != nil { t.Fatal(err) }
+		if _, err = w.Write(bmp); err != nil { t.Fatal(err) }
+		if extra {
+			w, err = z.Create("private.txt")
+			if err != nil { t.Fatal(err) }
+			if _, err = w.Write([]byte("not a skin resource")); err != nil { t.Fatal(err) }
+		}
+		if err = z.Close(); err != nil { t.Fatal(err) }
+		return buf.Bytes()
+	}
+	archive := makeArchive(false)
+	skinRequest := func(track, kind string, b []byte) string {
+		p, _ := json.Marshal(map[string]any{"kind":"track", "target":track, "skin":kind, "skinArchive":base64.StdEncoding.EncodeToString(b)})
+		return string(p)
+	}
+	check(call("POST", "/api/shares", skinRequest(track1.ID, "shared", makeArchive(true)), alice), 400)
+	check(call("POST", "/api/shares", skinRequest(track1.ID, "shared", []byte("bad")), alice), 400)
+	check(call("POST", "/api/shares", skinRequest(track1.ID, "classic", archive), alice), 400)
+	x := create(skinRequest(track1.ID, "shared", archive), alice)
+	y := create(skinRequest(track2.ID, "shared", archive), alice)
+	if x.Expires != 0 || !strings.HasPrefix(x.Skin, "shared:") || x.Skin != y.Skin { t.Fatal(x,y) }
+	var n int
+	if err := a.db.QueryRow("SELECT count(*) FROM share_skin_archives").Scan(&n); err != nil || n != 1 { t.Fatal(n,err) }
+	skinPath := func(s shareRecord) string { return "/api/shares/"+s.Token+"/skin" }
+	w = call("GET", skinPath(x), "", nil)
+	check(w,200)
+	if !bytes.Equal(w.Body.Bytes(),archive) || w.Header().Get("Content-Type") != "application/zip" { t.Fatal("wrong skin archive") }
+	check(call("DELETE", "/api/shares/"+x.Token, "", bob), 404)
+	check(call("DELETE", "/api/shares/"+x.Token, "", alice), 200)
+	check(call("GET", skinPath(x), "", nil), 404)
+	check(call("GET", skinPath(y), "", nil), 200)
+	check(call("DELETE", "/api/shares/"+y.Token, "", alice), 200)
+	check(call("GET", skinPath(y), "", nil), 404)
+	if err := a.db.QueryRow("SELECT count(*) FROM share_skin_archives").Scan(&n); err != nil || n != 0 { t.Fatal(n,err) }
 }

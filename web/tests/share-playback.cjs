@@ -1,7 +1,7 @@
 // End-to-end test using an isolated real RuneAmp instance.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=require('node:net');
-const {spawn}=require('node:child_process'),{zipSync}=require('fflate');
+const {spawn}=require('node:child_process'),{zipSync,unzipSync}=require('fflate');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-sharing-'));
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 function wave(){const sampleRate=8000,n=sampleRate*8,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(sampleRate,24);b.writeUInt32LE(sampleRate*2,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);for(let i=0;i<n;i++)b.writeInt16LE(Math.round(1000*Math.sin(i*Math.PI*2*440/sampleRate)),44+i*2);return b}
@@ -15,7 +15,7 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:'test-admin-password',RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port,RUNEAMP_SECURE_COOKIE:'0',RUNEAMP_PUBLIC_URL:url}});server.stdout.on('data',x=>logs+=x);server.stderr.on('data',x=>logs+=x);
  for(let i=0;i<80;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null)throw Error(logs);if(i===79)throw Error('server timeout '+logs);await delay(100)}
  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||undefined,args:['--no-sandbox']});
- const owner=await browser.newContext(),page=await owner.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ const owner=await browser.newContext({permissions:['clipboard-read','clipboard-write']}),page=await owner.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));
  const jsonHeaders={'X-RuneAmp-Request':'1','Content-Type':'application/json'};
  const register=await owner.request.post(url+'/api/register',{headers:jsonHeaders,data:{name:'alice',password:'test-password'}});assert(register.ok(),await register.text());
  const tracks=await owner.request.get(url+'/api/library').then(r=>r.json());assert.equal(tracks.length,3);const alpha=tracks.find(t=>t.name==='Alpha.wav'),beta=tracks.find(t=>t.name==='Beta.wav'),gamma=tracks.find(t=>t.name==='Gamma.wav');
@@ -23,7 +23,7 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  await page.addInitScript(ids=>{if(window===window.top&&!localStorage.getItem('runeamp-queue-v1'))localStorage.setItem('runeamp-queue-v1',JSON.stringify({ids,current:ids[0],selected:ids[0]}))},[alpha.id,beta.id]);
  await page.goto(url+'/library');await page.waitForFunction(()=>document.querySelector('#account').textContent.includes('alice')&&document.querySelector('#playlistcount').textContent==='2');
  await page.locator('#openPlayer').click();await page.locator('#nativeSkinSettings').click();
- await page.locator('#skinFile').setInputFiles({name:'Red test.wsz',mimeType:'application/zip',buffer:Buffer.from(zipSync({'main.bmp':bmp()}))});
+ await page.locator('#skinFile').setInputFiles({name:'Red test.wsz',mimeType:'application/zip',buffer:Buffer.from(zipSync({'main.bmp':bmp(),'private.txt':Buffer.from('not a skin resource')}))});
  await page.waitForFunction(()=>document.querySelector('#playerWindow').classList.contains('imported-skin'));
  // Share the queued non-current track without changing selection or playback,
  // both in the desktop window and in a mobile full-screen player.
@@ -50,7 +50,7 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  await page.locator('#miniShare').click();
  await page.locator('#shareURL').waitFor({state:'visible'});
  const pixel=await page.locator('#sharePreview').evaluate(c=>Array.from(c.getContext('2d').getImageData(190,200,1,1).data));assert(pixel[0]>150&&pixel[1]<100&&pixel[2]<80,'actual skin pixel '+pixel);
- const single=await page.locator('#shareURL').inputValue();assert(single.startsWith(url+'/s/'));const singleToken=single.split('/').pop();
+ const single=await page.locator('#shareURL').inputValue();assert(single.startsWith(url+'/s/'));const singleToken=single.split('/').pop();await page.waitForFunction(()=>document.querySelector('#shareStatus').textContent==='Ссылка скопирована');assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),single);
  await page.locator('#shareClose').click();
  await page.locator('#listsNav').click();await page.locator('#listsCatalog .playlist-card').getByRole('button',{name:'Открыть Private selection'}).click();await page.locator('#listDetails').getByRole('button',{name:'Поделиться',exact:true}).click();assert.equal(await page.locator('#shareSkin,#shareTTL').count(),0);await page.locator('#shareURL').waitFor({state:'visible'});const playlist=await page.locator('#shareURL').inputValue();await page.locator('#shareClose').click();
  const created=await owner.request.get(url+'/api/shares').then(r=>r.json());assert(created.every(s=>s.expires===0));for(const link of created){if(link.token!==singleToken&&link.token!==playlist.split('/').pop()){const deleted=await owner.request.delete(url+'/api/shares/'+link.token,{headers:jsonHeaders});assert(deleted.ok())}}
@@ -71,6 +71,7 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  const saved=JSON.stringify({ids:[alpha.id],current:alpha.id,selected:alpha.id});
  await listener.addInitScript(saved=>{if(window===window.top&&!localStorage.getItem('runeamp-queue-v1'))localStorage.setItem('runeamp-queue-v1',saved)},saved);
  r=await guest.request.get(single);assert(r.ok());let html=await r.text();assert(html.includes('property="og:title" content="Alpha.wav"')&&html.includes(single+'/preview.png'));
+ r=await guest.request.get(single.replace('/s/','/api/shares/')+'/skin');assert(r.ok());assert.deepEqual(Object.keys(unzipSync(new Uint8Array(await r.body()))),['main.bmp']);
  r=await guest.request.get(single+'/preview.png');assert(r.ok()&&r.headers()['content-type']==='image/png');assert.equal((await r.body()).subarray(1,4).toString(),'PNG');
  await listener.goto(playlist);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='2'&&!document.querySelector('#playerWindow').hidden);
  assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert(await listener.locator('#playerWindow').isVisible());assert(await listener.locator('#publicPage').isVisible());assert(await listener.locator('#homeHero').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#sharedPage').count(),0);assert((await listener.locator('#queue .track').nth(1).textContent()).includes('Alpha.wav'));

@@ -1022,7 +1022,11 @@ async function prepareShare(){
   if(owner!==identity||target!==shareTarget||!shareDialog.open)return;
   const r=await api<ShareLink>('shares','POST',JSON.stringify({kind:target.kind,scope:target.scope??'',target:target.target,skin:sharePreviewSkin,ttl:0,preview,skinArchive}));
   if(owner!==identity||target!==shareTarget||!shareDialog.open)return;
-  input('shareURL').value=r.url??location.origin+'/s/'+r.token;input('shareURL').hidden=btn('shareCopy').hidden=false;btn('shareCreate').hidden=true;el('shareStatus').textContent=await copyShareURL(input('shareURL').value,input('shareURL'))?'Ссылка скопирована':'Скопируйте выделенную ссылку';
+  const url=r.url??location.origin+'/s/'+r.token;
+  // Release the creation lock before exposing the result. Clipboard access
+  // is optional and may complete asynchronously (e.g. permission prompt).
+  input('shareURL').value=url;input('shareURL').hidden=btn('shareCopy').hidden=false;btn('shareCreate').hidden=true;el('shareStatus').textContent='Ссылка готова';
+  void (async()=>{let copied=false;try{await navigator.clipboard.writeText(url);copied=true}catch{}if(owner!==identity||target!==shareTarget||!shareDialog.open)return;if(!copied){input('shareURL').focus();input('shareURL').select();try{copied=document.execCommand('copy')}catch{}}el('shareStatus').textContent=copied?'Ссылка скопирована':'Скопируйте выделенную ссылку'})();
  }catch(e){if(owner===identity&&target===shareTarget&&shareDialog.open){el('shareStatus').textContent=String(e);btn('shareCreate').hidden=false;btn('shareCreate').disabled=false}}
  finally{shareBusy=false}
 }

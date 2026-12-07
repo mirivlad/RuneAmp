@@ -3,9 +3,9 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
