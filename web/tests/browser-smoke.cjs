@@ -120,7 +120,7 @@ const server=http.createServer((req,res)=>{
  await page.waitForFunction(()=>document.querySelectorAll('#library .favorite-track').length===2);
  for(const selector of ['#libraryFolders','.library-toolbar','.library-group-tools','.selection-tools','#folderCrumbs','#allTracks'])assert(await page.locator('#libraryPanel '+selector).isHidden(),selector);
  assert((await page.locator('#library .favorite-track').first().textContent()).includes('song99998.pt3'));
- assert.equal(await page.locator('#library .favorite-track').first().locator('button').count(),2);
+ const favorite=page.locator('#library .favorite-track').first();assert.equal(await favorite.locator('button').count(),3);assert(await favorite.getByRole('button',{name:'Воспроизвести song99998.pt3',exact:true}).isVisible());assert(await favorite.getByRole('button',{name:'Поделиться song99998.pt3',exact:true}).isVisible());assert(await favorite.getByRole('button',{name:'Убрать из избранного: song99998.pt3',exact:true}).isVisible());
  await page.locator('#library').getByRole('button',{name:'Убрать из избранного: song99998.pt3'}).click();
  await page.waitForFunction(()=>document.querySelectorAll('#library .favorite-track').length===1);
  assert.equal(tracks.length,count);
