@@ -37,7 +37,7 @@ const root=path.resolve(__dirname,'../dist');
   await p.locator('#libraryReset').click();await p.waitForFunction(n=>document.querySelector('#folderSummary').textContent.startsWith(n+' '),rootCount);
   await p.locator('#folderSearch').fill('ZX/TSMusicPack');await p.locator('#folderGrid button[title="ZX/TSMusicPack"]').click();
   await p.waitForFunction(n=>document.querySelector('#folderSummary').textContent.startsWith(n+' '),directParent.length);
-  assert.equal(await p.locator('#folderGrid button[title="ZX/TSMusicPack"] small').textContent(),String(directParent.length));
+  assert.equal(await p.locator('#folderGrid button[title="ZX/TSMusicPack"] small').textContent(),`${directParent.length} | ${nested.length-directParent.length}`);
   const toggle=p.locator('#folderGrid .folder-tree-line').filter({has:p.locator('button[title="ZX/TSMusicPack"]')}).locator('.folder-toggle');
   await toggle.click();assert.equal(await p.locator('#folderGrid button[title="ZX/TSMusicPack/TSMusicPack"]').count(),0);
   await toggle.click();
