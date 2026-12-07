@@ -29,9 +29,6 @@ func (a *App) initSkins() error {
 	_, e := a.db.Exec("CREATE TABLE IF NOT EXISTS skins(id TEXT PRIMARY KEY,name TEXT NOT NULL,archive BLOB NOT NULL,visible INTEGER NOT NULL DEFAULT 1,preferred INTEGER NOT NULL DEFAULT 0)")
 	return e
 }
-func skinAssetNames() []string {
-	return strings.Fields("main.bmp cbuttons.bmp titlebar.bmp pledit.bmp pledit.txt viscolor.txt volume.bmp posbar.bmp shufrep.bmp numbers.bmp nums_ex.bmp text.bmp playpaus.bmp balance.bmp monoster.bmp eqmain.bmp")
-}
 func validateSkin(b []byte) error {
 	z, e := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if e != nil {
@@ -40,7 +37,7 @@ func validateSkin(b []byte) error {
 	if len(z.File) > 2000 {
 		return errors.New("Слишком много записей")
 	}
-	allowed := skinAssetNames()
+	allowed := strings.Fields("main.bmp cbuttons.bmp titlebar.bmp pledit.bmp pledit.txt viscolor.txt volume.bmp posbar.bmp shufrep.bmp numbers.bmp nums_ex.bmp text.bmp playpaus.bmp balance.bmp monoster.bmp eqmain.bmp")
 	seen := map[string]bool{}
 	total := uint64(0)
 	for _, f := range z.File {

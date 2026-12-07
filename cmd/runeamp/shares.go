@@ -1,11 +1,8 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -28,10 +25,9 @@ import (
 const shareLimit = 100
 const shareGlobalLimit = 2000
 const sharePNGMax = 1 << 20
-const sharedSkinStorageMax = 64 << 20
 
 var shareTokenPattern = regexp.MustCompile("^[A-Za-z0-9_-]{24}$")
-var shareSkinPattern = regexp.MustCompile("^(silver|classic|blue|violet|carbon|default|receiver|shared|server:[a-f0-9]{32,64})$")
+var shareSkinPattern = regexp.MustCompile("^(silver|classic|blue|violet|carbon|default|receiver|server:[a-f0-9]{32,64})$")
 
 type shareRecord struct {
 	Token   string `json:"token"`
@@ -56,10 +52,6 @@ type shareView struct {
 func (a *App) initShares() error {
 	_, e := a.db.Exec(`CREATE TABLE IF NOT EXISTS shares(token TEXT PRIMARY KEY,owner TEXT NOT NULL,kind TEXT NOT NULL,scope TEXT NOT NULL,target TEXT NOT NULL,skin TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,preview BLOB);
  CREATE INDEX IF NOT EXISTS shares_owner ON shares(owner,created);
- CREATE TABLE IF NOT EXISTS share_skin_archives(id TEXT PRIMARY KEY,archive BLOB NOT NULL);
- CREATE TRIGGER IF NOT EXISTS share_skin_gc AFTER DELETE ON shares WHEN OLD.skin LIKE 'shared:%' BEGIN
- DELETE FROM share_skin_archives WHERE id=substr(OLD.skin,8) AND NOT EXISTS(SELECT 1 FROM shares WHERE skin=OLD.skin);
- END;
  CREATE TRIGGER IF NOT EXISTS share_public_rename AFTER UPDATE OF name ON playlists BEGIN UPDATE shares SET target=NEW.name WHERE kind='playlist' AND scope='public' AND target=OLD.name; END;
  CREATE TRIGGER IF NOT EXISTS share_personal_rename AFTER UPDATE OF name ON personal_playlists BEGIN UPDATE shares SET target=NEW.name WHERE kind='playlist' AND scope='personal' AND owner=OLD.owner AND target=OLD.name; END;
  CREATE TRIGGER IF NOT EXISTS share_public_delete AFTER DELETE ON playlists BEGIN DELETE FROM shares WHERE kind='playlist' AND scope='public' AND target=OLD.name; END;
@@ -150,34 +142,6 @@ func cleanSharePNG(raw string) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
-// Shared local skins contain only supported, flat WSZ resources, not arbitrary archive contents.
-func cleanSharedSkin(raw string) ([]byte, error) {
-	if len(raw) > base64.StdEncoding.EncodedLen(skinLimit) {
-		return nil, errors.New("Слишком большой скин")
-	}
-	b, e := base64.StdEncoding.DecodeString(raw)
-	if e != nil || len(b) == 0 || len(b) > skinLimit {
-		return nil, errors.New("Некорректный архив скина")
-	}
-	if e = validateSkin(b); e != nil {
-		return nil, e
-	}
-	z, e := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if e != nil {
-		return nil, e
-	}
-	allowed := map[string]bool{}
-	for _, name := range skinAssetNames() {
-		allowed[name] = true
-	}
-	for _, f := range z.File {
-		if !allowed[f.Name] || !f.Mode().IsRegular() {
-			return nil, errors.New("Недопустимый ресурс скина")
-		}
-	}
-	return b, nil
-}
-
 func (a *App) shareCreate(ac *Accounts) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := ac.who(r)
@@ -185,9 +149,9 @@ func (a *App) shareCreate(ac *Accounts) http.HandlerFunc {
 			fail(w, 401, "Войдите в аккаунт")
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 14<<20)
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		var p struct {
-			Kind, Scope, Target, Skin, Preview, SkinArchive string
+			Kind, Scope, Target, Skin, Preview string
 			TTL                                int64
 		}
 		if json.NewDecoder(r.Body).Decode(&p) != nil || !shareSkinPattern.MatchString(p.Skin) || !(p.TTL == 0 || p.TTL == 86400 || p.TTL == 604800) {
@@ -235,40 +199,7 @@ func (a *App) shareCreate(ac *Accounts) http.HandlerFunc {
 			fail(w, 400, "Некорректное превью")
 			return
 		}
-		var archive []byte
-		var archiveID string
-		if s.Skin == "shared" {
-			archive, e = cleanSharedSkin(p.SkinArchive)
-			if e != nil {
-				fail(w, 400, e.Error())
-				return
-			}
-			hash := sha256.Sum256(archive)
-			archiveID = hex.EncodeToString(hash[:])
-			s.Skin = "shared:" + archiveID
-		} else if p.SkinArchive != "" {
-			fail(w, 400, "Неожиданный архив скина")
-			return
-		}
-		// Store the archive and link atomically. Identical resources are deduplicated.
-		tx, e := a.db.Begin()
-		if e != nil {
-			fail(w, 500, "Ошибка БД")
-			return
-		}
-		defer tx.Rollback()
-		if archiveID != "" {
-			if _, e = tx.Exec("INSERT OR IGNORE INTO share_skin_archives(id,archive) SELECT ?,? WHERE (SELECT COALESCE(SUM(length(archive)),0) FROM share_skin_archives)+?<=?", archiveID, archive, len(archive), sharedSkinStorageMax); e != nil {
-				fail(w, 500, "Ошибка БД")
-				return
-			}
-			var exists int
-			if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM share_skin_archives WHERE id=?)", archiveID).Scan(&exists); e != nil || exists != 1 {
-				fail(w, 409, "Хранилище общих скинов заполнено")
-				return
-			}
-		}
-		// Recheck playlist identity and quotas in the same transaction.
+		// One statement enforces the quota and rechecks the playlist identity, avoiding a race with deletion.
 		query := "INSERT INTO shares(token,owner,kind,scope,target,skin,created,expires,preview) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM shares WHERE owner=? AND (expires=0 OR expires>?))<? AND (SELECT count(*) FROM shares WHERE expires=0 OR expires>?)<?"
 		args := []any{s.Token, s.Owner, s.Kind, s.Scope, s.Target, s.Skin, s.Created, s.Expires, s.Preview, s.Owner, now, shareLimit, now, shareGlobalLimit}
 		if s.Kind == "playlist" {
@@ -280,7 +211,7 @@ func (a *App) shareCreate(ac *Accounts) http.HandlerFunc {
 				args = append(args, s.Target)
 			}
 		}
-		res, e := tx.Exec(query, args...)
+		res, e := a.db.Exec(query, args...)
 		if e != nil {
 			fail(w, 500, "Ошибка БД")
 			return
@@ -291,10 +222,7 @@ func (a *App) shareCreate(ac *Accounts) http.HandlerFunc {
 			return
 		}
 		// Expired previews no longer need disk space.
-		if _, e = tx.Exec("DELETE FROM shares WHERE expires>0 AND expires<=?", now); e != nil || tx.Commit() != nil {
-			fail(w, 500, "Ошибка БД")
-			return
-		}
+		_, _ = a.db.Exec("DELETE FROM shares WHERE expires>0 AND expires<=?", now)
 		s.URL = shareOrigin(r) + "/s/" + s.Token
 		respond(w, s)
 	}
@@ -374,28 +302,6 @@ func (a *App) shareGet(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, v)
 }
-func (a *App) sharedSkin(w http.ResponseWriter, r *http.Request) {
-	s, e := a.readShare(r.PathValue("token"))
-	if e != nil || !strings.HasPrefix(s.Skin, "shared:") {
-		http.NotFound(w, r)
-		return
-	}
-	if _, e = a.resolveShare(s); e != nil {
-		http.NotFound(w, r)
-		return
-	}
-	var b []byte
-	if e = a.db.QueryRow("SELECT a.archive FROM share_skin_archives a JOIN shares s ON s.skin='shared:'||a.id WHERE s.token=? AND (s.expires=0 OR s.expires>?)", s.Token, time.Now().Unix()).Scan(&b); e != nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", "attachment; filename=skin.wsz")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(b)
-}
-
 func shareOrigin(r *http.Request) string {
 	if base := strings.TrimRight(os.Getenv("RUNEAMP_PUBLIC_URL"), "/"); base != "" {
 		if u, e := url.Parse(base); e == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/") {

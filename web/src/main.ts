@@ -16,7 +16,7 @@ import {loadServiceTheme,renderServiceTheme,type ServiceTheme} from './service-t
 import {installServiceIcons} from './service-icons.ts';
 import {AudioEffects,flat,sanitizeEQ,frequencies} from './equalizer.ts';
 import {Visualizer,modes} from './visualizer.ts';
-import {decodeSkin,disposeSkin,drawSkin,drawPlaylistFrame,hasPlaylistFrame,readableColor,hasEQFrame,drawEQ,eqSliderX,savedSkins,storeSkin,sharedSkinArchive} from './wsz.ts';
+import {decodeSkin,disposeSkin,drawSkin,drawPlaylistFrame,hasPlaylistFrame,readableColor,hasEQFrame,drawEQ,eqSliderX,savedSkins,storeSkin} from './wsz.ts';
 import {PT3Music} from './pt3.ts';
 import {formatOf,maxAYSize} from './ay-format.ts';
 type Track={id:string,name:string,path:string,source:string,format:string,size:number,mode:string,author?:string,title?:string,group?:string,year?:string,platform?:string,chip?:string,file?:File};
@@ -960,11 +960,11 @@ el<HTMLFormElement>('stationForm').onsubmit=async e=>{
  try{await api('admin/stations','PUT',JSON.stringify(stationFormValue()));el('stationForm').hidden=true;await loadAdminStations();await loadPublicStations();el('stationAdminStatus').textContent='Станция сохранена'}catch(e){el('stationAdminStatus').textContent=String(e)}finally{stationAdminBusy=false;btn('stationSave').disabled=false}
 };
 
-// Share previews and local WSZ resources use the existing bounded skin decoder.
+// Share previews use the existing skin renderer. Local WSZ archives never leave the browser.
 type ShareTarget={kind:'track'|'playlist';target:string;scope?:'public'|'personal';title:string;track?:Track;count?:number};
 type ShareLink={token:string;url?:string;owner:string;kind:'track'|'playlist';scope?:string;target:string;skin:string;created:number;expires:number};
 type ShareView={title:string;description:string;kind:string;skin:string;tracks:Track[]};
-let shareTarget:ShareTarget|undefined,shareOwner:Identity|undefined,sharePreviewGeneration=0,sharePreviewSkin='default',sharePreviewReady=false,shareArchiveFile:File|undefined,shareBusy=false;
+let shareTarget:ShareTarget|undefined,shareOwner:Identity|undefined,sharePreviewGeneration=0,sharePreviewSkin='default',sharePreviewReady=false,shareBusy=false;
 const shareDialog=el<HTMLDialogElement>('shareDialog'),shareListDialog=el<HTMLDialogElement>('shareListDialog');
 function sharePlaylist(p:Playlist){openShare({kind:'playlist',target:p.name,scope:p.scope??'public',title:p.name,count:p.ids.length,track:tracksFor(p)[0]})}
 function openShare(target:ShareTarget){
@@ -987,16 +987,14 @@ function builtinShareSkin(canvas:HTMLCanvasElement,value:string,title:string){
 async function renderSharePreview(){
  const g=++sharePreviewGeneration,target=shareTarget;if(!target)return;sharePreviewReady=false;btn('shareCreate').disabled=true;
  const desired=skin;
- const local=!desired.startsWith('server:')&&imported.has(desired);
- shareArchiveFile=local?imported.get(desired)?.file:undefined;
- sharePreviewSkin=local?'shared':desired;
+ sharePreviewSkin=skinNames.includes(desired)||desired.startsWith('server:')?desired:'default';
  const top=document.createElement('canvas');let decoded:Awaited<ReturnType<typeof decodeSkin>>|undefined;
  try{
   let item=imported.get(desired)?.skin;
   if(!item&&desired.startsWith('server:')){const info=serverSkins.find(s=>'server:'+s.id===desired);if(info){decoded=await decodeSkin(await skinFile(info));item=decoded}}
   if(item){top.width=275;top.height=116;drawSkin(top,item,{name:target.track?.name??target.title,time:'00:00',format:target.track?.format.toUpperCase(),playing:false,paused:false,volume:.65,position:0,seekable:true,shuffle:false,repeat:'off',playlist:true})}
   else builtinShareSkin(top,desired,target.track?.name??target.title);
- }catch{builtinShareSkin(top,'silver',target.title);if(g===sharePreviewGeneration){sharePreviewSkin='default';shareArchiveFile=undefined}}
+ }catch{builtinShareSkin(top,'silver',target.title);if(g===sharePreviewGeneration){sharePreviewSkin='default'}}
  finally{if(decoded)disposeSkin(decoded)}
  if(g!==sharePreviewGeneration||shareOwner!==identity||!shareDialog.open)return;
  const canvas=el<HTMLCanvasElement>('sharePreview'),c=canvas.getContext('2d')!;
@@ -1009,7 +1007,6 @@ async function renderSharePreview(){
 async function copyShareURL(value:string,inputElement?:HTMLInputElement){try{await navigator.clipboard.writeText(value);message('Ссылка скопирована');return true}catch{if(inputElement){inputElement.focus();inputElement.select();try{return document.execCommand('copy')}catch{}}return false}}
 btn('shareClose').onclick=()=>shareDialog.close();
 shareDialog.onclose=()=>{sharePreviewGeneration++;sharePreviewReady=false};
-function bytesToBase64(bytes:Uint8Array){const chunks:string[]=[];for(let i=0;i<bytes.length;i+=16384)chunks.push(String.fromCharCode(...bytes.subarray(i,i+16384)));return btoa(chunks.join(''))}
 async function prepareShare(){
  if(shareBusy)return;
  shareBusy=true;const owner=identity,target=shareTarget;
@@ -1018,9 +1015,8 @@ async function prepareShare(){
   if(!target||!sharePreviewReady||owner!==identity||target!==shareTarget||!shareDialog.open)return;
   btn('shareCreate').disabled=true;
   const preview=el<HTMLCanvasElement>('sharePreview').toDataURL('image/png').split(',')[1];
-  const skinArchive=shareArchiveFile?bytesToBase64(await sharedSkinArchive(shareArchiveFile)):'';
   if(owner!==identity||target!==shareTarget||!shareDialog.open)return;
-  const r=await api<ShareLink>('shares','POST',JSON.stringify({kind:target.kind,scope:target.scope??'',target:target.target,skin:sharePreviewSkin,ttl:0,preview,skinArchive}));
+  const r=await api<ShareLink>('shares','POST',JSON.stringify({kind:target.kind,scope:target.scope??'',target:target.target,skin:sharePreviewSkin,ttl:0,preview}));
   if(owner!==identity||target!==shareTarget||!shareDialog.open)return;
   const url=r.url??location.origin+'/s/'+r.token;
   // Release the creation lock before exposing the result. Clipboard access
@@ -1052,18 +1048,10 @@ async function loadSharedQueue(){
  if(!sharedToken)return;
  try{const v=await api<ShareView>('shares/'+sharedToken);
   if(!v.tracks.length){message('В плейлисте нет доступных композиций.');return}
-  // A recipient's own explicit skin always wins. The sender's local skin is
-  // loaded for this tab only; it is not installed into the recipient's library.
-  if(!explicitSkin&&v.skin!=='receiver'){
-   if(v.skin.startsWith('shared:')){
-    try{
-     const response=await fetch('/api/shares/'+sharedToken+'/skin');
-     if(!response.ok)throw Error('Скин недоступен');
-     const file=new File([await response.blob()],'Скин по ссылке.wsz');
-     const decoded=await decodeSkin(file);
-     if(!explicitSkin){skinGeneration++;imported.set(v.skin,{file,skin:decoded});localSkinGroup.append(new Option(decoded.name,v.skin));skin=v.skin;explicitSkin=true;applySkin()}else disposeSkin(decoded)
-    }catch{if(!explicitSkin)await chooseSkin('default')}
-   }else if(v.skin.startsWith('server:')&&!serverSkins.some(s=>'server:'+s.id===v.skin))await chooseSkin('default');else await chooseSkin(v.skin)
+  // Keep the recipient's own valid selection. A local sender skin is
+  // represented by "default", so the already restored system skin is used.
+  if(!explicitSkin&&v.skin!=='receiver'&&v.skin!=='default'){
+   if(skinNames.includes(v.skin)||serverSkins.some(s=>'server:'+s.id===v.skin))await chooseSkin(v.skin);
   }
   stopPlayback();queueRestored=true;queue=v.tracks;current=selected=0;bag=[];history=[];failed.clear();shuffle=false;repeat='off';input('shuffle').checked=false;select('repeat').value='off';renderQueue();updateNow();showPlayer(true);el('playlistBody').hidden=false;renderWSZ();fitQueue();
   // Respect the browser's autoplay policy. Without a trusted gesture the
