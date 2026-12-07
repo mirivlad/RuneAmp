@@ -384,3 +384,13 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 
 #service .bulk-selected,#service .bulk-selected:hover{background:var(--app-hover);box-shadow:inset 3px 0 var(--app-accent)}
 #service .folder-tree .folder-context{flex:0 0 25px;padding:2px;color:var(--app-muted)}
+
+#service #shareDialog,#service #shareListDialog{width:min(720px,calc(100vw - 24px));max-height:90dvh;overflow:auto}
+#service #shareDialog label{display:flex;align-items:center;gap:8px;margin:8px 0}
+#service #shareDialog label select{flex:1;min-width:0}
+#service #sharePreview{width:100%;height:auto;display:block;border-radius:8px;border:1px solid var(--app-line)}
+#service #shareURL{flex:1;min-width:0}
+#service #shareListItems .catalog-row{display:flex;flex-wrap:wrap;gap:8px;padding:8px}
+#service #shareListItems .catalog-row .info{flex:1 1 100%;min-width:0}
+#service #shareListItems input{flex:1;min-width:120px}
+#service #sharedPage a{color:var(--app-accent)}

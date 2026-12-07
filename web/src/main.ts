@@ -26,6 +26,8 @@ let activeSmart:{station:Station;seen:Set<string>;refreshed:number;preview:boole
 let stationRestore:StationSession|undefined,stationRestoreBusy=false,stationOffset:{id:string;seconds:number}|undefined;
 let identity:Identity={name:"",role:"guest"};
 let identityReady=false,authBusy=false,identityCheck=false,authEpoch=0;
+let sharedAutoplayPending=false;
+const sharedToken=/^\/s\/([A-Za-z0-9_-]{24})\/?$/.exec(location.pathname)?.[1];
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const btn=(id:string)=>el<HTMLButtonElement>(id);
 const input=(id:string)=>el<HTMLInputElement>(id);
@@ -38,17 +40,17 @@ function message(s:string){el('message').textContent=s;if(!s.startsWith('В би
 function status(s:string){el('status').textContent=s}
 const fmt=(s:number)=>Number.isFinite(s)?Math.floor(s/60).toString().padStart(2,'0')+':'+Math.floor(s%60).toString().padStart(2,'0'):'--:--';
 async function api<T>(path:string,method='GET',body?:BodyInit){const headers:Record<string,string>={};if(method!=='GET')headers['X-RuneAmp-Request']='1';if(typeof body==='string')headers['Content-Type']='application/json';const r=await fetch('/api/'+path,{method,body,headers});if(!r.ok){if((r.status===401||r.status===403)&&identity.role!=='guest'&&!authBusy&&path!=='me')void initIdentity();const x=await r.json().catch(()=>({error:'HTTP '+r.status}));throw Error(x.error??'HTTP '+r.status)}return await r.json() as T}
-function pref(){try{localStorage.setItem('runeamp-pref',JSON.stringify({volume,shuffle,repeat,eq,shuffleProfile}))}catch{}}
+function pref(){if(sharedToken)return;try{localStorage.setItem('runeamp-pref',JSON.stringify({volume,shuffle,repeat,eq,shuffleProfile}))}catch{}}
 function settings(){try{const p=JSON.parse(localStorage.getItem('runeamp-pref')??'{}');if(Number.isFinite(p.volume))volume=Math.max(0,Math.min(1,p.volume));eq=sanitizeEQ(p.eq);shuffle=!!p.shuffle;shuffleProfile=normalizeShuffleProfile(p.shuffleProfile);if(['off','all','one'].includes(p.repeat))repeat=p.repeat}catch{}input('volume').value=String(volume*100);input('shuffle').checked=shuffle;select('repeat').value=repeat;select('shuffleProfile').value=shuffleProfile}
 function changeVolume(){if(nativeEffects)nativeEffects.update(eq,volume);else audio.volume=volume;ay?.setEffects(eq)}
 async function activate(){if(!nativeContext){nativeContext=new AudioContext();const source=nativeContext.createMediaElementSource(audio);nativeEffects=new AudioEffects(nativeContext);nativeAnalyser=nativeEffects.analyser;source.connect(nativeEffects.input);audio.volume=1;nativeEffects.update(eq,volume,true)}await resumeAudio(nativeContext)}
 let stationSeekAbort:AbortController|undefined;
 function stationSeekSignal(){stationSeekAbort?.abort();stationSeekAbort=new AbortController();return stationSeekAbort.signal}
 function stopPlayback(){stationSeekAbort?.abort();recordListening(false);generation++;ay?.dispose();ay=undefined;audio.pause();audio.removeAttribute('src');audio.load();if(objectURL){URL.revokeObjectURL(objectURL);objectURL=''}active=false;paused=false;fallback=false;status('Остановлено')}
-function updateNow(){const t=queue[current];el('now').textContent=t?.name??'Выберите композицию';el('format').textContent=t?(t.format==='ts'?'TurboSound · 6ch':t.format.toUpperCase())+' / '+(t.mode==='ay'?'AY-3-8910':t.mode==='module'?'TRACKER':t.mode==='gme'?'CHIP':'AUDIO'):'READY';el('queuecount').textContent=queue.length+' треков';btn('stop').disabled=!active;btn('play').disabled=!queue.length||!!stationRestore;btn('prev').disabled=!queue.length||!!stationRestore;btn('next').disabled=!queue.length||!!stationRestore;el('miniNow').textContent=t?.name??'Музыка не выбрана';updateLike();updateMini()}
+function updateNow(){const t=queue[current];el('now').textContent=t?.name??'Выберите композицию';el('format').textContent=t?(t.format==='ts'?'TurboSound · 6ch':t.format.toUpperCase())+' / '+(t.mode==='ay'?'AY-3-8910':t.mode==='module'?'TRACKER':t.mode==='gme'?'CHIP':'AUDIO'):'READY';el('queuecount').textContent=queue.length+' треков';btn('playerShare').disabled=!t||!!t.file;btn('stop').disabled=!active;btn('play').disabled=!queue.length||!!stationRestore;btn('prev').disabled=!queue.length||!!stationRestore;btn('next').disabled=!queue.length||!!stationRestore;el('miniNow').textContent=t?.name??'Музыка не выбрана';updateLike();updateMini()}
 async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(stationRestore||stationPending)leaveStation();const old=current,tgt=queue[i];const offset=stationOffset?.id===tgt.id?stationOffset.seconds:0;stationOffset=undefined;stopPlayback();if(remember&&old>=0&&old!==i)history.push(old);current=i;selected=i;listeningStarted=true;const bagIndex=bag.indexOf(i);if(bagIndex>=0){bag[bagIndex]=bag[bag.length-1];bag.pop()}const g=generation,t=queue[i];active=true;noteRecent(t);status('Загрузка…');renderQueue();updateNow();try{
  if(t.mode==='ay'||(t.mode==='module'&&t.size<=maxTrackerSize)){
- ayContext??=new AudioContext();try{await resumeAudio(ayContext)}catch(e){if(g===generation){stopPlayback();message(String(e instanceof Error?e.message:e));status('Звук недоступен');updateNow()}return}
+ ayContext??=new AudioContext();try{await resumeAudio(ayContext)}catch(e){if(g===generation){stopPlayback();message(String(e instanceof Error?e.message:e));status(sharedToken?'Нажмите Play для воспроизведения':'Звук недоступен');updateNow()}return}
  if(g!==generation)return;
  const f=t.file??await fetch('/api/media/'+t.id).then(async r=>{if(!r.ok)throw Error('Файл недоступен');const length=Number(r.headers.get('Content-Length'));if(t.mode==='module'&&length>maxTrackerSize)throw Error('Модуль слишком большой');return new File([await r.blob()],t.name)});
  if(g!==generation)return;
@@ -60,8 +62,8 @@ async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(
  else{const player=new PT3Music(ayContext,notice,complete,fail);ay=player;player.setEffects(eq);await player.load(f)}
  if(g===generation&&paused)ay?.setPaused(true)
  }
- else{if(t.mode==='module')fallback=true;try{await activate()}catch(e){if(g===generation){stopPlayback();message(String(e instanceof Error?e.message:e));status('Звук недоступен');updateNow()}return}if(g!==generation)return;const url=t.file?(objectURL=URL.createObjectURL(t.file)):'/api/'+(t.mode==='native'?'media/':'stream/')+t.id;audio.src=url;if(offset>0&&t.mode==='native'){stationOffset={id:t.id,seconds:offset};audio.addEventListener('loadedmetadata',()=>{if(g===generation&&active&&queue[current]?.id===t.id&&!fallback){try{if(Number.isFinite(audio.duration)&&offset<audio.duration-.1)audio.currentTime=offset}catch{}stationOffset=undefined}},{once:true,signal:stationSeekSignal()})}if(!paused)await audio.play();if(g===generation)status(paused?'Пауза':'Воспроизведение')}
- }catch(e){if(g===generation&&!paused)onFailure(String(e instanceof Error?e.message:e))}}
+ else{if(t.mode==='module')fallback=true;try{await activate()}catch(e){if(g===generation){stopPlayback();message(String(e instanceof Error?e.message:e));status(sharedToken?'Нажмите Play для воспроизведения':'Звук недоступен');updateNow()}return}if(g!==generation)return;const url=t.file?(objectURL=URL.createObjectURL(t.file)):'/api/'+(t.mode==='native'?'media/':'stream/')+t.id;audio.src=url;if(offset>0&&t.mode==='native'){stationOffset={id:t.id,seconds:offset};audio.addEventListener('loadedmetadata',()=>{if(g===generation&&active&&queue[current]?.id===t.id&&!fallback){try{if(Number.isFinite(audio.duration)&&offset<audio.duration-.1)audio.currentTime=offset}catch{}stationOffset=undefined}},{once:true,signal:stationSeekSignal()})}if(!paused)await audio.play();if(g===generation)status(paused?'Пауза':'Воспроизведение')}
+ }catch(e){if(g===generation&&!paused){if(sharedToken&&e instanceof DOMException&&e.name==='NotAllowedError'){stopPlayback();status('Нажмите Play для воспроизведения');updateNow()}else onFailure(String(e instanceof Error?e.message:e))}}}
 function onFailure(s:string){
  if(!active)return;const t=queue[current];
  if(t&&!t.file&&['native','module'].includes(t.mode)&&!fallback){
@@ -125,7 +127,7 @@ function favoriteMany(ts:Track[]){
  writeTaste();updateLike();if(libraryView==='likes')renderLibrary();message('Добавлено в избранное: '+fresh.length)
 }
 function libraryTrackActions(t:Track){
- const items:ServiceAction[]=[{label:'Слушать',run:()=>startRadio([t],false)},{label:'В очередь',run:()=>add([t])}];
+ const items:ServiceAction[]=[{label:'Слушать',run:()=>startRadio([t],false)},{label:'В очередь',run:()=>add([t])},{label:'Поделиться',run:()=>openShare({kind:'track',target:t.id,title:t.name,track:t})}];
  if(identity.role!=='guest')items.push({label:'В плейлист',run:()=>void openAppend([t.id])});
  if(!taste.likes.includes(t.id))items.push({label:'В избранное',run:()=>rate(t,true)});
  if(identity.role==='admin')items.push({label:'Редактировать метаданные',run:()=>openMetadata([t.id])});
@@ -181,7 +183,7 @@ input('libraryGroupSearch').oninput=()=>{groupPage=0;renderGroupNav()};
 btn('libraryGroupPrev').onclick=()=>{groupPage--;renderGroupNav()};btn('libraryGroupNext').onclick=()=>{groupPage++;renderGroupNav()};
 btn('libraryGroupClear').onclick=()=>{activeGroup=null;renderLibrary()};
 
-function row(t:Track,i:number,forQueue:boolean,selectable=false){const r=document.createElement('div');r.className='track'+(forQueue&&i===selected?' selected':'')+(forQueue&&i===current?' current':'');r.tabIndex=0;const info=document.createElement('div');info.className='info';const title=document.createElement('strong');title.textContent=(forQueue?String(i+1).padStart(2,'0')+'  ':'')+t.name;const sub=document.createElement('small');sub.textContent=t.source==='local'?'Локальный файл':identity.role==='admin'?(t.source==='uploads'?'Загрузки':'Сервер')+' / '+t.path:t.path;const tags=[t.author,t.title,t.group,t.year,t.platform,t.chip].filter(Boolean).join(' · ');if(tags)sub.textContent=tags+' — '+sub.textContent;info.append(title);if(!forQueue)info.append(sub);else r.title=sub.textContent;const ext=document.createElement('span');ext.className='ext';ext.textContent=t.format.toUpperCase();const b=document.createElement('button');b.textContent='▶';b.title='Играть';b.onclick=e=>{e.stopPropagation();if(forQueue){failed.clear();void playAt(i)}else{add([t]);failed.clear();void playAt(queue.findIndex(x=>x.id===t.id))}};const open=()=>{if(!forQueue)add([t]);failed.clear();void playAt(forQueue?i:queue.findIndex(x=>x.id===t.id))};r.append(info,ext);if(selectable)bindSelectionRow(r,t.id,librarySelection,()=>filtered().map(x=>x.id),()=>updateSelection());if(!forQueue)r.append(b);if(!t.file){const rating=makeRating(t,true);const negative=makeRating(t,false);r.append(rating,negative)}if(!forQueue&&identity.role==='admin'){const edit=action('⋯',()=>openMetadata([t.id]));edit.title='Редактировать метаданные';edit.setAttribute('aria-label','Метаданные: '+t.name);edit.onclick=e=>{e.stopPropagation();openMetadata([t.id])};r.append(edit)}if(!forQueue){const plus=document.createElement('button');plus.textContent='+';plus.title='В очередь';plus.onclick=e=>{e.stopPropagation();add([t])};r.append(plus)}r.onclick=e=>{if(selectable&&!(e.target as HTMLElement).closest('button,input')){librarySelection.click(t.id,filtered().map(x=>x.id),matchMedia('(pointer:coarse)').matches&&librarySelection.ids.size?{ctrlKey:true}:e);updateSelection()}if(forQueue){selected=i;for(const node of Array.from(el('queue').querySelectorAll<HTMLElement>('[data-index]')))node.classList.toggle('selected',Number(node.dataset.index)===i);scheduleQueueSave();if(matchMedia('(pointer:coarse)').matches)open()}};if(selectable)r.oncontextmenu=e=>{if(!(e.target as HTMLElement).closest('button,input')){e.preventDefault();libraryTrackActions(t)}};r.ondblclick=e=>{if(!(e.target as HTMLElement).closest('button,input'))open()};r.onkeydown=e=>{if(e.key==='Enter'&&e.target===r)open()};return r}
+function row(t:Track,i:number,forQueue:boolean,selectable=false){const r=document.createElement('div');r.className='track'+(forQueue&&i===selected?' selected':'')+(forQueue&&i===current?' current':'');r.tabIndex=0;const info=document.createElement('div');info.className='info';const title=document.createElement('strong');title.textContent=(forQueue?String(i+1).padStart(2,'0')+'  ':'')+t.name;const sub=document.createElement('small');sub.textContent=t.source==='local'?'Локальный файл':identity.role==='admin'?(t.source==='uploads'?'Загрузки':'Сервер')+' / '+t.path:t.path;const tags=[t.author,t.title,t.group,t.year,t.platform,t.chip].filter(Boolean).join(' · ');if(tags)sub.textContent=tags+' — '+sub.textContent;info.append(title);if(!forQueue)info.append(sub);else r.title=sub.textContent;const ext=document.createElement('span');ext.className='ext';ext.textContent=t.format.toUpperCase();const b=document.createElement('button');b.textContent='▶';b.title='Играть';b.onclick=e=>{e.stopPropagation();if(forQueue){failed.clear();void playAt(i)}else{add([t]);failed.clear();void playAt(queue.findIndex(x=>x.id===t.id))}};const open=()=>{if(!forQueue)add([t]);failed.clear();void playAt(forQueue?i:queue.findIndex(x=>x.id===t.id))};r.append(info,ext);if(selectable)bindSelectionRow(r,t.id,librarySelection,()=>filtered().map(x=>x.id),()=>updateSelection());if(!forQueue)r.append(b);if(!t.file){const rating=makeRating(t,true);const negative=makeRating(t,false);r.append(rating,negative)}if(!forQueue&&identity.role==='admin'){const edit=action('⋯',()=>openMetadata([t.id]));edit.title='Редактировать метаданные';edit.setAttribute('aria-label','Метаданные: '+t.name);edit.onclick=e=>{e.stopPropagation();openMetadata([t.id])};r.append(edit)}if(!forQueue){const plus=document.createElement('button');plus.textContent='+';plus.title='В очередь';plus.onclick=e=>{e.stopPropagation();add([t])};r.append(plus);if(!t.file){const share=action('↗',()=>openShare({kind:'track',target:t.id,title:t.name,track:t}));share.title='Поделиться';share.setAttribute('aria-label','Поделиться '+t.name);share.onclick=e=>{e.stopPropagation();openShare({kind:'track',target:t.id,title:t.name,track:t})};r.append(share)}}r.onclick=e=>{if(selectable&&!(e.target as HTMLElement).closest('button,input')){librarySelection.click(t.id,filtered().map(x=>x.id),matchMedia('(pointer:coarse)').matches&&librarySelection.ids.size?{ctrlKey:true}:e);updateSelection()}if(forQueue){selected=i;for(const node of Array.from(el('queue').querySelectorAll<HTMLElement>('[data-index]')))node.classList.toggle('selected',Number(node.dataset.index)===i);scheduleQueueSave();if(matchMedia('(pointer:coarse)').matches)open()}};if(selectable)r.oncontextmenu=e=>{if(!(e.target as HTMLElement).closest('button,input')){e.preventDefault();libraryTrackActions(t)}};r.ondblclick=e=>{if(!(e.target as HTMLElement).closest('button,input'))open()};r.onkeydown=e=>{if(e.key==='Enter'&&e.target===r)open()};return r}
 function favoriteRow(t:Track){
  const r=document.createElement('div');r.className='track favorite-track';r.tabIndex=0;
  const info=document.createElement('div');info.className='info';const title=document.createElement('strong');title.textContent=t.name;info.append(title);
@@ -190,7 +192,7 @@ function favoriteRow(t:Track){
  const play=()=>{add([t]);failed.clear();void playAt(queue.findIndex(x=>x.id===t.id))};
  const b=action('▶',play);b.title='Воспроизвести';b.setAttribute('aria-label','Воспроизвести '+t.name);
  const remove=action('×',()=>{if(taste.likes.includes(t.id))rate(t,true)});remove.title='Убрать из избранного';remove.setAttribute('aria-label','Убрать из избранного: '+t.name);
- r.append(info,ext,b,remove);
+ const share=action('↗',()=>openShare({kind:'track',target:t.id,title:t.name,track:t}));share.title='Поделиться';share.setAttribute('aria-label','Поделиться '+t.name);r.append(info,ext,b,remove,share);
  r.ondblclick=e=>{if(!(e.target as HTMLElement).closest('button'))play()};r.onkeydown=e=>{if(e.key==='Enter'&&e.target===r)play()};
  return r
 }
@@ -217,7 +219,7 @@ function stationPosition(){
  return active&&Number.isFinite(audio.duration)&&audio.seekable.length?Math.max(0,audio.currentTime):0;
 }
 function saveQueue(){
- if(!queueRestored)return;
+ if(!queueRestored||sharedToken)return;
  try{
   const ids=queue.filter(t=>!t.file).map(t=>t.id);
   const station=stationRestore??(activeSmart&&!activeSmart.preview&&activeSmart.station.public?{id:activeSmart.station.id,owner:stationOwner(),seen:[...activeSmart.seen].slice(-100000),seconds:stationPosition()}:undefined);
@@ -225,7 +227,7 @@ function saveQueue(){
  }catch{message('Не удалось сохранить очередь в браузере')}
 }
 function restoreQueue(){
- if(queueRestored)return;queueRestored=true;
+ if(queueRestored)return;queueRestored=true;if(sharedToken)return;
  if(queueChanged){scheduleQueueSave();return}
  try{
   const state=JSON.parse(localStorage.getItem('runeamp-queue-v1')??'null');if(!state||!Array.isArray(state.ids))return;
@@ -255,7 +257,7 @@ async function upload(files:File[]){if(identity.role!=='admin'||!files.length||!
 
 btn('rescan').onclick=async()=>{if(identity.role!=='admin'||fileBusy)return;btn('rescan').disabled=true;el('uploadStatus').textContent='Пересканирование…';try{setLibrary(await api<Track[]>('rescan','POST'));await browseFolder();el('uploadStatus').textContent='Библиотека обновлена · '+library.length+' треков'}catch(e){el('uploadStatus').textContent=String(e)}finally{btn('rescan').disabled=false}};input('search').oninput=renderLibrary;select('source').onchange=()=>{folderPage=0;renderLibrary()};input('libraryGlobal').onchange=renderLibrary;select('librarySearchScope').onchange=renderLibrary;input('folderSearch').oninput=()=>{folderPage=0;renderFolderNav()};btn('folderUp').onclick=()=>browseLibraryFolder(folderPath.includes('/')?folderPath.slice(0,folderPath.lastIndexOf('/')):'');btn('folderPrev').onclick=()=>{folderPage--;renderFolderNav()};btn('folderNext').onclick=()=>{folderPage++;renderFolderNav()};btn('addAll').onclick=()=>add(filtered());btn('playSelection').onclick=()=>startRadio(filtered(),false);select('libraryFormat').onchange=select('librarySort').onchange=renderLibrary;btn('toggleFolders').onclick=()=>{const body=el('folderTreeBody');body.hidden=!body.hidden;btn('toggleFolders').setAttribute('aria-expanded',String(!body.hidden))};
 btn('upload').onclick=()=>input('uploadFiles').click();input('uploadFiles').onchange=()=>{void upload(Array.from(input('uploadFiles').files??[]));input('uploadFiles').value=''};btn('local').onclick=()=>input('localFiles').click();input('localFiles').onchange=()=>{localFiles(Array.from(input('localFiles').files??[]));input('localFiles').value=''};
-function togglePlay(){if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();if(!active){void playAt(selected>=0?selected:0);return}paused=!paused;if(ay)ay.setPaused(paused);else if(paused)audio.pause();else if(audio.getAttribute('src'))void audio.play().catch(e=>{if(!paused)onFailure(String(e))});status(paused?'Пауза':'Воспроизведение');updateMini()}
+function togglePlay(){if(sharedAutoplayPending){sharedAutoplayPending=false;void playAt(selected>=0?selected:0);return}if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();if(!active){void playAt(selected>=0?selected:0);return}paused=!paused;if(ay)ay.setPaused(paused);else if(paused)audio.pause();else if(audio.getAttribute('src'))void audio.play().catch(e=>{if(!paused)onFailure(String(e))});status(paused?'Пауза':'Воспроизведение');updateMini()}
 btn('play').onclick=togglePlay;btn('stop').onclick=()=>{const t=queue[current],seconds=stationPosition();stationPending=false;stopPlayback();if(activeSmart&&t)stationOffset={id:t.id,seconds};updateNow();scheduleQueueSave()};btn('next').onclick=()=>{failed.clear();advance()};btn('prev').onclick=()=>{if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();const p=history.pop();void playAt(p??(current<0?queue.length-1:(current-1+queue.length)%queue.length),false)};
 btn('remove').onclick=remove;btn('up').onclick=()=>move(-1);btn('down').onclick=()=>move(1);btn('clear').onclick=()=>{leaveStation();queueChanged=true;stopPlayback();queue=[];current=selected=-1;bag=[];history=[];failed.clear();renderQueue();updateNow()};
 input('volume').oninput=()=>{volume=Number(input('volume').value)/100;changeVolume();pref()};input('shuffle').onchange=()=>{leaveStation();shuffle=input('shuffle').checked;bag=[];history=[];pref()};select('repeat').onchange=()=>{repeat=select('repeat').value;pref()};select('shuffleProfile').onchange=()=>{shuffleProfile=normalizeShuffleProfile(select('shuffleProfile').value);pref()};
@@ -303,13 +305,13 @@ function applyRole(){
  const admin=identityReady&&identity.role==='admin',signed=identityReady&&identity.role!=='guest';
  btn('adminNav').hidden=!admin;btn('manageStations').hidden=btn('createStation').hidden=!admin;btn('playlistSelected').hidden=!signed;select('source').hidden=!admin;if(!admin)select('source').value='all';
  el('saveTools').hidden=!signed;select('saveScope').hidden=!admin;const publicOption=select('saveScope').options[1];publicOption.hidden=!admin;publicOption.disabled=!admin;if(!admin)select('saveScope').value='personal';
- btn('userNewList').hidden=!signed;select('listsScope').hidden=!signed;if(!signed)select('listsScope').value='public';else if(select('listsScope').value==='public'&&identity.role!=='guest')select('listsScope').value='all';
+ btn('manageShares').hidden=!signed;btn('userNewList').hidden=!signed;select('listsScope').hidden=!signed;if(!signed)select('listsScope').value='public';else if(select('listsScope').value==='public'&&identity.role!=='guest')select('listsScope').value='all';
  el('personalHome').hidden=!signed;btn('account').textContent=signed?identity.name+' · Выйти':'Войти';installServiceIcons();
  btn('radioPersonal').title='Предпочтения сохраняются в этом браузере';btn('favorites').title=btn('recent').title='Данные сохраняются в этом браузере';
 }
 async function setIdentity(id:Identity){
  const changed=identity.name!==id.name||identity.role!==id.role,first=!identityReady,oldRole=identity.role;
- if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
+ if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
  identityReady=true;void restoreSmartStation();
  if(first||changed){void loadPublicStations();applyRole();renderLibrary();renderQueue();if(oldRole==='admin'&&id.role!=='admin'&&location.pathname==='/admin')window.history.replaceState(null,'','/');routePage();await fetchSaved()}
 }
@@ -317,6 +319,7 @@ async function initIdentity(){if(identityCheck||authBusy)return;identityCheck=tr
 async function authenticate(register:boolean){if(authBusy||identity.role!=='guest')return;const name=input('loginName').value,password=input('loginPassword').value;authBusy=true;authEpoch++;btn('login').disabled=btn('register').disabled=true;try{const id=await api<Identity>(register?'register':'login','POST',JSON.stringify({name,password}));auth.close();input('loginPassword').value='';await setIdentity(id)}catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('login').disabled=btn('register').disabled=false}}
 el<HTMLFormElement>('authForm').onsubmit=e=>{e.preventDefault();void authenticate(false)};btn('register').onclick=()=>void authenticate(true);btn('authClose').onclick=()=>auth.close();btn('account').onclick=async()=>{if(authBusy)return;if(identity.role==='guest'){openAuth();return}authBusy=true;authEpoch++;try{await setIdentity(await api<Identity>('logout','POST'))}catch(e){message(String(e))}finally{authBusy=false}};
 function routePage(){
+ if(sharedToken){el('publicPage').hidden=el('listsPage').hidden=el('adminPage').hidden=true;el('sharedPage').hidden=false;return}
  const wantsAdmin=location.pathname==='/admin';if(location.pathname!=='/playlists'&&!wantsAdmin)el('listEditor').hidden=true;
  if(wantsAdmin&&identityReady&&identity.role==='listener'){window.history.replaceState(null,'','/');message('Раздел доступен только администратору.')}
  renderServiceTheme();const path=location.pathname,admin=path==='/admin',lists=path==='/playlists',radio=path==='/radio',libraryPage=['/library','/favorites','/recent'].includes(path);
@@ -327,7 +330,7 @@ function routePage(){
  if(radio)void loadPublicStations();if(admin&&identity.role==='admin'){showAdminTab();void fetchSaved()}else if(lists){syncPlaylistRoute();void fetchSaved()}
  for(const [id,on] of [['home',!admin&&!lists&&!radio&&!libraryPage],['radioNav',radio],['libraryNav',path==='/library'],['favoritesNav',path==='/favorites'],['recentNav',path==='/recent'],['listsNav',lists],['adminNav',admin&&identity.role==='admin']] as const){if(on)btn(id).setAttribute('aria-current','page');else btn(id).removeAttribute('aria-current')}
 }
-function navigate(path:string){if(location.pathname+location.search!==path){el('listEditor').hidden=true;historyAPI(path)}routePage();window.scrollTo(0,0)}
+function navigate(path:string){if(sharedToken){location.assign(path);return}if(location.pathname+location.search!==path){el('listEditor').hidden=true;historyAPI(path)}routePage();window.scrollTo(0,0)}
 function historyAPI(path:string){window.history.pushState(null,'',path)}
 window.addEventListener('popstate',()=>{el('listEditor').hidden=true;routePage()});btn('home').onclick=btn('adminBack').onclick=()=>navigate('/');btn('adminNav').onclick=()=>{if(identity.role==='admin')navigate('/admin'+(adminTab?'?tab='+adminTab:''))};btn('adminLogin').onclick=openAuth;btn('radioNav').onclick=()=>navigate('/radio');btn('libraryNav').onclick=()=>showLibrary('all');btn('favoritesNav').onclick=()=>showLibrary('likes');btn('recentNav').onclick=()=>showLibrary('recent');
 
@@ -358,7 +361,7 @@ function syncPlaylistRoute(){
  d.replaceChildren();const back=action('← Все плейлисты',()=>navigate('/playlists'));back.className='detail-back';d.append(back);
  const header=document.createElement('div');header.className='playlist-detail-header';header.append(playlistCover(p));
  const info=document.createElement('div');info.className='playlist-detail-info';const scope=document.createElement('small');scope.textContent=p.scope==='personal'?'Личный плейлист':'Публичная подборка';const h=document.createElement('h2');h.textContent=p.name;const meta=document.createElement('p');meta.className='detail-meta';meta.textContent=countText;
- const actions=document.createElement('div');actions.className='playlist-actions';const play=action('▶ Слушать',()=>startRadio(detailTracks,false));play.className='primary';actions.append(play,action('Перемешать',()=>startRadio(detailTracks,true)),action('+ В очередь',()=>add(detailTracks)));
+ const actions=document.createElement('div');actions.className='playlist-actions';const play=action('▶ Слушать',()=>startRadio(detailTracks,false));play.className='primary';actions.append(play,action('Перемешать',()=>startRadio(detailTracks,true)),action('+ В очередь',()=>add(detailTracks)),action('Поделиться',()=>sharePlaylist(p)));
  if(identity.role!=='guest')actions.append(action('Копировать',()=>copyPlaylist(p)));if(canEditPlaylist(p)){actions.append(action('Изменить',()=>openEditor(p)),action('Переименовать',()=>void renameList(p)));const del=action('Удалить',()=>void eraseList(p));del.className='danger';actions.append(del)}
  info.append(scope,h,meta,actions);header.append(info);d.append(header);
  const toolbar=document.createElement('div');toolbar.className='tools detail-toolbar';const search=document.createElement('input');search.type='search';search.id='detailSearch';search.placeholder='Поиск в плейлисте';search.setAttribute('aria-label','Поиск в плейлисте');search.value=detailQuery;search.oninput=()=>{detailQuery=search.value;renderDetailTracks(true)};
@@ -370,7 +373,7 @@ function playlistCard(p:Playlist,compact=false){
  const card=document.createElement('article');card.className='playlist-card'+(compact?' compact':'');card.dataset.scope=p.scope??'public';
  const open=action('',()=>details(p));open.className='playlist-open';open.setAttribute('aria-label','Открыть '+p.name);open.append(playlistCover(p));
  const info=document.createElement('span');info.className='playlist-card-info';const title=document.createElement('strong');title.textContent=p.name;const meta=document.createElement('small');meta.textContent=p.ids.length.toLocaleString('ru-RU')+' треков · '+(p.scope==='personal'?'Личный':'Публичный');info.append(title,meta);open.append(info);
- const tools=document.createElement('div');tools.className='playlist-card-actions';const play=action('▶',()=>startRadio(tracksFor(p),false));play.title='Слушать';play.setAttribute('aria-label','Слушать '+p.name);const enqueue=action('+',()=>add(tracksFor(p)));enqueue.title='В очередь';enqueue.setAttribute('aria-label','В очередь '+p.name);tools.append(play,enqueue);
+ const tools=document.createElement('div');tools.className='playlist-card-actions';const play=action('▶',()=>startRadio(tracksFor(p),false));play.title='Слушать';play.setAttribute('aria-label','Слушать '+p.name);const enqueue=action('+',()=>add(tracksFor(p)));enqueue.title='В очередь';enqueue.setAttribute('aria-label','В очередь '+p.name);const share=action('↗',()=>sharePlaylist(p));share.title='Поделиться';share.setAttribute('aria-label','Поделиться '+p.name);tools.append(play,enqueue,share);
  if(canEditPlaylist(p)){const edit=action('Изменить',()=>{details(p);openEditor(p)});tools.append(edit);const del=action('Удалить',()=>void eraseList(p));del.className='danger';tools.append(del)}
  card.append(open,tools);return card
 }
@@ -568,7 +571,7 @@ const viz=new Visualizer(el<HTMLCanvasElement>('spectrum'),el<HTMLCanvasElement>
 const skinNames=['silver','classic','blue','violet','carbon'];
 let skin='silver',explicitSkin=false,visMode='spectrum',visPalette=5,visAuto=false,scopeGain='auto';
 try{const v=JSON.parse(localStorage.getItem('runeamp-visual-v1')??'{}');if(skinNames.includes(v.skin)||typeof v.skin==='string'&&/^(wsz:|server:)/.test(v.skin)){skin=v.skin;explicitSkin=v.explicit!==false};if(modes.includes(v.mode)||v.mode==='milkdrop')visMode=v.mode;if(Number.isInteger(v.palette)&&v.palette>=0&&v.palette<8)visPalette=v.palette;visAuto=!!v.auto;if(['auto','1','2','4','8'].includes(v.gain))scopeGain=v.gain}catch{}
-function saveVisual(){try{localStorage.setItem('runeamp-visual-v1',JSON.stringify({skin,explicit:explicitSkin,mode:visMode,palette:visPalette,auto:visAuto,gain:scopeGain}))}catch{}}
+function saveVisual(){if(sharedToken)return;try{localStorage.setItem('runeamp-visual-v1',JSON.stringify({skin,explicit:explicitSkin,mode:visMode,palette:visPalette,auto:visAuto,gain:scopeGain}))}catch{}}
 const imported=new Map<string,{file:File,skin:Awaited<ReturnType<typeof decodeSkin>>}>();
 function applySkin(){
  const item=imported.get(skin),frame=!!item&&hasPlaylistFrame(item.skin);
@@ -701,13 +704,20 @@ let skinSearchTimer:number|undefined;input('adminSkinSearch').oninput=()=>{skinP
 btn('serverSkinUpload').onclick=()=>input('serverSkinFiles').click();
 input('serverSkinFiles').onchange=async()=>{if(identity.role!=='admin')return;const files=Array.from(input('serverSkinFiles').files??[]);input('serverSkinFiles').value='';btn('serverSkinUpload').disabled=true;let count=0;const errors:string[]=[];try{for(const file of files){if(identity.role!=='admin')break;el('serverSkinStatus').textContent='Загрузка '+file.name;try{const decoded=await decodeSkin(file);disposeSkin(decoded);const form=new FormData();form.append('file',file);await api('admin/skins','POST',form);count++}catch(e){errors.push(file.name+': '+String(e))}}el('serverSkinStatus').textContent='Загружено: '+count+(errors.length?' · '+errors.join('; '):'');await refreshServerSkins();await loadAdminSkins()}finally{btn('serverSkinUpload').disabled=false}};
 function paintSelection(root:HTMLElement,selection:MultiSelection){root.querySelectorAll<HTMLElement>('[data-selection-key]').forEach(r=>{const on=selection.ids.has(r.dataset.selectionKey!);r.classList.toggle('bulk-selected',on);r.setAttribute('aria-selected',String(on));const check=r.querySelector<HTMLInputElement>('.track-select');if(check)check.checked=on})}
+// A long press can reveal a toolbar above the list and move the original
+// target. Consume its synthesized click at the document capture phase,
+// including when the virtual row has been replaced or the toolbar moved.
+let suppressLongPressClickUntil=0;
+document.addEventListener('pointerdown',()=>{suppressLongPressClickUntil=0},true);
+document.addEventListener('click',e=>{if(Date.now()<suppressLongPressClickUntil){suppressLongPressClickUntil=0;e.preventDefault();e.stopImmediatePropagation()}},true);
+document.addEventListener('contextmenu',e=>{if(Date.now()<suppressLongPressClickUntil){e.preventDefault();e.stopImmediatePropagation()}},true);
 function bindSelectionRow(r:HTMLElement,key:string,selection:MultiSelection,keys:()=>string[],refresh:()=>void){
  r.dataset.selectionKey=key;r.classList.toggle('bulk-selected',selection.ids.has(key));r.tabIndex=0;
  const check=document.createElement('input');check.type='checkbox';check.className='track-select';check.dataset.id=key;check.checked=selection.ids.has(key);check.setAttribute('aria-label','Выбрать '+(r.querySelector('strong')?.textContent??key));check.onclick=e=>{e.stopPropagation();selection.click(key,keys(),e,check.checked);refresh()};r.prepend(check);
- let timer:number|undefined,x=0,y=0,longPressed=false;
- r.addEventListener('click',e=>{if(longPressed){longPressed=false;e.preventDefault();e.stopImmediatePropagation()}},true);
+ let timer:number|undefined,x=0,y=0;
+ r.addEventListener('contextmenu',e=>{if((e as PointerEvent).pointerType==='touch'){e.preventDefault();e.stopImmediatePropagation()}},true);
  const cancel=()=>{window.clearTimeout(timer);timer=undefined};
- r.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch'||(e.target as HTMLElement).closest('button,input'))return;longPressed=false;x=e.clientX;y=e.clientY;timer=window.setTimeout(()=>{timer=undefined;longPressed=true;selection.click(key,keys(),{ctrlKey:true});refresh()},500)});
+ r.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch'||(e.target as HTMLElement).closest('button,input'))return;x=e.clientX;y=e.clientY;timer=window.setTimeout(()=>{timer=undefined;suppressLongPressClickUntil=Date.now()+2500;selection.click(key,keys(),{ctrlKey:true});refresh()},500)});
  r.addEventListener('pointermove',e=>{if(Math.abs(e.clientX-x)+Math.abs(e.clientY-y)>10)cancel()});r.addEventListener('pointerup',cancel);r.addEventListener('pointercancel',cancel);
 }
 function bindSelectionKeys(root:HTMLElement,selection:MultiSelection,keys:()=>string[],refresh:()=>void){root.addEventListener('keydown',e=>{if((e.target as HTMLElement).closest('input:not([type=checkbox]),textarea,select,[contenteditable=true]'))return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();selection.all(keys());refresh()}else if(e.key==='Escape'){e.preventDefault();selection.clear();refresh()}})}
@@ -733,7 +743,7 @@ btn('eqNativePresets').onclick=btn('eqSkinPresets').onclick=()=>{el('eqPresetToo
 for(const id of ['balance','wszBalance']){input(id).oninput=()=>{eq.balance=Number(input(id).value)/100;eqChange()};input(id).ondblclick=()=>{eq.balance=0;eqChange()}}
 btn('queueActionsToggle').onclick=()=>{if(el('playlistBody').hidden)el('playlistBody').hidden=false;el('playlistActions').hidden=!el('playlistActions').hidden;el('playerSettings').hidden=true;el('wszActionMenu').hidden=true;fitQueue();clampWindow()};
 installServiceIcons();if(matchMedia('(max-width:760px)').matches){el('folderTreeBody').hidden=true;btn('toggleFolders').setAttribute('aria-expanded','false')}readTaste();settings();changeVolume();syncEQ();renderQueue();updateNow();applyRole();routePage();void fetchLibrary();void initIdentity();document.addEventListener('visibilitychange',()=>{if(!document.hidden)void initIdentity()});window.addEventListener('focus',()=>void initIdentity());setInterval(()=>{if(!document.hidden)void initIdentity()},60000);
-void restoreSkins();void loadServiceTheme();
+void restoreSkins().then(()=>{if(sharedToken)void loadSharedPage()});void loadServiceTheme();
 
 const metadataFields=[['title','Название'],['author','Автор'],['group','Группа'],['year','Год'],['platform','Платформа'],['chip','Звуковой чип']] as const;
 let metadataIDs:string[]=[];
@@ -943,3 +953,91 @@ el<HTMLFormElement>('stationForm').onsubmit=async e=>{
  stationAdminBusy=true;btn('stationSave').disabled=true;
  try{await api('admin/stations','PUT',JSON.stringify(stationFormValue()));el('stationForm').hidden=true;await loadAdminStations();await loadPublicStations();el('stationAdminStatus').textContent='Станция сохранена'}catch(e){el('stationAdminStatus').textContent=String(e)}finally{stationAdminBusy=false;btn('stationSave').disabled=false}
 };
+
+// Music sharing uses the existing skin renderer. Only a bounded PNG is sent,
+// never a local music file or a local skin archive.
+type ShareTarget={kind:'track'|'playlist';target:string;scope?:'public'|'personal';title:string;track?:Track;count?:number};
+type ShareLink={token:string;url?:string;owner:string;kind:'track'|'playlist';scope?:string;target:string;skin:string;created:number;expires:number};
+type ShareView={title:string;description:string;kind:string;skin:string;tracks:Track[]};
+let shareTarget:ShareTarget|undefined,shareOwner:Identity|undefined,sharePreviewGeneration=0,sharePreviewSkin='default',sharePreviewReady=false;
+const shareDialog=el<HTMLDialogElement>('shareDialog'),shareListDialog=el<HTMLDialogElement>('shareListDialog');
+function sharePlaylist(p:Playlist){openShare({kind:'playlist',target:p.name,scope:p.scope??'public',title:p.name,count:p.ids.length,track:tracksFor(p)[0]})}
+function openShare(target:ShareTarget){
+ if(identity.role==='guest'){openAuth();message('Войдите, чтобы создать ссылку. Получателю аккаунт не нужен.');return}
+ if(target.track?.file)return;
+ shareTarget=target.kind==='track'&&target.track?.title&&target.track.title!==target.track.name?{...target,title:target.track.title+' ('+target.track.name+')'}:target;shareOwner=identity;el('shareTarget').textContent=shareTarget.title;select('shareSkin').value='current';select('shareTTL').value='0';input('shareURL').hidden=btn('shareCopy').hidden=true;el('shareStatus').textContent='';btn('shareCreate').hidden=false;btn('shareCreate').disabled=true;select('shareSkin').disabled=select('shareTTL').disabled=false;
+ if(!shareDialog.open)shareDialog.showModal();void renderSharePreview()
+}
+function fittedText(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number){
+ let s=value;while(s.length>1&&ctx.measureText(s).width>width)s=s.slice(0,-1);ctx.fillText(s===value?s:s.trimEnd()+'…',x,y)
+}
+function builtinShareSkin(canvas:HTMLCanvasElement,value:string,title:string){
+ canvas.width=550;canvas.height=232;const c=canvas.getContext('2d')!;
+ const colors:Record<string,string[]>={silver:['#b9bdc6','#535761','#141b1a','#85f4ac'],classic:['#7a7564','#343329','#161b13','#c7ef74'],blue:['#7190b1','#243b61','#081a2e','#b9efff'],violet:['#9d87c5','#423259','#1b132e','#eed4ff'],carbon:['#53585c','#25292d','#101717','#b6efaf']};
+ const [light,dark,bg,fg]=colors[value]??colors.silver;const gradient=c.createLinearGradient(0,0,0,232);gradient.addColorStop(0,light);gradient.addColorStop(1,dark);c.fillStyle=gradient;c.fillRect(0,0,550,232);
+ c.fillStyle=dark;c.fillRect(8,8,534,28);c.fillStyle=fg;c.font='bold 16px monospace';c.fillText('RUNEAMP / PLAYER',18,28);c.fillStyle=bg;c.fillRect(15,48,520,82);c.fillStyle=fg;c.font='bold 35px monospace';c.fillText('00:00',27,94);c.font='19px sans-serif';fittedText(c,title,156,88,365);
+ c.fillStyle=dark;c.fillRect(15,143,520,13);c.fillStyle=light;c.fillRect(15,143,32,13);
+ for(const [i,t] of ['|◀','▶','■','▶|','EQ','PL'].entries()){c.fillStyle=light;c.fillRect(15+i*84,172,73,43);c.fillStyle=bg;c.font='bold 18px sans-serif';c.fillText(t,36+i*84,200)}
+}
+async function renderSharePreview(){
+ const g=++sharePreviewGeneration,target=shareTarget;if(!target)return;sharePreviewReady=false;btn('shareCreate').disabled=true;
+ const mode=select('shareSkin').value;let desired=mode==='current'?skin:defaultSkin();
+ const local=desired.startsWith('wsz:');
+ sharePreviewSkin=mode==='receiver'?'receiver':mode==='default'||local?'default':desired;
+ el('shareHint').textContent=mode==='receiver'?'Превью показывает скин сервиса; при открытии используется скин получателя.':local?'Локальный скин будет на превью; получатель услышит музыку в скине сервиса. Архив скина не загружается.':'';
+ const top=document.createElement('canvas');let decoded:Awaited<ReturnType<typeof decodeSkin>>|undefined;
+ try{
+  let item=imported.get(desired)?.skin;
+  if(!item&&desired.startsWith('server:')){const info=serverSkins.find(s=>'server:'+s.id===desired);if(info){decoded=await decodeSkin(await skinFile(info));item=decoded}}
+  if(item){top.width=275;top.height=116;drawSkin(top,item,{name:target.track?.name??target.title,time:'00:00',format:target.track?.format.toUpperCase(),playing:false,paused:false,volume:.65,position:0,seekable:true,shuffle:false,repeat:'off',playlist:true})}
+  else builtinShareSkin(top,desired,target.track?.name??target.title);
+ }catch{builtinShareSkin(top,'silver',target.title);if(g===sharePreviewGeneration){sharePreviewSkin=mode==='receiver'?'receiver':'default';el('shareHint').textContent='Не удалось загрузить скин, использовано стандартное оформление.'}}
+ finally{if(decoded)disposeSkin(decoded)}
+ if(g!==sharePreviewGeneration||shareOwner!==identity||!shareDialog.open)return;
+ const canvas=el<HTMLCanvasElement>('sharePreview'),c=canvas.getContext('2d')!;
+ c.fillStyle='#242821';c.fillRect(0,0,1200,630);c.fillStyle='#e7aa4e';c.fillRect(46,37,48,48);c.fillStyle='#242821';for(const [i,h] of [15,25,36,25,15].entries())c.fillRect(55+i*7,61-h/2,3,h);
+ c.fillStyle='#eee9dd';c.font='bold 38px sans-serif';c.fillText('RuneAmp',112,74);c.fillStyle='#b9bdb0';c.font='22px sans-serif';c.fillText('FROM CHIPTUNE TO LOSSLESS',46,114);
+ const w=900,h=Math.min(380,top.height/top.width*w);c.imageSmoothingEnabled=false;c.drawImage(top,(1200-w)/2,132,w,h);
+ c.fillStyle='#eee9dd';c.font='bold 42px sans-serif';fittedText(c,target.title,46,565,1108);c.fillStyle='#b9bdb0';c.font='25px sans-serif';fittedText(c,target.kind==='playlist'?target.count+' композиций · RuneAmp':[target.track?.author,target.track?.format.toUpperCase(),target.track?.platform,target.track?.chip].filter(Boolean).join(' · '),46,605,1108);
+ sharePreviewReady=true;btn('shareCreate').disabled=false
+}
+async function copyShareURL(value:string,inputElement?:HTMLInputElement){try{await navigator.clipboard.writeText(value);message('Ссылка скопирована');return true}catch{if(inputElement){inputElement.focus();inputElement.select();try{return document.execCommand('copy')}catch{}}return false}}
+btn('shareClose').onclick=()=>shareDialog.close();select('shareSkin').onchange=()=>void renderSharePreview();
+shareDialog.onclose=()=>{sharePreviewGeneration++;sharePreviewReady=false};
+btn('shareCreate').onclick=async()=>{
+ if(!shareTarget||!sharePreviewReady||shareOwner!==identity)return;const owner=identity,target=shareTarget;
+ btn('shareCreate').disabled=true;select('shareSkin').disabled=select('shareTTL').disabled=true;el('shareStatus').textContent='Создание…';
+ try{
+  const preview=el<HTMLCanvasElement>('sharePreview').toDataURL('image/png').split(',')[1];
+  const r=await api<ShareLink>('shares','POST',JSON.stringify({kind:target.kind,scope:target.scope??'',target:target.target,skin:sharePreviewSkin,ttl:Number(select('shareTTL').value),preview}));
+  if(owner!==identity||target!==shareTarget||!shareDialog.open)return;
+  input('shareURL').value=r.url??location.origin+'/s/'+r.token;input('shareURL').hidden=btn('shareCopy').hidden=false;btn('shareCreate').hidden=true;el('shareStatus').textContent='Ссылка готова. Получателю не нужен аккаунт.';
+ }catch(e){if(owner===identity&&target===shareTarget){el('shareStatus').textContent=String(e);btn('shareCreate').disabled=false;select('shareSkin').disabled=select('shareTTL').disabled=false}}
+};
+btn('shareCopy').onclick=async()=>{if(await copyShareURL(input('shareURL').value,input('shareURL')))el('shareStatus').textContent='Ссылка скопирована';else el('shareStatus').textContent='Скопируйте выделенную ссылку вручную'};
+btn('playerShare').onclick=()=>{const t=queue[current];if(t&&!t.file)openShare({kind:'track',target:t.id,title:t.name,track:t})};
+async function loadShareList(){
+ const owner=identity;el('shareListStatus').textContent='Загрузка…';el('shareListItems').replaceChildren();
+ try{const items=await api<ShareLink[]>('shares'+(identity.role==='admin'&&input('shareAll').checked?'?all=1':''));if(owner!==identity||!shareListDialog.open)return;
+  const byID=new Map(library.map(t=>[t.id,t]));for(const s of items){
+   const label=s.kind==='track'?(byID.get(s.target)?.name??s.target):s.target;const detail=(s.kind==='track'?'Трек':'Плейлист')+' · '+s.owner+' · '+(s.expires?new Date(s.expires*1000).toLocaleString('ru-RU'):'Бессрочно');
+   const r=infoRow(label,detail),url=s.url??location.origin+'/s/'+s.token;const link=document.createElement('input');link.readOnly=true;link.value=url;link.setAttribute('aria-label','Ссылка на '+label);
+   r.append(link,action('Копировать',()=>void copyShareURL(url,link)),action('Отозвать',()=>{if(confirm('Отозвать ссылку «'+label+'»?'))void api('shares/'+s.token,'DELETE').then(()=>loadShareList()).catch(e=>{el('shareListStatus').textContent=String(e)})}));el('shareListItems').append(r)
+  }el('shareListStatus').textContent=items.length?items.length+' активных ссылок':'Активных ссылок нет';
+ }catch(e){if(owner===identity)el('shareListStatus').textContent=String(e)}
+}
+function openShareList(all=false){if(identity.role==='guest')return;el('shareAllLabel').hidden=identity.role!=='admin';input('shareAll').checked=all&&identity.role==='admin';if(!shareListDialog.open)shareListDialog.showModal();void loadShareList()}
+btn('manageShares').onclick=()=>openShareList();btn('adminShareLinks').onclick=()=>openShareList(true);btn('shareListClose').onclick=()=>shareListDialog.close();input('shareAll').onchange=()=>void loadShareList();
+async function loadSharedPage(){
+ if(!sharedToken)return;
+ try{const v=await api<ShareView>('shares/'+sharedToken);el('sharedTitle').textContent=v.title;el('sharedDescription').textContent=v.description;
+  if(!v.tracks.length){el('sharedDescription').textContent='В плейлисте нет доступных композиций.';return}
+  if(v.skin!=='receiver'){if(v.skin.startsWith('server:')&&!serverSkins.some(s=>'server:'+s.id===v.skin))await chooseSkin('default');else await chooseSkin(v.skin)}
+  stopPlayback();queueRestored=true;queue=v.tracks;current=selected=0;bag=[];history=[];failed.clear();shuffle=false;repeat='off';input('shuffle').checked=false;select('repeat').value='off';renderQueue();updateNow();showPlayer(true);btn('sharedPlay').disabled=btn('sharedOpenPlayer').disabled=false;
+  // Respect the browser's autoplay policy. Without a trusted gesture the
+  // explicit Play button remains available, including for Web Audio formats.
+  const policy=(navigator as Navigator&{getAutoplayPolicy?:(type:string)=>string}).getAutoplayPolicy?.('audiocontext');
+  if(policy!=='disallowed'&&policy!=='allowed-muted'){sharedAutoplayPending=true;void playAt(0).finally(()=>{sharedAutoplayPending=false})}
+ }catch(e){el('sharedDescription').textContent='Ссылка недоступна: '+String(e)}
+}
+btn('sharedPlay').onclick=()=>{showPlayer(true);if(sharedAutoplayPending||!active||paused)togglePlay()};btn('sharedOpenPlayer').onclick=()=>showPlayer(true);

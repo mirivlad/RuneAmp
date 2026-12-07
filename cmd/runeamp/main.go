@@ -491,6 +491,9 @@ func main() {
 	if e = a.initStations(); e != nil {
 		log.Fatal(e)
 	}
+	if e = a.initShares(); e != nil {
+		log.Fatal(e)
+	}
 	if e = a.initSkins(); e != nil {
 		log.Fatal(e)
 	}
@@ -548,6 +551,13 @@ func main() {
 	mux.HandleFunc("GET /api/admin/folders", accounts.require("admin", a.folders))
 	mux.HandleFunc("POST /api/admin/folders", accounts.require("admin", a.mkdir))
 	web := env("RUNEAMP_WEB", "/app/web")
+	mux.HandleFunc("POST /api/shares", accounts.require("listener", a.shareCreate(accounts)))
+	mux.HandleFunc("GET /api/shares", accounts.require("listener", a.shareList(accounts)))
+	mux.HandleFunc("DELETE /api/shares/{token}", accounts.require("listener", a.shareRevoke(accounts)))
+	mux.HandleFunc("GET /api/shares/{token}", a.shareGet)
+	mux.HandleFunc("GET /s/{token}", a.sharePage(web))
+	mux.HandleFunc("GET /s/{token}/preview.png", a.shareImage)
+
 	for _, path := range []string{"/playlists", "/library", "/radio", "/favorites", "/recent"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, filepath.Join(web, "index.html")) })
 	}
