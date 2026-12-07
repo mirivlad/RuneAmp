@@ -533,6 +533,8 @@ func main() {
 	mux.HandleFunc("PUT /api/admin/skins/{id}", accounts.require("admin", a.skinUpdate))
 	mux.HandleFunc("DELETE /api/admin/skins/{id}", accounts.require("admin", a.skinDelete))
 	mux.HandleFunc("PUT /api/playlists", accounts.require("admin", a.savePlaylist))
+	mux.HandleFunc("PATCH /api/playlists", accounts.require("admin", renamePlaylist(a.db, accounts, true)))
+	mux.HandleFunc("PATCH /api/personal-playlists", accounts.require("listener", renamePlaylist(a.db, accounts, false)))
 	mux.HandleFunc("DELETE /api/playlists", accounts.require("admin", a.deletePlaylist))
 	mux.HandleFunc("GET /api/me", accounts.me)
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) { accounts.auth(w, r, false) })

@@ -381,3 +381,6 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service #libraryPanel.favorites-view .selection-tools{display:none}
 #service #libraryPanel.favorites-view .library-layout{grid-template-columns:minmax(0,1fr)}
 #service #libraryPanel.favorites-view .favorite-track button:last-child{font-size:19px;line-height:1}
+
+#service .bulk-selected,#service .bulk-selected:hover{background:var(--app-hover);box-shadow:inset 3px 0 var(--app-accent)}
+#service .folder-tree .folder-context{flex:0 0 25px;padding:2px;color:var(--app-muted)}
