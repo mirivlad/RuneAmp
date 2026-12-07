@@ -32,7 +32,7 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
   const q=page.locator('#queue').getByRole('button',{name:'Поделиться Beta.wav',exact:true});await q.waitFor();
   assert(await q.evaluate(b=>{const r=b.getBoundingClientRect(),c=b.closest('.track').getBoundingClientRect();return r.left>=c.left-1&&r.right<=c.right+1&&r.bottom<=c.bottom+1}));
   await q.click();await page.locator('#shareDialog').waitFor({state:'visible'});
-  assert.equal(await page.locator('#shareTarget').textContent(),'Beta.wav');
+  assert.equal(await page.locator('#shareTarget').textContent(),'Beta.wav');await page.locator('#shareURL').waitFor({state:'visible'});
   await page.locator('#shareClose').click();assert.equal(await page.locator('#now').textContent(),'Alpha.wav');
   assert((await page.locator('#queue .selected').textContent()).includes('Alpha.wav'));
  }
@@ -41,18 +41,19 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
   await page.setViewportSize({width,height:800});
   assert(await page.locator('#miniShare').evaluate(b=>{const r=b.getBoundingClientRect(),p=b.closest('.mini').getBoundingClientRect(),o=document.querySelector('#miniOpen').getBoundingClientRect();return r.left>=p.left&&r.right<=p.right&&r.right<=o.left&&o.right<=innerWidth+1}));
   await page.locator('#miniShare').click();await page.locator('#shareDialog').waitFor({state:'visible'});
-  assert.equal(await page.locator('#shareTarget').textContent(),'Alpha.wav');
+  assert.equal(await page.locator('#shareTarget').textContent(),'Alpha.wav');await page.locator('#shareURL').waitFor({state:'visible'});
   await page.locator('#shareClose').click();
  }
  // The ordinary library action still opens the same dialog.
  await page.locator('#library').getByRole('button',{name:'Поделиться Alpha.wav',exact:true}).click();
- await page.locator('#shareClose').click();
+ await page.locator('#shareURL').waitFor({state:'visible'});await page.locator('#shareClose').click();
  await page.locator('#miniShare').click();
- await page.waitForFunction(()=>!document.querySelector('#shareCreate').disabled);
+ await page.locator('#shareURL').waitFor({state:'visible'});
  const pixel=await page.locator('#sharePreview').evaluate(c=>Array.from(c.getContext('2d').getImageData(190,200,1,1).data));assert(pixel[0]>150&&pixel[1]<100&&pixel[2]<80,'actual skin pixel '+pixel);
- await page.locator('#shareCreate').click();await page.locator('#shareURL').waitFor({state:'visible'});const single=await page.locator('#shareURL').inputValue();assert(single.startsWith(url+'/s/'));
+ const single=await page.locator('#shareURL').inputValue();assert(single.startsWith(url+'/s/'));const singleToken=single.split('/').pop();
  await page.locator('#shareClose').click();
- await page.locator('#listsNav').click();await page.locator('#listsCatalog .playlist-card').getByRole('button',{name:'Открыть Private selection'}).click();await page.locator('#listDetails').getByRole('button',{name:'Поделиться',exact:true}).click();await page.locator('#shareSkin').selectOption('receiver');await page.locator('#shareTTL').selectOption('86400');await page.waitForFunction(()=>!document.querySelector('#shareCreate').disabled);await page.locator('#shareCreate').click();await page.locator('#shareURL').waitFor({state:'visible'});const playlist=await page.locator('#shareURL').inputValue();await page.locator('#shareClose').click();
+ await page.locator('#listsNav').click();await page.locator('#listsCatalog .playlist-card').getByRole('button',{name:'Открыть Private selection'}).click();await page.locator('#listDetails').getByRole('button',{name:'Поделиться',exact:true}).click();assert.equal(await page.locator('#shareSkin,#shareTTL').count(),0);await page.locator('#shareURL').waitFor({state:'visible'});const playlist=await page.locator('#shareURL').inputValue();await page.locator('#shareClose').click();
+ const created=await owner.request.get(url+'/api/shares').then(r=>r.json());assert(created.every(s=>s.expires===0));for(const link of created){if(link.token!==singleToken&&link.token!==playlist.split('/').pop()){const deleted=await owner.request.delete(url+'/api/shares/'+link.token,{headers:jsonHeaders});assert(deleted.ok())}}
  // Exercise selected group drag, recursive folder drag, reordering and persistence
  // using the listener's ordinary playlist page (not administration).
  await page.locator('#listsNav').click();await page.locator('#userNewList').click();await page.locator('#editorName').fill('Drag test');
@@ -73,16 +74,16 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  r=await guest.request.get(single+'/preview.png');assert(r.ok()&&r.headers()['content-type']==='image/png');assert.equal((await r.body()).subarray(1,4).toString(),'PNG');
  await listener.goto(playlist);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='2'&&!document.querySelector('#playerWindow').hidden);
  assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert(await listener.locator('#playerWindow').isVisible());assert(await listener.locator('#publicPage').isVisible());assert(await listener.locator('#homeHero').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#sharedPage').count(),0);assert((await listener.locator('#queue .track').nth(1).textContent()).includes('Alpha.wav'));
- if(await listener.locator('#audio').evaluate(a=>a.paused))await listener.locator('#play').click();
+ assert(await listener.locator('#playerWindow').evaluate(e=>e.classList.contains('imported-skin')));const received=await listener.locator('#wszCanvas').evaluate(c=>Array.from(c.getContext('2d').getImageData(5,15,1,1).data));assert(received[0]>150&&received[1]<100&&received[2]<80,'sender skin '+received);if(await listener.locator('#audio').evaluate(a=>a.paused))await listener.locator('#wszPlay').click();
  await listener.waitForFunction(()=>{const a=document.querySelector('#audio');return !a.paused&&a.currentTime>0},{},{timeout:15000});
  await listener.waitForTimeout(500);assert.equal(await listener.evaluate(()=>localStorage.getItem('runeamp-queue-v1')),saved);
  // The link uses the normal SPA; navigation must not replace its temporary queue.
- await listener.locator('#minimize').click();await listener.locator('#libraryNav').click();
+ await listener.locator('#wszMin').click();await listener.locator('#libraryNav').click();
  await listener.waitForURL('**/library');assert(await listener.locator('#libraryPanel').isVisible());assert.equal(await listener.locator('#playlistcount').textContent(),'2');assert.equal(await listener.locator('#now').textContent(),'Beta.wav');assert.equal(await listener.evaluate(()=>localStorage.getItem('runeamp-queue-v1')),saved);
  await listener.locator('#home').click();assert(await listener.locator('#homeHero').isVisible());assert.equal(await listener.locator('#playlistcount').textContent(),'2');
- await listener.setViewportSize({width:1440,height:900});
+ await listener.setViewportSize({width:1440,height:900});await listener.evaluate(()=>localStorage.setItem('runeamp-visual-v1',JSON.stringify({skin:'blue',explicit:true})));
  await listener.goto(single);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='1'&&!document.querySelector('#playerWindow').hidden);
- assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');assert(await listener.locator('#homeHero').isVisible());assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert.equal(await listener.locator('#sharedPage').count(),0);
+ assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');assert.equal(await listener.locator('#playerWindow').getAttribute('data-skin'),'blue');assert(!(await listener.locator('#playerWindow').evaluate(e=>e.classList.contains('imported-skin'))));assert(await listener.locator('#homeHero').isVisible());assert(await listener.locator('#playlistBody').isVisible());assert.equal(await listener.locator('#home').getAttribute('aria-current'),'page');assert.equal(await listener.locator('#sharedPage').count(),0);
  await listener.setViewportSize({width:393,height:738});
  await listener.goto(url+'/library');await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='1');assert.equal(await listener.locator('#now').textContent(),'Alpha.wav');
  // Long press through Chromium's real touch input, then tap another track.
@@ -95,7 +96,7 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
 
  await page.locator('#listsNav').click();await page.locator('#manageShares').click();await page.waitForFunction(()=>document.querySelectorAll('#shareListItems .catalog-row').length===2);page.once('dialog',d=>d.accept());await page.locator('#shareListItems .catalog-row').filter({hasText:'Alpha.wav'}).getByRole('button',{name:'Отозвать'}).click();await page.waitForFunction(()=>document.querySelectorAll('#shareListItems .catalog-row').length===1);
  assert.deepEqual(errors,[]);
- for(const endpoint of [single,single+'/preview.png',single.replace('/s/','/api/shares/')])assert.equal((await guest.request.get(endpoint)).status(),404);
+ for(const endpoint of [single,single+'/preview.png',single.replace('/s/','/api/shares/'),single.replace('/s/','/api/shares/')+'/skin'])assert.equal((await guest.request.get(endpoint)).status(),404);
  console.log('PASS real server: queue and mini-player sharing, WSZ preview, private playlist, guest playback, saved queue isolation, Open Graph, revoke, group/folder drag and touch long press');
  }finally{await browser?.close();if(server){server.kill();await new Promise(r=>{if(server.exitCode!==null)return r();server.once('exit',r);setTimeout(r,1000).unref()})}fs.rmSync(root,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});

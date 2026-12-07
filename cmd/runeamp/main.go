@@ -555,6 +555,7 @@ func main() {
 	mux.HandleFunc("GET /api/shares", accounts.require("listener", a.shareList(accounts)))
 	mux.HandleFunc("DELETE /api/shares/{token}", accounts.require("listener", a.shareRevoke(accounts)))
 	mux.HandleFunc("GET /api/shares/{token}", a.shareGet)
+	mux.HandleFunc("GET /api/shares/{token}/skin", a.sharedSkin)
 	mux.HandleFunc("GET /s/{token}", a.sharePage(web))
 	mux.HandleFunc("GET /s/{token}/preview.png", a.shareImage)
 

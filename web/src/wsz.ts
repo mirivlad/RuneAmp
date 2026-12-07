@@ -1,12 +1,22 @@
-import {unzipSync} from 'fflate';
+import {unzipSync,zipSync} from 'fflate';
 import type {EQSettings} from "./equalizer.ts";
 type Skin={eq?:ImageBitmap,name:string,main:ImageBitmap,buttons?:ImageBitmap,title?:ImageBitmap,playlist?:ImageBitmap,volume?:ImageBitmap,posbar?:ImageBitmap,shufrep?:ImageBitmap,numbers?:ImageBitmap,text?:ImageBitmap,playpaus?:ImageBitmap,balance?:ImageBitmap,mono?:ImageBitmap,colors:string[],fg:string,bg:string,selected:string,current:string};
 const MAX=8*1024*1024;
 const supported=new Set(['main.bmp','cbuttons.bmp','titlebar.bmp','pledit.bmp','pledit.txt','viscolor.txt','volume.bmp','posbar.bmp','shufrep.bmp','numbers.bmp','nums_ex.bmp','text.bmp','playpaus.bmp','balance.bmp','monoster.bmp','eqmain.bmp']);
-export async function decodeSkin(file:File):Promise<Skin>{
+async function readSkinAssets(file:File){
  if(file.size>MAX||file.size<22)throw Error('Архив должен быть не больше 8 МиБ');
  let total=0;const archive=unzipSync(new Uint8Array(await file.arrayBuffer()),{filter:f=>{const n=f.name.split(/[\\/]/).pop()?.toLowerCase()??'';if(!supported.has(n))return false;total+=f.originalSize;if(f.originalSize>2*1024*1024||total>MAX)throw Error('Слишком большой распакованный скин');return true}});
  const files=new Map<string,Uint8Array>();for(const [path,data] of Object.entries(archive)){const name=path.split(/[\\/]/).pop()!.toLowerCase();if(files.has(name))throw Error('Повторяющийся файл скина');files.set(name,data)}
+ return files
+}
+export async function sharedSkinArchive(file:File){
+ const files=await readSkinAssets(file);
+ const packed=zipSync(Object.fromEntries([...files].sort(([a],[b])=>a.localeCompare(b))),{mtime:new Date(2000,0,1)});
+ if(packed.length>MAX)throw Error('Архив скина превышает 8 МиБ');
+ return packed
+}
+export async function decodeSkin(file:File):Promise<Skin>{
+ const files=await readSkinAssets(file);
  async function bitmap(n:string){const data=files.get(n);if(!data)return undefined;
  const view=new DataView(data.buffer,data.byteOffset,data.byteLength);if(data.length<26||view.getUint16(0,true)!==0x4d42)throw Error('Некорректный BMP: '+n);const header=view.getUint32(14,true);const w=header===12?view.getUint16(18,true):view.getInt32(18,true),h=header===12?view.getUint16(20,true):Math.abs(view.getInt32(22,true));if(w<1||h<1||w>2048||h>2048||w*h>2000000)throw Error('Слишком большой BMP');
  const image=await createImageBitmap(new Blob([new Uint8Array(data)],{type:'image/bmp'}));return image}
