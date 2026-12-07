@@ -10,6 +10,7 @@ services:
       RUNEAMP_MUSIC_WRITABLE: "${RUNEAMP_MUSIC_WRITABLE:-1}"
       RUNEAMP_LEGACY_ENCODING: "${RUNEAMP_LEGACY_ENCODING:-}"
       RUNEAMP_SECURE_COOKIE: "${RUNEAMP_SECURE_COOKIE:-0}"
+      RUNEAMP_PUBLIC_URL: "${RUNEAMP_PUBLIC_URL:-}"
     volumes:
       - "${MUSIC_PATH:-/srv/music}:/music:${MUSIC_MODE:-rw}"
       - runeamp_uploads:/uploads

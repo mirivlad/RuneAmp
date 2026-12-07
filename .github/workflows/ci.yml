@@ -31,6 +31,10 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/runeamp-browser" --no-audit --no-fund playwright@1.62.1
           "$RUNNER_TEMP/runeamp-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Build isolated server for sharing regression
+        run: go build -o "$RUNNER_TEMP/runeamp-sharing-test" ./cmd/runeamp
+      - name: Music sharing and playlist interaction regression
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/share-playback.cjs
       - name: Mobile queue and skin regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/mobile-skins.cjs
   image:

@@ -54,6 +54,24 @@ func TestAccountsIsolation(t *testing.T) {
 	if w := call(ac.personal, "GET", "", alice); !strings.Contains(w.Body.String(), "Private") {
 		t.Fatal(w.Body.String())
 	}
+	if w := call(renamePlaylist(a.db, ac, false), "PATCH", `{"oldName":"Private","name":"Renamed"}`, bob); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call(renamePlaylist(a.db, ac, false), "PATCH", `{"oldName":"Private","name":"Renamed"}`, alice); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call(ac.personal, "GET", "", alice); !strings.Contains(w.Body.String(), "Renamed") || !strings.Contains(w.Body.String(), "01234567890123456789012345678901") {
+		t.Fatal(w.Body.String())
+	}
+	if w := call(ac.personal, "PUT", body, alice); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w := call(renamePlaylist(a.db, ac, false), "PATCH", `{"oldName":"Renamed","name":"Private"}`, alice); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call(renamePlaylist(a.db, ac, true), "PATCH", `{"oldName":"Private","name":"Renamed"}`, alice); w.Code != 403 {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	w := call(func(w http.ResponseWriter, r *http.Request) { ac.auth(w, r, false) }, "POST", `{"name":"admin","password":"admin-secret"}`, nil)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
