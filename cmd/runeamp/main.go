@@ -243,7 +243,13 @@ func (a *App) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		args = append(args, "-f", demuxer)
 	}
-	args = append(args, "-i", "/proc/self/fd/3", "-map", "0:a:0", "-vn", "-t", "1800", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1")
+	limit := "1800"
+	if t.Mode == "gme" {
+		// libgme may render indefinitely even when its demuxer reports a
+		// finite track duration. Probe the same descriptor, not a path.
+		limit = gmeStreamLimit(ctx, f)
+	}
+	args = append(args, "-i", "/proc/self/fd/3", "-map", "0:a:0", "-vn", "-t", limit, "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1")
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.ExtraFiles = []*os.File{f}
 	pipe, err := cmd.StdoutPipe()
@@ -511,6 +517,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/admin/stations/{id}", accounts.require("admin", a.stationDelete))
 
 	mux.HandleFunc("PATCH /api/admin/metadata", accounts.require("admin", a.updateMetadata))
+	mux.HandleFunc("POST /api/admin/check-audio/{id}", accounts.require("admin", a.checkAudio))
 	mux.HandleFunc("GET /api/admin/duplicates", accounts.require("admin", a.duplicateStatus))
 	mux.HandleFunc("POST /api/admin/duplicates", accounts.require("admin", a.duplicateStart))
 	mux.HandleFunc("DELETE /api/admin/duplicates", accounts.require("admin", a.duplicateCancel))

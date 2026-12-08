@@ -21,6 +21,8 @@ worker.onmessage=async({data})=>{try{
   const ptr=m._malloc(file.length);if(!ptr)throw Error('Недостаточно памяти');
   try{m.HEAPU8.set(file,ptr);mod=m._openmpt_module_create_from_memory(ptr,file.length,0,0,0)}finally{m._free(ptr)}
   if(!mod)throw Error('Не удалось распознать трекерный модуль');
+  // Never request a global replay: libopenmpt honors finite pattern loops and
+  // terminates its detected infinite loops at song end.
   m._openmpt_module_set_repeat_count(mod,0);
   duration=m._openmpt_module_get_duration_seconds(mod);
   if(!Number.isFinite(duration)||duration<=0)throw Error('Некорректная длительность модуля');

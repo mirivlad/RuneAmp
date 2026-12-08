@@ -370,8 +370,10 @@ void ASC_Play(AYSongInfo &info)
         {
             if(module[checked_offset(ASC_A.Address_In_Pattern)] == 255)
             {
-                if(++ASC.CurrentPosition >= header->ASC1_Number_Of_Positions)
-                    { info.ended=true; return; }
+                if(++ASC.CurrentPosition >= header->ASC1_Number_Of_Positions){
+                    if(info.noLoop || ++info.loops>=2 || header->ASC1_LoopingPosition>=header->ASC1_Number_Of_Positions){info.ended=true;return;}
+                    ASC.CurrentPosition=header->ASC1_LoopingPosition;
+                }
                 unsigned short ascPatPt = ASC1_PatternsPointers;
                 //ASC_A.Address_In_Pattern = (*(unsigned short *)&module[ascPatPt + 6 * module[checked_offset(ASC.CurrentPosition + 9)]]) + ascPatPt;
                 //ASC_B.Address_In_Pattern = (*(unsigned short *)&module[ascPatPt + 6 * module[checked_offset(ASC.CurrentPosition + 9)] + 2]) + ascPatPt;

@@ -442,8 +442,15 @@ void SQT_Play(AYSongInfo &info)
         SQT.DelayCounter = SQT.Delay;
         if(--SQT.Lines_Counter == 0)
         {
-            if(module[checked_offset(SQT.Positions_Pointer)] == 0)
-                { info.ended=true; return; }
+            if((unsigned)SQT.Positions_Pointer>=info.moduleSize){info.ended=true;return;}
+            if(module[checked_offset(SQT.Positions_Pointer)] == 0){
+                unsigned end=SQT.Positions_Pointer,target=SQT_LoopPointer;
+                if(target<(unsigned)SQT_PositionsPointer||target>=end||
+                   (target-SQT_PositionsPointer)%7||!module[target]||++info.loops>=2)
+                    {info.ended=true;return;}
+                SQT.Positions_Pointer=target;
+            }
+            if((unsigned)SQT.Positions_Pointer+7>info.moduleSize){info.ended=true;return;}
             if((signed char)(module[checked_offset(SQT.Positions_Pointer)]) < 0)
                 SQT_C.b4ix0 = true;
             else

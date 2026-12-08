@@ -258,7 +258,10 @@ void STP_Play(AYSongInfo &info)
             if(module[STP_A.Address_In_Pattern] == 0)
             {
                 STP.CurrentPosition++;
-                if(STP.CurrentPosition == module[STP_PositionsPointer]){ info.ended=true; STP.CurrentPosition = module[STP_PositionsPointer + 1]; }
+                if(STP.CurrentPosition == module[STP_PositionsPointer]){
+                    if(++info.loops>=2 || module[STP_PositionsPointer+1]>=module[STP_PositionsPointer]){info.ended=true;return;}
+                    STP.CurrentPosition=module[STP_PositionsPointer+1];
+                }
                 STP_A.Address_In_Pattern = ay_sys_getword(&module[STP_PatternsPointer + module[STP_PositionsPointer + 2 + STP.CurrentPosition * 2]]);
                 STP_B.Address_In_Pattern = ay_sys_getword(&module[STP_PatternsPointer + module[STP_PositionsPointer + 2 + STP.CurrentPosition * 2] + 2]);
                 STP_C.Address_In_Pattern = ay_sys_getword(&module[STP_PatternsPointer + module[STP_PositionsPointer + 2 + STP.CurrentPosition * 2] + 4]);

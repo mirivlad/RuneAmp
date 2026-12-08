@@ -298,7 +298,10 @@ void PT2_Play(AYSongInfo &info)
             if(module[PT2_A.Address_In_Pattern] == 0)
             {
                 PT2.CurrentPosition++;
-                if(PT2.CurrentPosition == PT2_NumberOfPositions){ info.ended=true; PT2.CurrentPosition = PT2_LoopPosition; }
+                if(PT2.CurrentPosition == PT2_NumberOfPositions){
+                    if(++info.loops>=2 || PT2_LoopPosition>=PT2_NumberOfPositions){info.ended=true;return;}
+                    PT2.CurrentPosition=PT2_LoopPosition;
+                }
                 PT2_A.Address_In_Pattern = ay_sys_getword(&module[PT2_PatternsPointer+ PT2_PositionList(PT2.CurrentPosition) * 6]);
                 PT2_B.Address_In_Pattern = ay_sys_getword(&module[PT2_PatternsPointer + PT2_PositionList(PT2.CurrentPosition) * 6 + 2]);
                 PT2_C.Address_In_Pattern = ay_sys_getword(&module[PT2_PatternsPointer + PT2_PositionList(PT2.CurrentPosition) * 6 + 4]);

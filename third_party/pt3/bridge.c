@@ -6,7 +6,7 @@ static float output[16384*2];
 static struct ayumi chip;
 static int rate,remaining,elapsed;
 extern int rr_pt3_looped;
-int rr_ended(void){return rr_pt3_looped;}
+int rr_ended(void){return rr_pt3_looped>=2;}
 uint8_t *rr_input(void){return input;}
 float *rr_output(void){return output;}
 int rr_init(int length,int sr){
@@ -20,8 +20,8 @@ int rr_init(int length,int sr){
 int rr_render(int n){
  if(n<1||n>16384)return 0;
  for(int i=0;i<n;i++){
-  if(rr_pt3_looped)return i;
-  if(remaining<=0){uint8_t r[14];func_play_tick(0);if(rr_pt3_looped||++elapsed>50*60*30){rr_pt3_looped=1;return i;}func_getregs(r,0);
+  if(rr_pt3_looped>=2)return i;
+  if(remaining<=0){uint8_t r[14];func_play_tick(0);if(rr_pt3_looped>=2||++elapsed>50*60*30){rr_pt3_looped=2;return i;}func_getregs(r,0);
    for(int j=0;j<3;j++){ayumi_set_tone(&chip,j,((r[j*2+1]&15)<<8)|r[j*2]);ayumi_set_mixer(&chip,j,(r[7]>>j)&1,(r[7]>>(j+3))&1,(r[8+j]>>4)&1);ayumi_set_volume(&chip,j,r[8+j]&15);}
    ayumi_set_noise(&chip,r[6]&31);ayumi_set_envelope(&chip,(r[12]<<8)|r[11]);if(r[13]!=255)ayumi_set_envelope_shape(&chip,r[13]&15);remaining+=rate;
   }

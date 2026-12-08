@@ -421,3 +421,6 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service .mini .track-share{display:flex;align-items:center;justify-content:center;flex-shrink:0}
 #service .mini>button{flex-shrink:0}
 #service .mini-info{min-width:0;overflow:hidden}
+
+#auditDialog{width:min(760px,95vw);max-height:90vh;overflow:auto}
+#auditDialog progress{width:100%}

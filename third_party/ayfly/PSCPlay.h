@@ -385,17 +385,26 @@ void PSC_GetRegisters(AYSongInfo &info, PSC_Channel_Parameters &chan, unsigned c
 void PSC_Play(AYSongInfo &info)
 {
     unsigned char *module = info.module;
+    PSC_File *header = (PSC_File *)module;
     unsigned char TempMixer;
 
     if(--PSC.DelayCounter <= 0)
     {
         if(--PSC.Lines_Counter <= 0)
         {
+            if((unsigned)PSC.Positions_Pointer+2>info.moduleSize){info.ended=true;return;}
             if(module[checked_offset(PSC.Positions_Pointer + 1)] == 255)
             {
-                //PSC.Positions_Pointer = *(unsigned short *) &module[checked_offset(PSC.Positions_Pointer + 2)];
-                info.ended=true; return;
+                // Only the terminal position marker is an unconditional song loop.
+                unsigned end=PSC.Positions_Pointer;
+                if(end+4>info.moduleSize){info.ended=true;return;}
+                unsigned target=ay_sys_getword(&module[end+2]);
+                if(target<(unsigned)PSC_PatternsPointer||target>=end||
+                   (target-PSC_PatternsPointer)%8||!module[target+1]||module[target+1]==255||
+                   ++info.loops>=2){info.ended=true;return;}
+                PSC.Positions_Pointer=target;
             }
+            if((unsigned)PSC.Positions_Pointer+8>info.moduleSize){info.ended=true;return;}
             PSC.Lines_Counter = module[checked_offset(PSC.Positions_Pointer + 1)];
             //PSC_A.Address_In_Pattern = *(unsigned short *) &module[checked_offset(PSC.Positions_Pointer + 2)];
             //PSC_B.Address_In_Pattern = *(unsigned short *) &module[checked_offset(PSC.Positions_Pointer + 4)];

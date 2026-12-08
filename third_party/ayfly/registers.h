@@ -44,28 +44,49 @@ static unsigned be32(const uint8_t *p){return (unsigned)p[3]|((unsigned)p[2]<<8)
 static unsigned be16(const uint8_t *p){return (p[0]<<8)|p[1];}
 static bool match(const uint8_t *p,const char *s,unsigned n){for(unsigned i=0;i<n;i++)if(p[i]!=(uint8_t)s[i])return false;return true;}
 static bool stringsEnd(const uint8_t *p,size_t len,size_t &off,unsigned count){while(count--){while(off<len&&p[off])++off;if(off>=len)return false;++off;}return true;}
-struct Dump {const uint8_t *frames;unsigned count,stride,hz,clock,ym;bool interleaved;};
+struct Dump {const uint8_t *frames;unsigned count,stride,hz,clock,ym;bool interleaved;unsigned loopFrame;bool hasLoop;};
 static bool decodeVTX(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &d){
  if(len<17)return false;bool newer=match(p,"ay",2)||match(p,"ym",2),older=match(p,"AY",2)||match(p,"YM",2);
  if(!newer&&!older)return false;
  unsigned clock=le32(p+5),hz=p[9],size=le32(p+(newer?12:10));size_t off=newer?16:14;
  if(!size||size>cap||size%14||!stringsEnd(p,len,off,newer?5:2)||off>=len||!lh5(p+off,len-off,buf,size))return false;
- d={buf,size/14,14,hz,clock,(unsigned)(p[0]=='y'||p[0]=='Y'),true};return true;
+ d={buf,size/14,14,hz,clock,(unsigned)(p[0]=='y'||p[0]=='Y'),true,0,false};return true;
 }
-static bool decodeYM(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &d){
+static bool decodeYM(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &d,int &reason){
  if(len<4)return false;
  if(len>=24&&match(p+2,"-lh5-",5)){
   unsigned packed=le32(p+7),size=le32(p+11);size_t off=p[0]+2;
-  // Level 0 LHA, one file. Validate declared packed and expanded lengths.
-  if(p[20]!=0||off<24||off>len||!size||size>cap||packed>len-off||!lh5(p+off,packed,buf,size))return false;p=buf;len=size;
+  // A number of historical YM archives have literal "xx" in the header
+  // length/checksum and low packed-size bytes. Recognize only that variant.
+  // The level-0 name length, bounded output and CRC still authenticate the layout.
+  bool legacy=match(p,"xx-lh5-xx",9);
+  if(p[20]!=0||!size||size>cap)return false;
+  if(legacy){
+   off=24u+p[21];
+   if(off>=len||p[len-1]!=0||len-off-1>0xffffffffu)return false;
+   packed=(unsigned)(len-off-1);
+  }
+  if(off<24||off>len||!packed||packed>len-off||!lh5(p+off,packed,buf,size))return false;
+  if(legacy){
+   unsigned crc=0;for(unsigned i=0;i<size;++i){crc^=buf[i];for(int j=0;j<8;++j)crc=(crc>>1)^((crc&1)?0xa001:0);}
+   if(crc!=(unsigned)(p[off-2]|(p[off-1]<<8)))return false;
+  }
+  p=buf;len=size;
  }
+ if(match(p,"YM2!",4)){reason=-2;return false;}
  if(match(p,"YM3!",4)||match(p,"YM3b",4)){
   unsigned tail=match(p,"YM3b",4)?4:0;if(len<=4+tail||(len-4-tail)%14)return false;
-  d={p+4,(unsigned)(len-4-tail)/14,14,50,2000000,1,true};return true;
+  unsigned count=(unsigned)(len-4-tail)/14;
+  unsigned loop=tail?le32(p+len-4):0;
+  d={p+4,count,14,50,2000000,1,true,loop,tail!=0&&loop<count};return true;
  }
  if(len<34||(!match(p,"YM5!",4)&&!match(p,"YM6!",4))||!match(p+4,"LeOnArD!",8))return false;
  unsigned frames=be32(p+12),flags=be32(p+16),drums=be16(p+20),clock=be32(p+22),hz=be16(p+26);size_t off=34+be16(p+32);
  // Sampled drum / extended effects are not emulated in this register-only player.
- if(drums||off>len||!stringsEnd(p,len,off,3)||!frames||frames>(len-off)/16)return false;
- d={p+off,frames,16,hz,clock,1,(flags&1)!=0};return true;
+ if(drums){reason=-3;return false;}
+ if(off>len||!stringsEnd(p,len,off,3)||!frames||frames>(len-off)/16)return false;
+ // Zero is the default in YM5/6 and cannot distinguish an intentional
+ // whole-song loop from a finite capture. Repeat only an explicit nonzero point.
+ unsigned loop=be32(p+28);
+ d={p+off,frames,16,hz,clock,1,(flags&1)!=0,loop,loop>0&&loop<frames};return true;
 }

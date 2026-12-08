@@ -7,7 +7,7 @@ export class TrackerMusic{
  private nodes=new Set<AudioBufferSourceNode>();private spectrum=new Uint8Array(1024);
  private next=0;private started=0;private base=0;private token=0;private timer?:number;
  private ready=false;private pending=false;private ended=false;private paused=false;private eq=flat();private lastVolume=-1;
- constructor(private ctx:AudioContext,private status:(s:string)=>void,private complete:()=>void,private failure:()=>void){
+ constructor(private ctx:AudioContext,private status:(s:string)=>void,private complete:()=>void,private failure:(reason:string)=>void){
   this.gain=ctx.createGain();this.effects=new AudioEffects(ctx);this.analyser=this.effects.analyser;
   this.gain.connect(this.effects.input);this.effects.update(this.eq,1,true);this.gain.gain.value=0;
  }
@@ -17,7 +17,7 @@ export class TrackerMusic{
  private clearWatch(){if(this.timer!==undefined)window.clearTimeout(this.timer);this.timer=undefined}
  private watch(){this.clearWatch();this.timer=window.setTimeout(()=>this.fail('Трекерный декодер не ответил'),8000)}
  private flush(){for(const n of this.nodes){try{n.stop()}catch{}n.disconnect()}this.nodes.clear();this.next=this.started=0}
- private fail(message:string){this.stop();this.status(message);this.failure()}
+ private fail(message:string){this.stop();this.status(message);this.failure(message)}
  async load(file:File,position=0){
   if(!file.size||file.size>maxTrackerSize){this.fail('Трекерный файл слишком большой');return}
   const w=new Worker(new URL('./tracker-worker.ts',import.meta.url),{type:'module'});this.worker=w;

@@ -27,15 +27,22 @@ func classifyAY(t Track, root *os.Root, name string) Track {
 	if t.Size > 65536 {
 		return t
 	}
-	head := make([]byte, 203)
-	if _, err = f.ReadAt(head, 0); err == nil && head[98] != 32 && head[98] > 0 && head[98] <= 86 && head[100] > 0 && head[201] != 255 {
+	head := make([]byte, min(t.Size, 457))
+	if _, err = f.ReadAt(head, 0); err == nil && head[98] > 0 && head[98] <= 86 && head[98] != 32 && head[100] > 0 {
 		marker := int(head[98])
-		p := int(head[201])
 		ptr := int(binary.LittleEndian.Uint16(head[103:]))
-		q := marker*3 - 3 - p
-		if p%3 == 0 && q >= 0 && q <= 254 && q%3 == 0 && int64(ptr+2*max(p, q)+6) <= t.Size {
-			t.Format = "ts"
+		end := bytes.IndexByte(head[201:], 255)
+		if end <= 0 {
+			return t
 		}
+		for _, position := range head[201 : 201+end] {
+			p := int(position)
+			q := marker*3 - 3 - p
+			if p%3 != 0 || q < 0 || q > 254 || q%3 != 0 || int64(ptr+2*max(p, q)+6) > t.Size {
+				return t
+			}
+		}
+		t.Format = "ts"
 	}
 	return t
 }

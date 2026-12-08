@@ -17,6 +17,9 @@ func TestTurboSoundClassification(t *testing.T) {
 	native[98] = 48
 	native[201] = 141
 	binary.LittleEndian.PutUint16(native[103:], 220)
+	badNative := append([]byte{}, native...)
+	badNative[202] = 142 // first position fits, the second is not a pattern multiple
+	badNative[203] = 255
 	pair := append(append([]byte{}, single...), single...)
 	tail := make([]byte, 16)
 	copy(tail, "PT3!")
@@ -29,7 +32,7 @@ func TestTurboSoundClassification(t *testing.T) {
 		name string
 		data []byte
 		want string
-	}{{"single.pt3", single, "pt3"}, {"native.pt3", native, "ts"}, {"pair.pt3", pair, "ts"}, {"pair.ts", pair, "ts"}} {
+	}{{"single.pt3", single, "pt3"}, {"native.pt3", native, "ts"}, {"bad-native.pt3", badNative, "pt3"}, {"pair.pt3", pair, "ts"}, {"pair.ts", pair, "ts"}} {
 		if e := root.WriteFile(v.name, v.data, 0644); e != nil {
 			t.Fatal(e)
 		}
@@ -37,7 +40,7 @@ func TestTurboSoundClassification(t *testing.T) {
 	if e := a.scan(); e != nil {
 		t.Fatal(e)
 	}
-	for name, want := range map[string]string{"single.pt3": "pt3", "native.pt3": "ts", "pair.pt3": "ts", "pair.ts": "ts"} {
+	for name, want := range map[string]string{"single.pt3": "pt3", "native.pt3": "ts", "bad-native.pt3": "pt3", "pair.pt3": "ts", "pair.ts": "ts"} {
 		id := trackID("music", name)
 		if a.tracks[id].Format != want {
 			t.Fatalf("%s: %+v", name, a.tracks[id])
