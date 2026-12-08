@@ -22,3 +22,15 @@ export function sidVoice(regs:readonly number[],clock:number,c:number){
  const o=c*7,r=(i:number)=>regs[o+i]??0,control=r(4),wave=['TRI','SAW','PULSE','NOISE'].filter((_,i)=>control&(16<<i)).join('+');
  return {frequency:clock*((r(1)<<8)|r(0))/16777216,pulse:((r(3)&15)<<8)|r(2),wave:wave||'—',gate:!!(control&1),sync:!!(control&2),ring:!!(control&4),test:!!(control&8),attack:r(5)>>4,decay:r(5)&15,sustain:r(6)>>4,release:r(6)&15};
 }
+
+// Explicit lines with a fixed maximum width: changing register values must
+// never change the number of lines or the position of a scope.
+export function chipVoiceLabel(s:ChipSnapshot,c:number):string{
+ if(s.kind==='ay'){
+  const v=ayVoice(s.registers,s.clock,c);
+  const flags=((s.pcmMask??0)&(1<<c))?'PCM':((v.tone?'T ':'')+(v.noise?'N':'')).trim()||'—';
+  return ['ABC'[c]+' · '+v.frequency.toFixed(1)+' Hz',(v.envelope?'ENV '+(s.envelope??0):'VOL '+v.volume)+' · '+flags].join('\n');
+ }
+ const v=sidVoice(s.registers,s.clock,c),flags=[v.gate?'G':'',v.sync?'S':'',v.ring?'R':'',v.test?'T':''].filter(Boolean).join(' ')||'—';
+ return ['V'+(c+1)+' · ≈'+v.frequency.toFixed(1)+' Hz · PW '+v.pulse,v.wave,'ADSR '+[v.attack,v.decay,v.sustain,v.release].map(n=>n.toString(16).toUpperCase()).join('/')+' · '+flags].join('\n');
+}

@@ -303,7 +303,11 @@ button.rating svg{vertical-align:middle;pointer-events:none}
    not the player or the entire inspector. */
 #chipPanel .chip-body{grid-template-columns:minmax(0,1fr)}
 #chipChannels{display:grid;grid-template-columns:repeat(var(--chip-count,1),minmax(210px,1fr));gap:8px;align-items:start;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
-#chipChannels[data-kind="sid"] .chip-voice small{min-height:2.5em}
+/* Register values update many times per second. Fixed, explicitly broken
+   text rows prevent wrapping, changing row heights and scope movement. */
+#chipPanel .chip-voice small,#chipPanel .chip-meta{display:block;min-width:0;white-space:pre;overflow-wrap:normal;font-family:ui-monospace,Consolas,monospace;font-size:10px;line-height:13px;height:26px;box-sizing:border-box}
+#chipChannels[data-kind="sid"] .chip-voice small{height:39px}
+#chipPanel .chip-voice{grid-template-rows:auto 37px}
 #chipPanel[data-side="inside"]{left:auto;right:4px;margin:0}
 @media(min-width:761px){#chipPanel[data-side="inside"]{top:4px}}
 @media(max-width:760px){#playerWindow #chipPanel[data-side="inside"]{inset:auto;margin:0}#chipChannels{gap:6px;grid-template-columns:repeat(var(--chip-count,1),minmax(210px,1fr))}}
