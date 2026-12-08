@@ -282,3 +282,6 @@ button.rating svg{vertical-align:middle;pointer-events:none}
  #playerWindow #wszBottom button{padding-inline:5px}
 }
 @media(prefers-reduced-motion:reduce){#chipPanel{animation:none!important}}
+#subsongTools:not([hidden]){display:flex;justify-content:center;padding:3px 6px;background:var(--shell-b)}
+#subsongTools label{display:flex;align-items:center;gap:8px;font-size:12px}
+#subsongSelect{min-width:76px;padding:3px}

@@ -36,7 +36,7 @@ func (a *App) appendPlaylist(ac *Accounts, public bool) http.HandlerFunc {
 		available := make(map[string]bool, len(p.IDs))
 		a.mu.RLock()
 		for _, v := range p.IDs {
-			_, available[v] = a.tracks[v]
+			_, available[v] = a.lookupTrackLocked(v)
 		}
 		a.mu.RUnlock()
 		tx, e := a.db.BeginTx(r.Context(), nil)

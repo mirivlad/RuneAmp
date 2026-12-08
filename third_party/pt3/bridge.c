@@ -7,6 +7,7 @@ static struct ayumi chip;
 #include "chip-control.h"
 static int rate,remaining,elapsed;
 extern int rr_pt3_looped;
+int rr_chip_count(void){return 1;}
 int rr_ended(void){return rr_pt3_looped>=2;}
 uint8_t *rr_input(void){return input;}
 float *rr_output(void){return output;}

@@ -207,7 +207,7 @@ func (a *Accounts) personal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, v := range p.IDs {
-			if len(v) != 32 {
+			if !validTrackID(v) {
 				fail(w, 400, "Некорректный трек")
 				return
 			}

@@ -20,10 +20,10 @@ func gmeDurationLimit(raw string) string {
 	return strconv.FormatFloat(math.Min(seconds, 1800), 'f', 6, 64)
 }
 
-func gmeStreamLimit(ctx context.Context, f *os.File) string {
+func gmeStreamLimit(ctx context.Context, f *os.File, index int) string {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "libgme", "-i", "/proc/self/fd/3", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1")
+	cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "libgme", "-track_index", strconv.Itoa(index), "-i", "/proc/self/fd/3", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1")
 	cmd.ExtraFiles = []*os.File{f}
 	out, err := cmd.Output()
 	if err != nil {

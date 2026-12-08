@@ -14,6 +14,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Build and verify SID renderer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libsidplayfp-dev ffmpeg
+          g++ -O2 -Wall -Wextra third_party/sid/render.cpp -lsidplayfp -o "$RUNNER_TEMP/runeamp-sid"
+          python3 third_party/sid/test.py "$RUNNER_TEMP/runeamp-sid"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: go test ./...
       - uses: actions/setup-node@v4
         with:
@@ -22,6 +29,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: node third_party/ayfly/test.cjs
       - run: node web/tests/chip-decoder.cjs
+      - run: node web/tests/digital-ym.cjs
       - run: node web/tests/tracker-decoder.cjs
       - run: node --experimental-strip-types --test web/tests/*.test.ts
       - run: npm ci
@@ -38,6 +46,8 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/share-playback.cjs
       - name: Playlist card and row layout regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/playlist-layout.cjs
+      - name: Subsong selection regression
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/subsongs.cjs
       - name: CHIP control and layout regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/chip-panel.cjs
       - name: Mobile queue and skin regression

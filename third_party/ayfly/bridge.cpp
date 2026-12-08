@@ -41,9 +41,10 @@ extern "C" {
 uint8_t* rr_input(){return input;}
 float* rr_output(){return output;}
 int rr_ended(){return song.ended;}
+int rr_chip_count(){return digital.kind?0:1;}
 int rr_init(int len,int sr,int fmt){
  if(len<16||len>(fmt>=10?MAX_DUMP_INPUT:65536)||sr<22050||sr>192000||(fmt<1||fmt>12||fmt==3))return 0;
- memset(module,0,fmt>=10?sizeof(module):131072);memcpy(module,input,len);song={};effects={};dump={};song.module=module;song.moduleSize=len;tickHz=50;frameIndex=0;unsigned clock=1773400,ym=0;
+ memset(module,0,fmt>=10?sizeof(module):131072);memcpy(module,input,len);song={};effects={};dump={};digital={};song.module=module;song.moduleSize=len;tickHz=50;frameIndex=0;unsigned clock=1773400,ym=0;
  if(fmt==2){
   if(len<133||!module[0])return 0;
   const int pat=ay_sys_getword(module+99);
@@ -93,6 +94,12 @@ int rr_init(int len,int sr,int fmt){
 }
 int rr_render(int n){
  if(n<1||n>16384)return 0;
+ if(digital.kind){
+  for(int i=0;i<n;i++){
+   float v;if(song.ended||elapsed>=rate*1800||!digitalNext(rate,v)){song.ended=true;return i;}
+   ++elapsed;output[i*2]=output[i*2+1]=v*.75f;
+  }return n;
+ }
  for(int i=0;i<n;i++){
   if(song.ended)return i;
   if(remaining<=0){song.regs[13]=255;switch(format){

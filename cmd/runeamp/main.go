@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,13 +26,16 @@ import (
 
 type Track struct {
 	Metadata
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	Source string `json:"source"`
-	Format string `json:"format"`
-	Size   int64  `json:"size"`
-	Mode   string `json:"mode"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Source      string `json:"source"`
+	Format      string `json:"format"`
+	Size        int64  `json:"size"`
+	Mode        string `json:"mode"`
+	Songs       int    `json:"songs,omitempty"`
+	DefaultSong int    `json:"defaultSong,omitempty"`
+	Song        int    `json:"song,omitempty"`
 }
 type Playlist struct {
 	Name string   `json:"name"`
@@ -51,7 +55,7 @@ type App struct {
 	pathIDs       map[string]string
 }
 
-var formats = map[string]string{"mp3": "native", "flac": "native", "wav": "native", "ogg": "native", "opus": "native", "m4a": "native", "aac": "convert", "aiff": "convert", "wma": "convert", "pt1": "ay", "pt2": "ay", "pt3": "ay", "ts": "ay", "stp": "ay", "asc": "ay", "as0": "ay", "psc": "ay", "sqt": "ay", "stc": "ay", "psg": "ay", "ym": "ay", "vtx": "ay", "mod": "module", "xm": "module", "s3m": "module", "it": "module", "mptm": "module", "med": "module", "stm": "module", "mtm": "module", "669": "module", "ult": "module", "far": "module", "m15": "module", "nst": "module", "stk": "module", "nsf": "gme", "spc": "gme", "gbs": "gme", "vgm": "gme", "vgz": "gme", "ay": "gme"}
+var formats = map[string]string{"mp3": "native", "flac": "native", "wav": "native", "ogg": "native", "opus": "native", "m4a": "native", "aac": "convert", "aiff": "convert", "wma": "convert", "pt1": "ay", "pt2": "ay", "pt3": "ay", "ts": "ay", "stp": "ay", "asc": "ay", "as0": "ay", "psc": "ay", "sqt": "ay", "stc": "ay", "psg": "ay", "ym": "ay", "vtx": "ay", "mod": "module", "xm": "module", "s3m": "module", "it": "module", "mptm": "module", "med": "module", "stm": "module", "mtm": "module", "669": "module", "ult": "module", "far": "module", "m15": "module", "nst": "module", "stk": "module", "nsf": "gme", "spc": "gme", "gbs": "gme", "vgm": "gme", "vgz": "gme", "ay": "gme", "sid": "sid"}
 
 const maxUpload = 256 << 20
 
@@ -79,7 +83,7 @@ func trackID(source, path string) string {
 func makeTrack(source, path string, size int64) (Track, bool) {
 	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
 	mode, ok := formats[ext]
-	if !ok || size <= 0 || (mode == "ay" && size > aySizeLimit(ext)) {
+	if !ok || size <= 0 || (mode == "ay" && size > aySizeLimit(ext)) || (mode == "sid" && size > 65536+126) {
 		return Track{}, false
 	}
 	return Track{ID: trackID(source, path), Name: filepath.Base(path), Path: path, Source: source, Format: ext, Size: size, Mode: mode}, true
@@ -164,7 +168,7 @@ func (a *App) rescan(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) get(id string) (Track, *os.File, error) {
 	a.mu.RLock()
-	t, ok := a.tracks[id]
+	t, ok := a.lookupTrackLocked(id)
 	a.mu.RUnlock()
 	if !ok {
 		return t, nil, os.ErrNotExist
@@ -228,11 +232,20 @@ func (a *App) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Minute)
 	defer cancel()
+	song, err := a.validatedSong(t, f)
+	if err != nil {
+		fail(w, 422, "Некорректный подтрек")
+		return
+	}
+	if t.Mode == "sid" {
+		streamSID(ctx, w, f, song)
+		return
+	}
 	args := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-threads", "1"}
 	if t.Mode == "module" {
 		args = append(args, "-f", "libopenmpt")
 	} else if t.Mode == "gme" {
-		args = append(args, "-f", "libgme")
+		args = append(args, "-f", "libgme", "-track_index", strconv.Itoa(song-1))
 	} else {
 		// Do not let a renamed playlist or manifest select an arbitrary demuxer.
 		demuxers := map[string]string{"mp3": "mp3", "flac": "flac", "wav": "wav", "ogg": "ogg", "opus": "ogg", "m4a": "mov", "aac": "aac", "aiff": "aiff", "wma": "asf"}
@@ -247,7 +260,7 @@ func (a *App) stream(w http.ResponseWriter, r *http.Request) {
 	if t.Mode == "gme" {
 		// libgme may render indefinitely even when its demuxer reports a
 		// finite track duration. Probe the same descriptor, not a path.
-		limit = gmeStreamLimit(ctx, f)
+		limit = gmeStreamLimit(ctx, f, song-1)
 	}
 	args = append(args, "-i", "/proc/self/fd/3", "-map", "0:a:0", "-vn", "-t", limit, "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1")
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
@@ -338,6 +351,8 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	limit := int64(maxUpload)
 	if t.Mode == "ay" {
 		limit = aySizeLimit(t.Format)
+	} else if t.Mode == "sid" {
+		limit = 65536 + 126
 	}
 	n, err := io.Copy(temp, io.LimitReader(part, limit+1))
 	closeErr := temp.Close()
@@ -395,7 +410,7 @@ func (a *App) savePlaylist(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, id := range p.IDs {
-		if len(id) != 32 {
+		if !validTrackID(id) {
 			fail(w, 400, "Invalid track ID")
 			return
 		}

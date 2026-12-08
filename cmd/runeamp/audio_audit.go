@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,16 +34,26 @@ func (a *App) checkAudio(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	song, err := a.validatedSong(t, f)
+	if err != nil {
+		fail(w, 422, "Некорректный подтрек")
+		return
+	}
 	args := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-threads", "1"}
 	switch t.Mode {
 	case "gme":
-		args = append(args, "-f", "libgme")
+		args = append(args, "-f", "libgme", "-track_index", strconv.Itoa(song-1))
 	case "module":
 		args = append(args, "-f", "libopenmpt")
 	}
 	args = append(args, "-i", "/proc/self/fd/3", "-map", "0:a:0", "-vn", "-t", "3", "-ac", "2", "-ar", "22050", "-f", "s16le", "pipe:1")
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.ExtraFiles = []*os.File{f}
+	sampleRate := 22050
+	if t.Mode == "sid" {
+		cmd = sidCommand(ctx, f, song, 3)
+		sampleRate = 44100
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -71,5 +82,5 @@ func (a *App) checkAudio(w http.ResponseWriter, r *http.Request) {
 		v := float64(int16(binary.LittleEndian.Uint16(out[i:]))) / 32768
 		energy += v * v
 	}
-	respond(w, map[string]float64{"seconds": float64(len(out)) / 4 / 22050, "rms": math.Sqrt(energy / float64(len(out)/2))})
+	respond(w, map[string]float64{"seconds": float64(len(out)) / 4 / float64(sampleRate), "rms": math.Sqrt(energy / float64(len(out)/2))})
 }

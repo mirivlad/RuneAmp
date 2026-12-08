@@ -44,7 +44,7 @@ func extractMetadata(t Track, root *os.Root, name string) Track {
 		t.Chip = "AY/YM"
 	}
 	switch t.Format {
-	case "pt3", "ts", "xm", "it", "nsf", "spc", "pt1", "pt2", "stc", "psc", "s3m", "mod", "m15", "nst", "stk", "asc", "as0", "stp", "mtm", "stm", "mp3", "aac", "flac", "ogg", "opus", "m4a", "wav", "ym", "vtx", "vgm", "vgz", "gbs":
+	case "pt3", "ts", "xm", "it", "nsf", "spc", "pt1", "pt2", "stc", "psc", "s3m", "mod", "m15", "nst", "stk", "asc", "as0", "stp", "mtm", "stm", "mp3", "aac", "flac", "ogg", "opus", "m4a", "wav", "ym", "vtx", "vgm", "vgz", "gbs", "sid", "ay":
 	default:
 		return t
 	}
@@ -53,6 +53,9 @@ func extractMetadata(t Track, root *os.Root, name string) Track {
 		return t
 	}
 	defer f.Close()
+	if t.Mode == "gme" || t.Mode == "sid" {
+		t = extractSongs(t, f)
+	}
 	switch t.Format {
 	case "mp3", "aac":
 		extractID3(f, t.Size, &t.Metadata)

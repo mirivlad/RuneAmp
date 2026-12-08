@@ -53,6 +53,7 @@ static bool decodeVTX(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &
  if(!size||size>cap||size%14||!stringsEnd(p,len,off,newer?5:2)||off>=len||!lh5(p+off,len-off,buf,size))return false;
  d={buf,size/14,14,hz,clock,(unsigned)(p[0]=='y'||p[0]=='Y'),true,0,false};return true;
 }
+#include "digital-ym.h"
 static bool decodeYM(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &d,int &reason){
  if(len<4)return false;
  if(len>=24&&match(p+2,"-lh5-",5)){
@@ -74,6 +75,7 @@ static bool decodeYM(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &d
   }
   p=buf;len=size;
  }
+ if(match(p,"MIX1",4)||match(p,"YMT1",4)||match(p,"YMT2",4))return decodeDigitalYM(p,len,d);
  if(match(p,"YM2!",4)||match(p,"YM3!",4)||match(p,"YM3b",4)){
   unsigned tail=match(p,"YM3b",4)?4:0;if(len<=4+tail||(len-4-tail)%14)return false;
   unsigned count=(unsigned)(len-4-tail)/14;
