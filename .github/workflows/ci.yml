@@ -54,6 +54,8 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/subsongs.cjs
       - name: Real archive import and background progress regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/archive-import.cjs
+      - name: Full radio playback modes regression
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/full-radio.cjs
       - name: Configurable radio regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/configurable-radio.cjs
       - name: CHIP control and layout regression

@@ -39,29 +39,64 @@ export function stationPool<T extends LibraryTrack>(tracks:readonly T[],s:Statio
  const filters=fields.flatMap(k=>s[k].trim()?[[k,norm(s[k])] as const]:[]);
  return tracks.filter(t=>(!formats.size||formats.has(t.format))&&(!s.family||family(t)===s.family)&&(!s.folder||t.path.startsWith(s.folder+'/'))&&filters.every(([k,v])=>norm(k==='platform'||k==='chip'?tag(t,k):t[k])===v)&&(!q||norm([t.name,t.path,t.title,t.author,t.group,t.platform,t.chip,t.year].join(' ')).includes(q)));
 }
-// Bounded batches; every matching track can be drawn once per cycle.
-export function stationBatch<T extends LibraryTrack>(pool:readonly T[],seen:Set<string>,taste:Taste,profile:ShuffleProfile,last:T|undefined,random:()=>number=Math.random,limit=50):T[]{
- const dislikes=new Set(taste.dislikes),eligible=pool.filter(t=>!dislikes.has(t.id));
- if(!eligible.length)return [];
- let remaining=eligible.filter(t=>!seen.has(t.id));
- let newCycle=false;
- if(!remaining.length){seen.clear();remaining=eligible.slice();newCycle=true}
- const candidates=remaining.slice();if(last)candidates.push(last);
- const bag=remaining.map((_,i)=>i),out:T[]=[];
- let current=last?candidates.length-1:-1;
- while(bag.length&&out.length<limit){
-  let k:number;
-  if(newCycle&&!out.length&&last&&bag.length>1){const eligibleSlots=bag.map((i,slot)=>({i,slot})).filter(x=>candidates[x.i].id!==last.id);k=eligibleSlots[chooseShuffleSlot(eligibleSlots.map(x=>x.i),candidates,current,taste,profile,random)].slot}
-  else k=chooseShuffleSlot(bag,candidates,current,taste,profile,random);
-  const i=bag[k];bag[k]=bag[bag.length-1];bag.pop();current=i;out.push(candidates[i]);seen.add(candidates[i].id)
+// A cycle spans the complete matching queue. An O(1) removal bag avoids
+// rescanning tens of thousands of songs for each random next track.
+export class StationCycle {
+ readonly seen:Set<string>;
+ private remaining:number[]=[];
+ private slots=new Map<number,number>();
+ private tracks:readonly LibraryTrack[];
+ constructor(tracks:readonly LibraryTrack[],visited:Iterable<string>=[]){
+  this.tracks=tracks;
+  const valid=new Set(tracks.map(t=>t.id));this.seen=new Set([...visited].filter(id=>valid.has(id)));this.rebuild()
  }
- return out;
+ private rebuild(){
+  this.remaining=[];this.slots.clear();
+  for(let i=0;i<this.tracks.length;i++)if(!this.seen.has(this.tracks[i].id)){this.slots.set(i,this.remaining.length);this.remaining.push(i)}
+ }
+ get left(){return this.remaining.length}
+ mark(i:number){
+  const t=this.tracks[i];if(!t)return;
+  this.seen.add(t.id);const slot=this.slots.get(i);if(slot===undefined)return;
+  const last=this.remaining.pop()!;this.slots.delete(i);
+  if(slot<this.remaining.length){this.remaining[slot]=last;this.slots.set(last,slot)}
+ }
+ reset(){this.seen.clear();this.rebuild()}
+ next(current:number,shuffle:boolean,taste:Taste,profile:ShuffleProfile,random:()=>number=Math.random):number{
+  if(!this.remaining.length)return -1;
+  if(!shuffle){
+   for(let j=1;j<=this.tracks.length;j++){const i=(current+j)%this.tracks.length;if(this.slots.has(i))return i}
+   return -1
+  }
+  // At a cycle boundary don't immediately repeat the last song if possible.
+  if(this.remaining.length>1&&this.slots.has(current)){
+   const slot=this.slots.get(current)!;
+   const last=this.remaining.pop()!;this.slots.delete(current);
+   if(slot<this.remaining.length){this.remaining[slot]=last;this.slots.set(last,slot)}
+   const chosen=this.remaining[chooseShuffleSlot(this.remaining,this.tracks,current,taste,profile,random)];
+   this.slots.set(current,this.remaining.length);this.remaining.push(current);return chosen
+  }
+  return this.remaining[chooseShuffleSlot(this.remaining,this.tracks,current,taste,profile,random)];
+ }
+}
+// Base64 of the original 128-bit IDs: unlike a second JSON array of 32-digit
+// strings this fits the browser storage quota even for 100k visited tracks.
+export function encodeStationSeen(ids:Iterable<string>):string{
+ const chunks:string[]=[];let chunk='';
+ for(const id of ids){if(!/^[a-f0-9]{32}$/.test(id))continue;for(let i=0;i<32;i+=2)chunk+=String.fromCharCode(parseInt(id.slice(i,i+2),16));if(chunk.length>=8192){chunks.push(chunk);chunk=''}}
+ chunks.push(chunk);return btoa(chunks.join(''));
+}
+export function decodeStationSeen(encoded:unknown):string[]{
+ if(typeof encoded!=='string'||encoded.length>8_000_000)return [];
+ try{const bytes=atob(encoded);if(bytes.length%16)return [];const out:string[]=[];for(let i=0;i<bytes.length;i+=16){let id='';for(let j=i;j<i+16;j++)id+=bytes.charCodeAt(j).toString(16).padStart(2,'0');out.push(id)}return out}catch{return []}
 }
 
-export type StationSession={id:string;owner:string;seen:string[];seconds:number};
+export type StationSession={id:string;owner:string;seen:string[];seconds:number;full?:boolean;current?:string;shuffle?:boolean;repeat?:'off'|'all'|'one';profile?:ShuffleProfile};
 export function readStationSession(value:unknown):StationSession|undefined{
  if(!value||typeof value!=='object')return;
  const s=value as Record<string,unknown>;
- if(typeof s.id!=='string'||!s.id||s.id.length>128||typeof s.owner!=='string'||s.owner.length>256||!Array.isArray(s.seen))return;
- return {id:s.id,owner:s.owner,seen:s.seen.slice(-100000).filter((v):v is string=>typeof v==='string'&&v.length===32),seconds:typeof s.seconds==='number'&&Number.isFinite(s.seconds)&&s.seconds>=0?Math.min(s.seconds,604800):0};
+ if(typeof s.id!=='string'||!s.id||s.id.length>128||typeof s.owner!=='string'||s.owner.length>256||(!Array.isArray(s.seen)&&typeof s.visited!=='string'))return;
+ const session:StationSession={id:s.id,owner:s.owner,seen:typeof s.visited==='string'?decodeStationSeen(s.visited):(s.seen as unknown[]).slice(-100000).filter((v):v is string=>typeof v==='string'&&v.length===32),seconds:typeof s.seconds==='number'&&Number.isFinite(s.seconds)&&s.seconds>=0?Math.min(s.seconds,604800):0};
+ if(s.full===true){session.full=true;if(typeof s.current==='string'&&/^[a-f0-9]{32}$/.test(s.current))session.current=s.current;if(typeof s.shuffle==='boolean')session.shuffle=s.shuffle;if(s.repeat==='off'||s.repeat==='all'||s.repeat==='one')session.repeat=s.repeat;if(s.profile==='random'||s.profile==='balanced'||s.profile==='discovery'||s.profile==='favorites')session.profile=s.profile}
+ return session;
 }

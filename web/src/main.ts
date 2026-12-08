@@ -1,7 +1,7 @@
 import {auditSelection,auditTrack} from './library-audit.ts';
 import {sidHeader,maxSIDSize} from './sid-format.ts';
 import {TrackerMusic,trackerFormats,maxTrackerSize} from './tracker.ts';
-import {stationPool,stationBatch,readStationSession,stationCandidates,stationVisible,setFormatCatalog,supportedFormats,supportedFamilies,familyNames,type FormatInfo,type StationGroup,type StationSession,type Station} from './smart-stations.ts';
+import {stationPool,StationCycle,encodeStationSeen,readStationSession,stationCandidates,stationVisible,setFormatCatalog,supportedFormats,supportedFamilies,familyNames,type FormatInfo,type StationGroup,type StationSession,type Station} from './smart-stations.ts';
 import {collectGroups,groupKey,groupFields,type GroupField} from './library-groups.ts';
 import {resumeAudio} from './audio-resume.ts';
 import './style.css';
@@ -37,7 +37,7 @@ function resolveSongTrack(byId:Map<string,Track>,id:string):Track|undefined{
 
 type Playlist={name:string,ids:string[],scope?:"public"|"personal"};
 type Identity={name:string,role:"guest"|"listener"|"admin"};
-let activeSmart:{station:Station;seen:Set<string>;refreshed:number;preview:boolean}|undefined,stationPending=false;
+let activeSmart:{station:Station;cycle:StationCycle;refreshed:number;preview:boolean}|undefined,stationPending=false;
 let publicStations:Station[]=[],stationAdminEpoch=0,stationEditing='',stationAdminBusy=false;
 let stationCatalogReady=false,adminStations:Station[]=[],stationEditingOrder=0;
 let generatedStations:ReturnType<typeof stationCandidates>=[];
@@ -66,8 +66,8 @@ async function activate(){if(!nativeContext){nativeContext=new AudioContext();co
 let stationSeekAbort:AbortController|undefined;
 function stationSeekSignal(){stationSeekAbort?.abort();stationSeekAbort=new AbortController();return stationSeekAbort.signal}
 function stopPlayback(keepChip=false){stationSeekAbort?.abort();recordListening(false);generation++;ay?.dispose();ay=undefined;if(!keepChip)chipWanted=false;syncChipPanel();audio.pause();audio.removeAttribute('src');audio.load();if(objectURL){URL.revokeObjectURL(objectURL);objectURL=''}active=false;paused=false;fallback=false;status('Остановлено')}
-function updateNow(){const t=queue[current];syncSubsong(t);el('now').textContent=t?.name??'Выберите композицию';el('format').textContent=t?(t.format==='ts'?'TurboSound · 6ch':t.format.toUpperCase())+' / '+(t.mode==='ay'?'AY/YM':t.mode==='module'?'TRACKER':t.mode==='gme'?'CHIP':t.mode==='sid'?'C64 SID':'AUDIO'):'READY';el('queuecount').textContent=queue.length+' треков';btn('playerShare').disabled=btn('miniShare').disabled=!t||!!t.file||t.source==='local';btn('stop').disabled=!active;btn('play').disabled=!queue.length||!!stationRestore;btn('prev').disabled=!queue.length||!!stationRestore;btn('next').disabled=!queue.length||!!stationRestore;el('miniNow').textContent=t?.name??'Музыка не выбрана';updateLike();updateMini()}
-async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(stationRestore||stationPending)leaveStation();const old=current,tgt=queue[i];const offset=stationOffset?.id===tgt.id?stationOffset.seconds:0;stationOffset=undefined;stopPlayback(tgt.mode==='ay');if(remember&&old>=0&&old!==i)history.push(old);current=i;selected=i;listeningStarted=true;const bagIndex=bag.indexOf(i);if(bagIndex>=0){bag[bagIndex]=bag[bag.length-1];bag.pop()}const g=generation,t=queue[i];active=true;noteRecent(t);status('Загрузка…');renderQueue();updateNow();try{
+function updateNow(){const t=queue[current];paintStationProgress();syncSubsong(t);el('now').textContent=t?.name??'Выберите композицию';el('format').textContent=t?(t.format==='ts'?'TurboSound · 6ch':t.format.toUpperCase())+' / '+(t.mode==='ay'?'AY/YM':t.mode==='module'?'TRACKER':t.mode==='gme'?'CHIP':t.mode==='sid'?'C64 SID':'AUDIO'):'READY';el('queuecount').textContent=queue.length+' треков';btn('playerShare').disabled=btn('miniShare').disabled=!t||!!t.file||t.source==='local';btn('stop').disabled=!active;btn('play').disabled=!queue.length||!!stationRestore;btn('prev').disabled=!queue.length||!!stationRestore;btn('next').disabled=!queue.length||!!stationRestore;el('miniNow').textContent=t?.name??'Музыка не выбрана';updateLike();updateMini()}
+async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(stationRestore)return;if(stationPending)stationPending=false;const old=current,tgt=queue[i];const offset=stationOffset?.id===tgt.id?stationOffset.seconds:0;stationOffset=undefined;stopPlayback(tgt.mode==='ay');if(remember&&old>=0&&old!==i)history.push(old);current=i;selected=i;activeSmart?.cycle.mark(i);listeningStarted=true;const bagIndex=bag.indexOf(i);if(bagIndex>=0){bag[bagIndex]=bag[bag.length-1];bag.pop()}const g=generation,t=queue[i];active=true;noteRecent(t);status('Загрузка…');renderQueue();if(activeSmart&&!win.hidden)queueRows.scrollTo(i,true);updateNow();try{
  if(t.mode==='ay'||t.mode==='sid'||(t.mode==='module'&&t.size<=maxTrackerSize)){
  ayContext??=new AudioContext();try{await resumeAudio(ayContext)}catch(e){if(g===generation){stopPlayback();message(String(e instanceof Error?e.message:e));status(sharedToken?'Нажмите Play для воспроизведения':'Звук недоступен');updateNow()}return}
  if(g!==generation)return;
@@ -91,8 +91,8 @@ function onFailure(s:string){
  }
  skipBad(s)
 }
-function skipBad(s:string){message((queue[current]?.name??'')+': '+s);failed.add(current);if(failed.size>=queue.length){leaveStation();stopPlayback();updateNow();return}advance(true,true)}
-function advance(auto=false,skip=false){if(!queue.length||stationPending||stationRestore)return;if(auto&&!skip&&repeat==='one'){playAt(current,false);return}if(activeSmart){for(let i=current+1;i<queue.length;i++)if(!failed.has(i)){void playAt(i);return}if(auto&&repeat==='off'&&!skip){stationPending=false;stopPlayback();updateNow();scheduleQueueSave();return}if(skip&&failed.size>=queue.length){leaveStation();stopPlayback();updateNow();return}void replenishStation();return}let i=current;
+function skipBad(s:string){message((queue[current]?.name??'')+': '+s);failed.add(current);if(failed.size>=queue.length){stopPlayback();updateNow();return}advance(true,true)}
+function advance(auto=false,skip=false){if(!queue.length||stationPending||stationRestore)return;if(auto&&!skip&&repeat==='one'){playAt(current,false);return}if(activeSmart){void advanceStation(skip);return}let i=current;
  for(let j=0;j<queue.length;j++){if(shuffle){if(!bag.length){if(auto&&repeat==='off'&&history.length>=queue.length-1){stopPlayback();updateNow();return}bag=queue.map((_,k)=>k).filter(k=>k!==current)}if(!bag.length)i=0;else{const k=chooseShuffleSlot(bag,queue,current,taste,shuffleProfile);i=bag[k];bag[k]=bag[bag.length-1];bag.pop()}}else{i++;if(i>=queue.length){if(auto&&repeat==='off'&&!skip){stopPlayback();updateNow();return}i=0}}if(!failed.has(i)){void playAt(i);return}}stopPlayback();updateNow()}
 function add(ts:Track[]){if(!ts.length)return;leaveStation();queueChanged=true;const known=new Set(queue.map(t=>t.id));for(const t of ts)if(!known.has(t.id)){queue.push(t);known.add(t.id)}bag=[];history=[];failed.clear();if(selected<0)selected=0;renderQueue();updateNow()}
 const librarySelection=new MultiSelection(),selectedTrackIDs=librarySelection.ids;
@@ -240,8 +240,12 @@ function stationPosition(){
 function saveQueue(){
  if(!queueRestored||sharedToken)return;
  try{
-  const ids=queue.filter(t=>!t.file).map(t=>t.id);
-  const station=stationRestore??(activeSmart&&!activeSmart.preview&&activeSmart.station.public?{id:activeSmart.station.id,owner:stationOwner(),seen:[...activeSmart.seen].slice(-100000),seconds:stationPosition()}:undefined);
+  const persistent=activeSmart&&!activeSmart.preview&&activeSmart.station.public?activeSmart:undefined;
+  const restoring=stationRestore?{...stationRestore,seen:undefined,visited:encodeStationSeen(stationRestore.seen)}:undefined;
+  const station=restoring??(persistent?{id:persistent.station.id,owner:stationOwner(),visited:encodeStationSeen(persistent.cycle.seen),full:true,current:queue[current]?.id,shuffle,repeat,profile:shuffleProfile,seconds:stationPosition()}:undefined);
+  // A station queue can be reconstructed from its rules. Store only current
+  // track as a fallback, not a second copy of 60k+ identifiers.
+  const ids=persistent||stationRestore?.full?(queue[current]?[queue[current].id]:[]):queue.filter(t=>!t.file).map(t=>t.id);
   localStorage.setItem('runeamp-queue-v1',JSON.stringify({ids,selected:queue[selected]?.id,current:queue[current]?.id,station}));
  }catch{message('Не удалось сохранить очередь в браузере')}
 }
@@ -319,7 +323,7 @@ btn('upload').onclick=()=>input('uploadFiles').click();input('uploadFiles').onch
 function togglePlay(){if(sharedAutoplayPending){sharedAutoplayPending=false;void playAt(selected>=0?selected:0);return}if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();if(!active){void playAt(selected>=0?selected:0);return}paused=!paused;if(ay)ay.setPaused(paused);else if(paused)audio.pause();else if(audio.getAttribute('src'))void audio.play().catch(e=>{if(!paused)onFailure(String(e))});status(paused?'Пауза':'Воспроизведение');updateMini()}
 btn('play').onclick=togglePlay;btn('stop').onclick=()=>{const t=queue[current],seconds=stationPosition();stationPending=false;stopPlayback();if(activeSmart&&t)stationOffset={id:t.id,seconds};updateNow();scheduleQueueSave()};btn('next').onclick=()=>{failed.clear();advance()};btn('prev').onclick=()=>{if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();const p=history.pop();void playAt(p??(current<0?queue.length-1:(current-1+queue.length)%queue.length),false)};
 btn('remove').onclick=remove;btn('up').onclick=()=>move(-1);btn('down').onclick=()=>move(1);btn('clear').onclick=()=>{leaveStation();queueChanged=true;stopPlayback();queue=[];current=selected=-1;bag=[];history=[];failed.clear();renderQueue();updateNow()};
-input('volume').oninput=()=>{volume=Number(input('volume').value)/100;changeVolume();pref()};input('shuffle').onchange=()=>{leaveStation();shuffle=input('shuffle').checked;bag=[];history=[];pref()};select('repeat').onchange=()=>{repeat=select('repeat').value;pref()};select('shuffleProfile').onchange=()=>{shuffleProfile=normalizeShuffleProfile(select('shuffleProfile').value);pref()};
+input('volume').oninput=()=>{volume=Number(input('volume').value)/100;changeVolume();pref()};input('shuffle').onchange=()=>{shuffle=input('shuffle').checked;bag=[];if(!activeSmart)history=[];pref();scheduleQueueSave()};select('repeat').onchange=()=>{repeat=select('repeat').value;pref();scheduleQueueSave()};select('shuffleProfile').onchange=()=>{shuffleProfile=normalizeShuffleProfile(select('shuffleProfile').value);pref();scheduleQueueSave()};
 audio.onended=()=>{if(active&&!ay){recordListening(true);failed.clear();advance(true)}};audio.onerror=()=>{if(active&&!ay&&audio.getAttribute('src'))onFailure('Не удалось воспроизвести аудио'+(audio.error?' (код '+audio.error.code+(audio.error.message?': '+audio.error.message:'')+')':''))};input('seek').onchange=()=>{if(ay instanceof TrackerMusic){ay.seek(Number(input('seek').value)/1000*ay.duration);return}if(!ay&&Number.isFinite(audio.duration)&&audio.seekable.length)audio.currentTime=Number(input('seek').value)/1000*audio.duration};
 btn('save').onclick=async()=>{if(identity.role==='guest')return;const name=input('playlistName').value.trim();if(!name){message('Введите название');return}if(queue.some(t=>t.file)){message('Локальные файлы нельзя сохранить на сервере без загрузки.');return}const scope=identity.role==='admin'&&select('saveScope').value==='public'?'public':'personal';if(saved.some(p=>p.scope===scope&&p.name===name)&&!confirm('Заменить плейлист «'+name+'»?'))return;try{await api(scope==='public'?'playlists':'personal-playlists','PUT',JSON.stringify({name,ids:queue.map(t=>t.id)}));await fetchSaved();message((scope==='public'?'Публичный':'Личный')+' плейлист сохранён. Откройте каталог плейлистов.')}catch(e){message(String(e))}};
 
@@ -1018,7 +1022,13 @@ btn('auditStart').onclick=async()=>{
 };
 
 
-function paintStation(){
+function paintStationProgress(){
+ const s=activeSmart;
+ el('stationCycleCount').hidden=!s;
+ if(s)el('stationCycleCount').textContent='Выбрано за цикл: '+s.cycle.seen.size.toLocaleString('ru-RU')+' / '+queue.length.toLocaleString('ru-RU');
+ el('queuecount').title=s?'Радио: '+s.station.name+' · '+s.cycle.seen.size+' / '+queue.length:'';
+}
+function paintStation(){paintStationProgress();
  el('activeStationBar').hidden=!(activeSmart||stationRestore);
  btn('miniStationExit').hidden=!(activeSmart||stationRestore);
  el('activeStation').textContent=activeSmart?'Радио: '+activeSmart.station.name+(activeSmart.preview?' · предпросмотр':''):stationRestore?'Восстановление радио…':'';
@@ -1035,63 +1045,69 @@ async function restoreSmartStation(){
  stationRestoreBusy=true;paintStation();updateNow();
  try{
   if(state.owner!==stationOwner()){leaveStation();return}
-  const stations=await api<Station[]>('stations');
+  await loadFormatCatalog();const stations=await api<Station[]>('stations');
   if(stationRestore!==state)return;
   const station=stations.find(s=>s.id===state.id&&s.public);
   if(!station){leaveStation();message('Радиостанция больше не опубликована');return}
-  const pool=stationPool(library,station),dislikes=new Set(taste.dislikes),valid=new Map(pool.filter(t=>!dislikes.has(t.id)).map(t=>[t.id,t]));
-  const old=queue[current],chosen=queue[selected];
-  const seen=new Set(state.seen.filter(id=>valid.has(id)));
-  const next=queue.slice(Math.max(0,current)).find(t=>valid.has(t.id));
-  let remaining=next?queue.filter(t=>valid.has(t.id)).map(t=>valid.get(t.id)!):stationBatch(pool,seen,taste,station.profile,old);
-
-  if(!remaining.length){leaveStation();message('В радиостанции больше нет подходящих композиций');return}
-  queue=remaining;current=next?queue.findIndex(t=>t.id===next.id):-1;
-  if(current<0)current=0;
-  selected=chosen?queue.findIndex(t=>t.id===chosen.id):-1;
-  // Play resumes the saved current track, not a row that was merely selected.
-  selected=current;
-  for(const t of queue)seen.add(t.id);
-  stationOffset=old&&queue[current]?.id===old.id&&['native','module'].includes(old.mode)?{id:old.id,seconds:state.seconds}:undefined;
-  activeSmart={station,seen,refreshed:Date.now(),preview:false};stationRestore=undefined;
-  shuffle=false;input('shuffle').checked=false;repeat='all';select('repeat').value=repeat;
+  const old=queue[current];
+  const pool=stationTracks(station);
+  if(!pool.length){leaveStation();message('В радиостанции больше нет подходящих композиций');return}
+  // Legacy batches marked all 50 as seen before playback. Do not lose their
+  // unplayed tracks when migrating: start a fresh cycle at the saved song.
+  const savedID=state.current??old?.id;
+  queue=pool;current=queue.findIndex(t=>t.id===savedID);if(current<0)current=0;selected=current;
+  const cycle=new StationCycle(queue,state.full?state.seen:[]);
+  cycle.mark(current);
+  stationOffset=savedID===queue[current].id&&['native','module'].includes(queue[current].mode)?{id:savedID,seconds:state.seconds}:undefined;
+  activeSmart={station,cycle,refreshed:Date.now(),preview:false};stationRestore=undefined;
+  if(state.full){shuffle=state.shuffle??shuffle;repeat=state.repeat??repeat;shuffleProfile=state.profile??shuffleProfile}
+  else {shuffle=true;shuffleProfile=station.profile}
+  syncStationModes();
   bag=[];history=[];failed.clear();paintStation();renderQueue();updateNow();message('Радиостанция восстановлена. Нажмите Play для продолжения.');
  }catch(e){if(stationRestore===state){leaveStation();message('Не удалось восстановить радио: '+String(e))}}
  finally{stationRestoreBusy=false;paintStation();updateNow()}
 }
-function installStationBatch(batch:Track[]){
- stationOffset=undefined;stopPlayback();queueChanged=true;queue=batch;current=-1;selected=0;bag=[];history=[];failed.clear();shuffle=false;repeat='all';input('shuffle').checked=false;select('repeat').value=repeat;renderQueue();updateNow();
- void playAt(0);
-}
+function stationTracks(station:Station){const dislikes=new Set(taste.dislikes);return stationPool(library,station).filter(t=>!dislikes.has(t.id))}
+function syncStationModes(){input('shuffle').checked=shuffle;select('repeat').value=repeat;select('shuffleProfile').value=shuffleProfile}
 function startSmartStation(station:Station,preview=false){
- const state={station,seen:new Set<string>(),refreshed:Date.now(),preview};
- const batch=stationBatch(stationPool(library,station),state.seen,taste,station.profile,undefined);
- if(!batch.length){message('Нет подходящих композиций (с учётом дизлайков)');return}
- leaveStation();activeSmart=state;paintStation();installStationBatch(batch);
+ const pool=stationTracks(station);
+ if(!pool.length){message('Нет подходящих композиций (с учётом дизлайков)');return}
+ leaveStation();stopPlayback();queueChanged=true;queue=pool;current=-1;selected=0;bag=[];history=[];failed.clear();
+ shuffle=true;shuffleProfile=station.profile;syncStationModes();pref();
+ const cycle=new StationCycle(queue);activeSmart={station,cycle,refreshed:Date.now(),preview};paintStation();
+ renderQueue();updateNow();void playAt(cycle.next(-1,shuffle,taste,shuffleProfile));
 }
-async function replenishStation(){
- const state=activeSmart;if(!state||stationPending)return;stationPending=true;
- const g=generation,last=queue[current];
- try{
-  if(Date.now()-state.refreshed>=600000&&!state.preview){
-   try{
-    const stations=await api<Station[]>('stations');
-    if(activeSmart!==state||generation!==g||!stationPending)return;
-    const updated=stations.find(s=>s.id===state.station.id);
-    if(!updated){leaveStation();stopPlayback();updateNow();message('Радиостанция больше не опубликована');return}
-    const tracks=await api<Track[]>('library');
-    if(activeSmart!==state||generation!==g||!stationPending)return;
-    state.station=updated;paintStation();setLibrary(tracks);state.refreshed=Date.now();
-   }catch(e){if(activeSmart!==state||generation!==g||!stationPending)return;state.refreshed=Date.now();message('Не удалось обновить радио: '+String(e))}
-  }
-  if(activeSmart!==state||generation!==g||!stationPending)return;
-  const pool=stationPool(library,state.station);const valid=new Set(pool.map(t=>t.id));for(const id of state.seen)if(!valid.has(id))state.seen.delete(id);
-  const batch=stationBatch(pool,state.seen,taste,state.station.profile,last);
-  if(!batch.length){leaveStation();stopPlayback();updateNow();message('В радиостанции больше нет подходящих композиций');return}
-  stationPending=false;installStationBatch(batch)
- }finally{if(activeSmart===state&&generation===g)stationPending=false}
+async function advanceStation(skip=false){
+ const state=activeSmart;if(!state||stationPending)return;
+ if(state.cycle.left===0){
+  if(repeat==='off'||skip&&failed.size>=queue.length){stopPlayback();updateNow();scheduleQueueSave();return}
+  // Re-evaluate the whole selection at a new cycle. Refresh server metadata
+  // only at the boundary, and never override the listener's playback modes.
+  stationPending=true;const g=generation,last=queue[current]?.id;
+  try{
+   if(Date.now()-state.refreshed>=600000&&!state.preview){
+    try{
+     const stations=await api<Station[]>('stations');
+     if(activeSmart!==state||generation!==g||!stationPending)return;
+     const updated=stations.find(s=>s.id===state.station.id);
+     if(!updated){leaveStation();stopPlayback();updateNow();message('Радиостанция больше не опубликована');return}
+     const tracks=await api<Track[]>('library');
+     if(activeSmart!==state||generation!==g||!stationPending)return;
+     state.station=updated;setLibrary(tracks);state.refreshed=Date.now();
+    }catch(e){if(activeSmart!==state||generation!==g||!stationPending)return;state.refreshed=Date.now();message('Не удалось обновить радио: '+String(e))}
+   }
+   if(activeSmart!==state||generation!==g||!stationPending)return;
+   if(repeat==='off'){stopPlayback();updateNow();return}
+   const pool=stationTracks(state.station);
+   if(!pool.length){leaveStation();stopPlayback();updateNow();message('В радиостанции больше нет подходящих композиций');return}
+   recordListening(false);queue=pool;current=queue.findIndex(t=>t.id===last);selected=current;history=[];bag=[];failed.clear();state.cycle=new StationCycle(queue);
+   paintStation();renderQueue();
+  }finally{if(activeSmart===state&&generation===g)stationPending=false}
+ }
+ if(activeSmart!==state)return;
+ const i=state.cycle.next(current,shuffle,taste,shuffleProfile);
+ if(i>=0)void playAt(i);else{stopPlayback();updateNow()}
 }
-
 async function loadFormatCatalog(){if(stationCatalogReady)return;try{const fs=await api<FormatInfo[]>('formats');if(Array.isArray(fs)){setFormatCatalog(fs);stationCatalogReady=true;renderPublicStations()}}catch{}}
 function renderPublicStations(){
  if(!['/','/radio'].includes(location.pathname))return;
