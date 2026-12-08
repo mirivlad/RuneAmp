@@ -8,7 +8,7 @@ int abs(int);
 }
 static size_t strlen(const char *s){size_t n=0;while(s[n])n++;return n;}
 static int strncmp(const char *a,const char *b,size_t n){for(size_t i=0;i<n;i++){if(a[i]!=b[i])return (unsigned char)a[i]-(unsigned char)b[i];if(!a[i])break;}return 0;}
-struct AYSongInfo {unsigned char *module; void *data; bool ended; uint8_t regs[14];};
+struct AYSongInfo {unsigned char *module; void *data; bool ended; bool noLoop; unsigned loops; uint8_t regs[14];};
 enum {AY_CHNL_A_FINE,AY_CHNL_A_COARSE,AY_CHNL_B_FINE,AY_CHNL_B_COARSE,AY_CHNL_C_FINE,AY_CHNL_C_COARSE,AY_NOISE_PERIOD,AY_MIXER,AY_CHNL_A_VOL,AY_CHNL_B_VOL,AY_CHNL_C_VOL,AY_ENV_FINE,AY_ENV_COARSE,AY_ENV_SHAPE};
 unsigned short ay_sys_getword(unsigned char *p){return p[0]|(p[1]<<8);}
 void ay_sys_writeword(unsigned char *p,unsigned short v){p[0]=v;p[1]=v>>8;}
@@ -68,6 +68,7 @@ int rr_init(int len,int sr,int fmt){
   };
   if(fmt==6||!validASC(false)){
    if(len>=65536||!validASC(true))return 0;
+   song.noLoop=true;
    for(int i=len;i>1;--i)module[i]=module[i-1];module[1]=0;++len;
    for(int i=2;i<=6;i+=2)ay_sys_writeword(module+i,ay_sys_getword(module+i)+1);
   }
@@ -79,7 +80,8 @@ int rr_init(int len,int sr,int fmt){
  else if(fmt==10){if(len<17||module[0]!='P'||module[1]!='S'||module[2]!='G'||module[3]!=26)return 0;streamPos=16;streamLen=len;streamSkip=0;ay_resetay(&song,0);}
 
  else if(fmt==11||fmt==12){
-  if(!(fmt==11?decodeYM(input,len,module,sizeof(module),dump):decodeVTX(input,len,module,sizeof(module),dump)))return 0;
+  int reason=0;
+  if(!(fmt==11?decodeYM(input,len,module,sizeof(module),dump,reason):decodeVTX(input,len,module,sizeof(module),dump)))return reason;
   if(dump.hz<25||dump.hz>200||dump.clock<500000||dump.clock>4000000||!dump.count)return 0;
   tickHz=dump.hz;clock=dump.clock;ym=dump.ym;ay_resetay(&song,0);
  }

@@ -1,3 +1,4 @@
+import {auditSelection,auditTrack} from './library-audit.ts';
 import {TrackerMusic,trackerFormats,maxTrackerSize} from './tracker.ts';
 import {stationPool,stationBatch,readStationSession,type StationSession,type Station} from './smart-stations.ts';
 import {collectGroups,groupKey,groupFields,type GroupField} from './library-groups.ts';
@@ -57,7 +58,7 @@ async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(
  if(!f)throw Error('Файл недоступен');
  const complete=()=>{if(g===generation){recordListening(true);failed.clear();advance(true)}};
  const notice=(s:string)=>{if(g===generation&&!paused)status(s)};
- const fail=()=>{if(g===generation)onFailure(t.mode==='module'?'Ошибка libopenmpt':'Ошибка AY-декодера')};
+ const fail=(reason:string)=>{if(g===generation)onFailure((t.mode==='module'?'libopenmpt':'AY')+': '+reason)};
  if(t.mode==='module'){const player=new TrackerMusic(ayContext,notice,complete,fail);ay=player;player.setEffects(eq);await player.load(f,offset)}
  else{const player=new PT3Music(ayContext,notice,complete,fail);ay=player;player.setEffects(eq);await player.load(f)}
  if(g===generation&&paused)ay?.setPaused(true)
@@ -261,7 +262,7 @@ function togglePlay(){if(sharedAutoplayPending){sharedAutoplayPending=false;void
 btn('play').onclick=togglePlay;btn('stop').onclick=()=>{const t=queue[current],seconds=stationPosition();stationPending=false;stopPlayback();if(activeSmart&&t)stationOffset={id:t.id,seconds};updateNow();scheduleQueueSave()};btn('next').onclick=()=>{failed.clear();advance()};btn('prev').onclick=()=>{if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();const p=history.pop();void playAt(p??(current<0?queue.length-1:(current-1+queue.length)%queue.length),false)};
 btn('remove').onclick=remove;btn('up').onclick=()=>move(-1);btn('down').onclick=()=>move(1);btn('clear').onclick=()=>{leaveStation();queueChanged=true;stopPlayback();queue=[];current=selected=-1;bag=[];history=[];failed.clear();renderQueue();updateNow()};
 input('volume').oninput=()=>{volume=Number(input('volume').value)/100;changeVolume();pref()};input('shuffle').onchange=()=>{leaveStation();shuffle=input('shuffle').checked;bag=[];history=[];pref()};select('repeat').onchange=()=>{repeat=select('repeat').value;pref()};select('shuffleProfile').onchange=()=>{shuffleProfile=normalizeShuffleProfile(select('shuffleProfile').value);pref()};
-audio.onended=()=>{if(active&&!ay){recordListening(true);failed.clear();advance(true)}};audio.onerror=()=>{if(active&&!ay&&audio.getAttribute('src'))onFailure('Не удалось воспроизвести аудио')};input('seek').onchange=()=>{if(ay instanceof TrackerMusic){ay.seek(Number(input('seek').value)/1000*ay.duration);return}if(!ay&&Number.isFinite(audio.duration)&&audio.seekable.length)audio.currentTime=Number(input('seek').value)/1000*audio.duration};
+audio.onended=()=>{if(active&&!ay){recordListening(true);failed.clear();advance(true)}};audio.onerror=()=>{if(active&&!ay&&audio.getAttribute('src'))onFailure('Не удалось воспроизвести аудио'+(audio.error?' (код '+audio.error.code+(audio.error.message?': '+audio.error.message:'')+')':''))};input('seek').onchange=()=>{if(ay instanceof TrackerMusic){ay.seek(Number(input('seek').value)/1000*ay.duration);return}if(!ay&&Number.isFinite(audio.duration)&&audio.seekable.length)audio.currentTime=Number(input('seek').value)/1000*audio.duration};
 btn('save').onclick=async()=>{if(identity.role==='guest')return;const name=input('playlistName').value.trim();if(!name){message('Введите название');return}if(queue.some(t=>t.file)){message('Локальные файлы нельзя сохранить на сервере без загрузки.');return}const scope=identity.role==='admin'&&select('saveScope').value==='public'?'public':'personal';if(saved.some(p=>p.scope===scope&&p.name===name)&&!confirm('Заменить плейлист «'+name+'»?'))return;try{await api(scope==='public'?'playlists':'personal-playlists','PUT',JSON.stringify({name,ids:queue.map(t=>t.id)}));await fetchSaved();message((scope==='public'?'Публичный':'Личный')+' плейлист сохранён. Откройте каталог плейлистов.')}catch(e){message(String(e))}};
 
 setInterval(()=>{ay?.tick(true,volume);const seconds=ay?.seconds??(active?audio.currentTime:0),duration=ay instanceof TrackerMusic?ay.duration:ay?NaN:audio.duration;el('time').textContent=fmt(seconds);el('miniTime').textContent=fmt(seconds);updateMini();el('duration').textContent=' / '+fmt(duration);input('seek').disabled=ay instanceof TrackerMusic?!ay.seekable:!!ay||!Number.isFinite(duration)||!audio.seekable.length||fallback||!!(queue[current]&&!queue[current].file&&queue[current].mode!=='native');if(!input('seek').matches(':active'))input('seek').value=String(Number.isFinite(duration)&&duration>0?seconds/duration*1000:0);el('visualTrack').textContent=queue[current]?.name??'RuneAmp Visualizer';btn('visualPlay').textContent=active&&!paused?'Ⅱ':'▶';},100);
@@ -311,6 +312,7 @@ function applyRole(){
 }
 async function setIdentity(id:Identity){
  const changed=identity.name!==id.name||identity.role!==id.role,first=!identityReady,oldRole=identity.role;
+ if(changed){auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
  if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
  identityReady=true;void restoreSmartStation();
  if(first||changed){void loadPublicStations();applyRole();renderLibrary();renderQueue();if(oldRole==='admin'&&id.role!=='admin'&&location.pathname==='/admin')window.history.replaceState(null,'','/');routePage();await fetchSaved()}
@@ -840,6 +842,42 @@ duplicateDialog.onclose=()=>{duplicateGeneration++;duplicateBusy=false;window.cl
 btn('duplicateStart').onclick=()=>void loadDuplicates('POST');btn('duplicateCancel').onclick=()=>void loadDuplicates('DELETE');
 select('duplicateMode').onchange=()=>{duplicateIndex=-1;el('duplicateGroups').scrollTop=el('duplicateTracks').scrollTop=0;renderDuplicates()};
 
+
+const auditDialog=el<HTMLDialogElement>('auditDialog');
+let auditAbort:AbortController|undefined,auditResults:{id:string;path:string;format:string;state:string;detail:string}[]=[];
+btn('auditOpen').onclick=()=>{if(identity.role==='admin'&&!auditDialog.open)auditDialog.showModal()};
+btn('auditClose').onclick=()=>auditDialog.close();auditDialog.onclose=()=>auditAbort?.abort();
+btn('auditCancel').onclick=()=>auditAbort?.abort();
+btn('auditDownload').onclick=()=>{
+ if(identity.role!=='admin'||!auditResults.length)return;
+ const url=URL.createObjectURL(new Blob([JSON.stringify(auditResults,null,2)],{type:'application/json'})),a=document.createElement('a');
+ a.href=url;a.download='runeamp-audit.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+btn('auditStart').onclick=async()=>{
+ if(identity.role!=='admin'||auditAbort)return;
+ const controller=new AbortController();auditAbort=controller;const tracks=auditSelection(library,select('auditScope').value==='all'),progress=el<HTMLProgressElement>('auditProgress');
+ auditResults=[];el('auditResults').replaceChildren();progress.max=Math.max(tracks.length,1);progress.value=0;
+ btn('auditStart').disabled=select('auditScope').disabled=true;btn('auditCancel').disabled=false;btn('auditDownload').disabled=true;
+ let ok=0,errors=0,warnings=0,listed=0;
+ try{for(const t of tracks){
+  if(controller.signal.aborted||identity.role!=='admin')break;
+  let state='ok',detail='';
+  try{const r=await auditTrack(t,AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]));detail=r.seconds.toFixed(2)+' с PCM';if(r.rms<1e-5){state='warning';detail+=' · тишина в начале (не обязательно ошибка)'}}
+  catch(e){if(controller.signal.aborted)break;detail=String(e instanceof Error?e.message:e);state=detail.startsWith('Проверка пропущена:')?'warning':'error'}
+  if(identity.role!=='admin'||controller.signal.aborted)break;
+  auditResults.push({id:t.id,path:t.source+'/'+t.path,format:t.format,state,detail});
+  if(state==='ok')ok++;else{
+   if(state==='error')errors++;else warnings++;
+   if(listed<500){el('auditResults').append(infoRow(t.name,t.source+'/'+t.path+' · '+detail));listed++}
+  }
+  progress.value=auditResults.length;el('auditStatus').textContent='Проверено '+auditResults.length+' / '+tracks.length+' · успешно '+ok+' · ошибок '+errors+' · предупреждений '+warnings;
+  // Yield to the UI; only one decoder or server request is active at a time.
+  await new Promise<void>(r=>setTimeout(r,0));
+ }}finally{
+  auditAbort=undefined;btn('auditStart').disabled=select('auditScope').disabled=false;btn('auditCancel').disabled=true;btn('auditDownload').disabled=!auditResults.length;
+  el('auditStatus').textContent=(controller.signal.aborted?'Остановлено':'Завершено')+' · '+auditResults.length+' / '+tracks.length+' · успешно '+ok+' · ошибок '+errors+' · предупреждений '+warnings+(errors+warnings>listed?' · полный список в JSON':'');
+ }
+};
 
 let publicStations:Station[]=[],stationAdminEpoch=0,stationEditing='',stationAdminBusy=false;
 function paintStation(){

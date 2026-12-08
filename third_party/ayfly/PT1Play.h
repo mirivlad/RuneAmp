@@ -192,8 +192,10 @@ void PT1_Play(AYSongInfo &info)
             if(module[checked_offset(PT1_A.Address_In_Pattern)] == 255)
             {
                 PT1.CurrentPosition++;
-                if(PT1.CurrentPosition == header->PT1_NumberOfPositions)
-                    { info.ended=true; return; }
+                if(PT1.CurrentPosition == header->PT1_NumberOfPositions) {
+                    if(++info.loops>=2 || header->PT1_LoopPosition>=header->PT1_NumberOfPositions){info.ended=true;return;}
+                    PT1.CurrentPosition=header->PT1_LoopPosition;
+                }
                 PT1_A.Address_In_Pattern = ay_sys_getword(&module[PT1_PatternsPointer + header->PT1_PositionList[PT1.CurrentPosition] * 6]);
                 PT1_B.Address_In_Pattern = ay_sys_getword(&module[PT1_PatternsPointer + header->PT1_PositionList[PT1.CurrentPosition] * 6 + 2]);
                 PT1_C.Address_In_Pattern = ay_sys_getword(&module[PT1_PatternsPointer + header->PT1_PositionList[PT1.CurrentPosition] * 6 + 4]);
