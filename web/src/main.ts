@@ -974,7 +974,7 @@ function openShare(target:ShareTarget){
  if(!shareDialog.open)shareDialog.showModal();void prepareShare()
 }
 function fittedText(ctx:CanvasRenderingContext2D,value:string,x:number,y:number,width:number){
- let s=value;while(s.length>1&&ctx.measureText(s).width>width)s=s.slice(0,-1);ctx.fillText(s===value?s:s.trimEnd()+'…',x,y)
+ let s=value;while(s.length>1&&ctx.measureText(s===value?s:s.trimEnd()+'…').width>width)s=Array.from(s).slice(0,-1).join('');ctx.fillText(s===value?s:s.trimEnd()+'…',x,y,width)
 }
 function builtinShareSkin(canvas:HTMLCanvasElement,value:string,title:string){
  canvas.width=550;canvas.height=232;const c=canvas.getContext('2d')!;
@@ -998,10 +998,14 @@ async function renderSharePreview(){
  finally{if(decoded)disposeSkin(decoded)}
  if(g!==sharePreviewGeneration||shareOwner!==identity||!shareDialog.open)return;
  const canvas=el<HTMLCanvasElement>('sharePreview'),c=canvas.getContext('2d')!;
- c.fillStyle='#242821';c.fillRect(0,0,1200,630);c.fillStyle='#e7aa4e';c.fillRect(46,37,48,48);c.fillStyle='#242821';for(const [i,h] of [15,25,36,25,15].entries())c.fillRect(55+i*7,61-h/2,3,h);
- c.fillStyle='#eee9dd';c.font='bold 38px sans-serif';c.fillText('RuneAmp',112,74);c.fillStyle='#b9bdb0';c.font='22px sans-serif';c.fillText('FROM CHIPTUNE TO LOSSLESS',46,114);
- const w=900,h=Math.min(380,top.height/top.width*w);c.imageSmoothingEnabled=false;c.drawImage(top,(1200-w)/2,132,w,h);
- c.fillStyle='#eee9dd';c.font='bold 42px sans-serif';fittedText(c,target.title,46,565,1108);c.fillStyle='#b9bdb0';c.font='25px sans-serif';fittedText(c,target.kind==='playlist'?target.count+' композиций · RuneAmp':[target.track?.author,target.track?.format.toUpperCase(),target.track?.platform,target.track?.chip].filter(Boolean).join(' · '),46,605,1108);
+ // Keep all meaningful content within the central 560×360 safe area,
+ // so both square thumbnails and wide center crops preserve it.
+ c.fillStyle='#242821';c.fillRect(0,0,1200,630);
+ c.fillStyle='#30362d';c.fillRect(300,125,600,380);
+ c.textAlign='center';c.fillStyle='#e7aa4e';c.font='bold 23px sans-serif';c.fillText(target.kind==='playlist'?'RUNEAMP · ПЛЕЙЛИСТ':'RUNEAMP · ТРЕК',600,165);
+ c.fillStyle='#eee9dd';c.font='bold 34px sans-serif';fittedText(c,target.title,600,209,540);
+ const w=540,h=top.height/top.width*w;c.imageSmoothingEnabled=false;c.drawImage(top,(1200-w)/2,315-h/2+20,w,h);
+ c.fillStyle='#b9bdb0';c.font='23px sans-serif';fittedText(c,target.kind==='playlist'?String(target.count??0)+' композиций':[target.track?.author,target.track?.format.toUpperCase(),target.track?.platform,target.track?.chip].filter(Boolean).join(' · ')||'Слушать в RuneAmp',600,483,540);c.textAlign='start';
  sharePreviewReady=true;btn('shareCreate').disabled=false
 }
 async function copyShareURL(value:string,inputElement?:HTMLInputElement){try{await navigator.clipboard.writeText(value);message('Ссылка скопирована');return true}catch{if(inputElement){inputElement.focus();inputElement.select();try{return document.execCommand('copy')}catch{}}return false}}

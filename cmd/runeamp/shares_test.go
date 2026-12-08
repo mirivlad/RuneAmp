@@ -108,7 +108,7 @@ func TestShares(t *testing.T) {
 	}
 	w = call("GET", "/s/"+single.Token, "", nil)
 	check(w, 200)
-	if !strings.Contains(w.Body.String(), `property="og:title" content="one.mp3"`) || !strings.Contains(w.Body.String(), "https://music.example/s/"+single.Token+"/preview.png") {
+	if !strings.Contains(w.Body.String(), `property="og:title" content="Трек: one.mp3"`) || !strings.Contains(w.Body.String(), "https://music.example/s/"+single.Token+"/preview.png") {
 		t.Fatal(w.Body.String())
 	}
 	w = call("GET", "/s/"+single.Token+"/preview.png", "", nil)
@@ -116,7 +116,7 @@ func TestShares(t *testing.T) {
 	if _, e = png.Decode(w.Body); e != nil {
 		t.Fatal(e)
 	}
-	if w.Header().Get("Cache-Control") != "no-store" {
+	if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Robots-Tag") != "noindex" {
 		t.Fatal(w.Header())
 	}
 	check(call("DELETE", "/api/shares/"+single.Token, "", bob), 404)
@@ -139,7 +139,7 @@ func TestShares(t *testing.T) {
 	}
 	w = call("GET", "/s/"+list.Token, "", nil)
 	check(w, 200)
-	if !strings.Contains(w.Body.String(), "Private &lt;&amp;&gt;") || strings.Contains(w.Body.String(), "Private <&>") {
+	if !strings.Contains(w.Body.String(), "Плейлист: Private &lt;&amp;&gt;") || strings.Contains(w.Body.String(), "Private <&>") {
 		t.Fatal(w.Body.String())
 	}
 	rename, _ := json.Marshal(map[string]string{"oldName": name, "name": "Renamed"})
@@ -171,4 +171,26 @@ func TestShares(t *testing.T) {
 	other := create(body, alice)
 	check(call("DELETE", "/api/shares/"+other.Token, "", admin), 200)
 	check(call("GET", "/api/shares/"+other.Token, "", nil), 404)
+}
+
+func TestShareSocialHTML(t *testing.T) {
+	v := shareView{Kind: "playlist", Title: "$5 <music>", Tracks: []Track{{}, {}}}
+	base := "https://music.example/s/example"
+	for _, raw := range []string{"<head><TITLE>Old</TITLE></head><body>app</body>", "<head></head><body>app</body>"} {
+		body := shareSocialHTML(raw, v, base, nil)
+		for _, want := range []string{
+			`property="og:title" content="Плейлист: $5 &lt;music&gt;"`,
+			`property="og:description" content="Плейлист в RuneAmp · 2 композиций"`,
+			`property="og:image:width" content="1200"`, `property="og:image:height" content="630"`,
+			`name="twitter:card" content="summary_large_image"`, `name="twitter:image" content="https://music.example/s/example/preview.png"`,
+			`<body>app</body>`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing %s in %s", want, body)
+			}
+		}
+		if strings.Count(body, "<title>") != 1 {
+			t.Fatal(body)
+		}
+	}
 }
