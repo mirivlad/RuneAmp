@@ -4,6 +4,7 @@
 static uint8_t input[65540];
 static float output[16384*2];
 static struct ayumi chip;
+#include "chip-control.h"
 static int rate,remaining,elapsed;
 extern int rr_pt3_looped;
 int rr_ended(void){return rr_pt3_looped>=2;}
@@ -14,7 +15,7 @@ int rr_init(int length,int sr){
  if(length>=4&&input[length-2]=='T'&&input[length-1]=='S')return 0;
  if(func_setup_music(input,length,0,0)!=1)return 0;
  if(!ayumi_configure(&chip,0,1773400,sr))return 0;
- for(int i=0;i<3;i++)ayumi_set_pan(&chip,i,i*.4+.1,0);
+ native_model=0;rr_chip_control(0,0,0);
  rate=sr;remaining=0;elapsed=0;rr_pt3_looped=0;return 1;
 }
 int rr_render(int n){

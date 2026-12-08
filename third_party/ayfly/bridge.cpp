@@ -37,6 +37,7 @@ static ayumi chip;
 static int rate,remaining,format,elapsed;
 static int streamPos,streamLen,streamSkip;
 extern "C" {
+#include "../pt3/chip-control.h"
 uint8_t* rr_input(){return input;}
 float* rr_output(){return output;}
 int rr_ended(){return song.ended;}
@@ -87,7 +88,7 @@ int rr_init(int len,int sr,int fmt){
   tickHz=dump.hz;clock=dump.clock;ym=dump.ym;ay_resetay(&song,0);
  }
  if(!ayumi_configure(&chip,ym,clock,sr))return 0;
- for(int i=0;i<3;i++)ayumi_set_pan(&chip,i,i*.4+.1,0);
+ native_model=ym;rr_chip_control(0,0,0);
  rate=sr;remaining=0;format=fmt;elapsed=0;return 1;
 }
 int rr_render(int n){

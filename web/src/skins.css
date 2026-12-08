@@ -254,3 +254,31 @@ button.rating svg{vertical-align:middle;pointer-events:none}
 #playerWindow #queue .track-share{display:flex;align-items:center;justify-content:center;flex:0 0 26px;width:26px;min-width:0;padding:3px}
 #playerWindow #queue .track .info{min-width:0;flex:1}
 #playerWindow #playerShare{display:inline-flex;align-items:center;justify-content:center}
+
+/* Attached CHIP drawer: shares skin variables and follows the player window. */
+#chipPanel[hidden],#chipToggle[hidden]{display:none!important}
+#playerWindow.chip-open{overflow:visible}
+#chipPanel{position:absolute;box-sizing:border-box;top:0;left:100%;margin-left:4px;width:244px;max-height:var(--chip-max-height,calc(100dvh - 8px));overflow:auto;overscroll-behavior:contain;background:linear-gradient(135deg,var(--shell-a),var(--shell-b),var(--shell-c));color:var(--ink);border:2px solid var(--edge);box-shadow:0 4px 14px #0005;z-index:5;animation:chip-slide-in .14s ease-out}
+#chipPanel[data-side="left"]{left:auto;right:100%;margin-left:0;margin-right:4px;animation-name:chip-slide-left}
+#chipPanel .titlebar{display:flex;align-items:center;justify-content:space-between;padding:4px 6px;min-height:26px}
+#chipPanel .chip-body{display:grid;gap:8px;padding:8px}
+#chipPanel .chip-body>label{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:12px}
+#chipPanel select{min-width:0;max-width:66%;font-size:12px}
+#chipPanel .chip-info{background:var(--display);color:var(--display-text);padding:6px;font-size:11px;overflow-wrap:anywhere}
+#chipPanel fieldset{margin:0;padding:4px;border:1px solid var(--edge);min-width:0}
+#chipPanel legend,#chipPanel small{font-size:11px}
+#chipPanel .chip-channels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+#chipPanel .chip-channels button{font-size:11px;min-width:0;padding:6px 2px}
+#chipPanel .chip-channels button[aria-pressed="true"]{background:var(--display);color:var(--display-muted);text-decoration:line-through}
+#chipToggle[aria-expanded="true"]{background:var(--active);color:var(--active-text)}
+@keyframes chip-slide-in{from{transform:translateX(-12px);opacity:0}to{transform:none;opacity:1}}
+@keyframes chip-slide-left{from{transform:translateX(12px);opacity:0}to{transform:none;opacity:1}}
+@media(max-width:760px){
+ #playerWindow.chip-open{overflow:hidden}
+ #playerWindow #chipPanel{position:relative;inset:auto;margin:0;width:100%;max-height:40%;flex:0 1 auto;box-shadow:none;animation:chip-slide-in .14s ease-out}
+ #chipPanel .chip-body{gap:4px;padding:5px}
+ #chipPanel .chip-channels button{padding:4px 2px}
+ #playerWindow #wszBottom{gap:3px}
+ #playerWindow #wszBottom button{padding-inline:5px}
+}
+@media(prefers-reduced-motion:reduce){#chipPanel{animation:none!important}}

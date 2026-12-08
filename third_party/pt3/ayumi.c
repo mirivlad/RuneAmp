@@ -137,6 +137,7 @@ static void update_mixer(struct ayumi* ay) {
     out = (update_tone(ay, i) | ay->channels[i].t_off) & (noise | ay->channels[i].n_off);
     out *= ay->channels[i].e_on ? envelope : ay->channels[i].volume * 2 + 1;
     double level = ay->channels[i].pcm_active ? ay->channels[i].pcm_level : ay->dac_table[out];
+    if (ay->channels[i].muted) continue;
     ay->left += level * ay->channels[i].pan_left;
     ay->right += level * ay->channels[i].pan_right;
   }
@@ -153,6 +154,10 @@ int ayumi_configure(struct ayumi* ay, int is_ym, double clock_rate, int sr) {
     ayumi_set_tone(ay, i, 1);
   }
   return ay->step < 1;
+}
+
+void ayumi_set_model(struct ayumi* ay, int is_ym) {
+  ay->dac_table = is_ym ? YM_dac_table : AY_dac_table;
 }
 
 void ayumi_set_pan(struct ayumi* ay, int index, double pan, int is_eqp) {
