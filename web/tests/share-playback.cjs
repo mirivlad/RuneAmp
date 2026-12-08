@@ -50,7 +50,8 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  await page.locator('#shareURL').waitFor({state:'visible'});await page.locator('#shareClose').click();
  await page.locator('#miniShare').click();
  await page.locator('#shareURL').waitFor({state:'visible'});
- const pixel=await page.locator('#sharePreview').evaluate(c=>Array.from(c.getContext('2d').getImageData(190,200,1,1).data));assert(pixel[0]>150&&pixel[1]<100&&pixel[2]<80,'actual skin pixel '+pixel);
+ const pixel=await page.locator('#sharePreview').evaluate(c=>Array.from(c.getContext('2d').getImageData(354,262,1,1).data));assert(pixel[0]>150&&pixel[1]<100&&pixel[2]<80,'actual skin pixel '+pixel);
+ const crop=await page.locator('#sharePreview').evaluate(c=>{const ctx=c.getContext('2d');return {size:[c.width,c.height],edges:[[20,315],[1180,315],[600,20],[600,610]].map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data))}});assert.deepEqual(crop.size,[1200,630]);assert(crop.edges.every(p=>p.join(',')==='36,40,33,255'),'safe area margins');
  const single=await page.locator('#shareURL').inputValue();assert(single.startsWith(url+'/s/'));const singleToken=single.split('/').pop();await page.waitForFunction(()=>document.querySelector('#shareStatus').textContent==='Ссылка скопирована');assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),single);
  await page.locator('#shareClose').click();
  await page.locator('#listsNav').click();await page.locator('#listsCatalog .playlist-card').getByRole('button',{name:'Открыть Private selection'}).click();await page.locator('#listDetails').getByRole('button',{name:'Поделиться',exact:true}).click();assert.equal(await page.locator('#shareSkin,#shareTTL').count(),0);await page.locator('#shareURL').waitFor({state:'visible'});const playlist=await page.locator('#shareURL').inputValue();await page.locator('#shareClose').click();
@@ -71,7 +72,8 @@ function bmp(){const w=275,h=116,stride=(w*3+3)&~3,b=Buffer.alloc(54+stride*h);b
  const guest=await browser.newContext({viewport:{width:393,height:738},hasTouch:true}),listener=await guest.newPage();listener.on('pageerror',e=>errors.push(String(e)));
  const saved=JSON.stringify({ids:[alpha.id],current:alpha.id,selected:alpha.id});
  await listener.addInitScript(saved=>{if(window===window.top&&!localStorage.getItem('runeamp-queue-v1'))localStorage.setItem('runeamp-queue-v1',saved)},saved);
- r=await guest.request.get(single);assert(r.ok());let html=await r.text();assert(html.includes('property="og:title" content="Alpha.wav"')&&html.includes(single+'/preview.png'));
+ r=await guest.request.get(single);assert(r.ok());let html=await r.text();assert(html.includes('property="og:title" content="Трек: Alpha.wav"')&&html.includes(single+'/preview.png'));
+ r=await guest.request.get(playlist);assert(r.ok());html=await r.text();assert(html.includes('property="og:title" content="Плейлист: Private selection"')&&html.includes('Плейлист в RuneAmp · 2 композиций')&&html.includes('property="og:image:width" content="1200"')&&html.includes('property="og:image:height" content="630"'));
  r=await guest.request.get(single.replace('/s/','/api/shares/')+'/skin');assert.equal(r.status(),404);
  r=await guest.request.get(single+'/preview.png');assert(r.ok()&&r.headers()['content-type']==='image/png');assert.equal((await r.body()).subarray(1,4).toString(),'PNG');
  await listener.goto(playlist);await listener.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='2'&&!document.querySelector('#playerWindow').hidden);
