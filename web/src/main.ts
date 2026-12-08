@@ -967,7 +967,7 @@ function openMetadata(ids:string[]){
   const value=document.createElement('input');value.dataset.field=key;value.maxLength=512;value.value=single?.[key]??'';value.disabled=true;value.setAttribute('aria-label',label);
   mode.onchange=()=>{value.disabled=mode.value!=='set'};
   row.append(title,mode,value);
-  const origin=single?.metadataOrigins?.[key];if(origin){const a=document.createElement('a');a.textContent='ZX-Art #'+origin.id+' · '+(origin.method==='sha256'?'SHA-256':'подтверждено вручную');a.title=new Date(origin.updated*1000).toLocaleString();a.href=origin.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a)}
+  const origin=single?.metadataOrigins?.[key];if(origin){const a=document.createElement('a');a.textContent='ZX-Art #'+origin.id+' · '+(origin.method==='sha256'?'SHA-256':origin.method==='tags'?'автор + название + формат':origin.method==='bulk'?'массовое подтверждение':'подтверждено вручную');a.title=new Date(origin.updated*1000).toLocaleString();a.href=origin.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a)}
   return row;
  }));
  metadataDialog.showModal();
@@ -993,32 +993,79 @@ btn('metadataSave').onclick=async()=>{
 };
 
 
-type ZXStatus={state:string,phase:string,mode:string,verify:boolean,authorOffset:number,authorTotal:number,musicOffset:number,catalogTotal:number,total:number,checked:number,matched:number,proposed:number,approved:number,pending:number,notFound:number,skipped:number,errors:number,error?:string};
+type ZXStatus={state:string,phase:string,mode:string,verify:boolean,authorOffset:number,authorTotal:number,musicOffset:number,catalogTotal:number,total:number,checked:number,matched:number,tagged:number,proposed:number,approved:number,pending:number,reviewTagged:number,reviewBulk:number,reviewManual:number,notFound:number,skipped:number,errors:number,error?:string};
 type ZXRecord={id:number,title:string,author?:string,year?:string|number,url:string,type:string};
 type ZXMatch={trackID:string,name:string,records:ZXRecord[]};
+type ZXConfidence='tags'|'filename'|'single'|'ambiguous';
+type ZXReview={id:string,confidence:ZXConfidence,sourceID?:number};
 const zxartDialog=el<HTMLDialogElement>('zxartDialog');
-let zxartIDs:string[]=[],zxartOffset=0,zxartTimer:number|undefined,zxartEpoch=0,zxartBusy=false,zxartState='idle',zxartLastChecked=-1;
+const zxLabels:Record<ZXConfidence,string>={tags:'Автор + название + формат',filename:'Имя файла + формат',single:'Единственный кандидат',ambiguous:'Неоднозначное совпадение'};
+let zxartIDs:string[]=[],zxartOffset=0,zxartTimer:number|undefined,zxartEpoch=0,zxartBusy=false,zxartState='idle',zxartLastChecked=-1,zxartReview:ZXReview[]=[],zxartSelected=new Set<string>(),zxartBulkStop=false,zxartBulkRunning=false,zxartMatchesEpoch=0;
 function zxartOpen(ids:string[]=[]){
  if(identity.role!=='admin')return;
- zxartIDs=[...new Set(ids)];zxartOffset=0;zxartLastChecked=-1;zxartEpoch++;el('zxartScope').textContent=ids.length?'Выбранные композиции: '+ids.length:'Вся библиотека';el('zxartMatches').replaceChildren();zxartDialog.showModal();void loadZXArt();
+ zxartIDs=[...new Set(ids)];zxartOffset=0;zxartLastChecked=-1;zxartEpoch++;zxartState='loading';zxartReview=[];zxartSelected.clear();select('zxartFilter').value='all';el('zxartBulkStatus').textContent='';el('zxartScope').textContent=ids.length?'Выбранные композиции: '+ids.length:'Вся библиотека';el('zxartMatches').replaceChildren();zxartDialog.showModal();syncZXButtons();void loadZXArt();
+}
+function zxFiltered(){const filter=select('zxartFilter').value;return zxartReview.filter(r=>filter==='all'||r.confidence===filter)}
+function syncZXButtons(){
+ const blocked=zxartBusy||['running','loading'].includes(zxartState);
+ btn('zxartApplyTrusted').disabled=blocked||!zxartReview.some(x=>x.confidence==='tags');
+ btn('zxartApplySelected').disabled=blocked||!zxartSelected.size;
+ btn('zxartSelectAll').disabled=blocked||!zxFiltered().some(x=>x.sourceID);
+ btn('zxartSelectNone').disabled=blocked||!zxartSelected.size;
+ btn('zxartBulkStop').hidden=!zxartBulkRunning;
+ select('zxartFilter').disabled=zxartBulkRunning;
+ select('zxartMode').disabled=zxartBulkRunning;
+ btn('zxartStart').disabled=blocked;btn('zxartResume').disabled=blocked||!['paused','failed'].includes(zxartState);
+ el('zxartSelectedCount').textContent='Выбрано: '+zxartSelected.size.toLocaleString('ru-RU');
+ el('zxartMatches').querySelectorAll<HTMLButtonElement|HTMLInputElement>('button,input').forEach(e=>e.disabled=blocked||e.dataset.ambiguous==='1');
+}
+async function loadZXReview(){
+ const epoch=zxartEpoch,items=await api<ZXReview[]>('admin/zxart/review');
+ if(epoch!==zxartEpoch||!zxartDialog.open)return;
+ const scope=new Set(zxartIDs);
+ zxartReview=items.filter(x=>!scope.size||scope.has(x.id));
+ const valid=new Set(zxartReview.filter(x=>x.sourceID).map(x=>x.id));for(const id of zxartSelected)if(!valid.has(id))zxartSelected.delete(id);
+ el('zxartConfidenceCounts').textContent=Object.entries(zxLabels).map(([k,label])=>label+': '+zxartReview.filter(x=>x.confidence===k).length).join(' · ');
+ await loadZXArtMatches();
 }
 async function loadZXArtMatches(){
- const epoch=zxartEpoch,offset=zxartOffset;
- const items=await api<ZXMatch[]>('admin/zxart/matches?offset='+offset);const byID=new Map(library.map(t=>[t.id,t]));
- if(epoch!==zxartEpoch||offset!==zxartOffset||!zxartDialog.open)return;
- el('zxartPage').textContent=items.length?(offset+1)+'–'+(offset+items.length):'Нет записей';btn('zxartPrev').disabled=offset===0;btn('zxartNext').disabled=items.length<50;
+ const epoch=zxartEpoch,request=++zxartMatchesEpoch,filtered=zxFiltered();
+ if(zxartOffset>=filtered.length)zxartOffset=Math.max(0,Math.floor((filtered.length-1)/50)*50);
+ const offset=zxartOffset,page=filtered.slice(offset,offset+50),map=new Map(page.map(x=>[x.id,x]));
+ const items=page.length?await api<ZXMatch[]>('admin/zxart/matches?ids='+encodeURIComponent(page.map(x=>x.id).join(','))):[];
+ if(epoch!==zxartEpoch||request!==zxartMatchesEpoch||!zxartDialog.open)return;
+ const byID=new Map(library.map(t=>[t.id,t]));
+ el('zxartPage').textContent=items.length?(offset+1)+'–'+(offset+items.length)+' из '+filtered.length:'Нет записей';btn('zxartPrev').disabled=offset===0;btn('zxartNext').disabled=offset+50>=filtered.length;
  el('zxartMatches').replaceChildren(...items.map(m=>{
-  const group=document.createElement('div');group.className='catalog-row';const info=document.createElement('div');info.className='info';const title=document.createElement('strong');title.textContent=m.name;info.append(title);const local=byID.get(m.trackID);if(local){const sub=document.createElement('small');sub.textContent=[local.path,local.author,local.title].filter(Boolean).join(' · ');info.append(sub)}
+  const summary=map.get(m.trackID)!,group=document.createElement('div');group.className='catalog-row';const info=document.createElement('div');info.className='info';
+  const heading=document.createElement('label'),check=document.createElement('input'),title=document.createElement('strong');check.type='checkbox';check.checked=zxartSelected.has(m.trackID);check.dataset.ambiguous=summary.sourceID?'0':'1';check.setAttribute('aria-label','Выбрать '+m.name);check.onchange=()=>{if(check.checked)zxartSelected.add(m.trackID);else zxartSelected.delete(m.trackID);syncZXButtons()};title.textContent=m.name+' · '+zxLabels[summary.confidence];heading.append(check,title);info.append(heading);
+  const local=byID.get(m.trackID);if(local){const sub=document.createElement('small');sub.textContent=[local.path,local.author,local.title].filter(Boolean).join(' · ');info.append(sub)}
   for(const candidate of m.records){
-   const line=document.createElement('div'),a=document.createElement('a');a.href=candidate.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=[candidate.author,candidate.title,candidate.year].filter(Boolean).join(' — ');
-   const approve=action('Подтвердить',async()=>{
+   const line=document.createElement('div'),a=document.createElement('a');a.href=candidate.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=[candidate.author,candidate.title,candidate.year].filter(Boolean).join(' — ')+(candidate.id===summary.sourceID?' · рекомендован':'');
+   const approve=action('Применить',async()=>{
     if(zxartState==='running'||zxartBusy)return;
-    const mode=select('zxartMode').value;if(!confirm('Применить метаданные ZX-Art к «'+m.name+'»?'+(mode==='force'?' Существующие поля будут заменены.':'')))return;
-    zxartBusy=true;try{await api('admin/zxart/approve','POST',JSON.stringify({id:m.trackID,sourceID:candidate.id,mode}));zxartLastChecked=-1;await loadZXArt();await fetchLibrary()}catch(e){el('zxartStatus').textContent=String(e)}finally{zxartBusy=false}
-   });approve.disabled=zxartState==='running';line.append(a,approve);info.append(line)
+    zxartBusy=true;syncZXButtons();try{await api('admin/zxart/approve','POST',JSON.stringify({id:m.trackID,sourceID:candidate.id,mode:select('zxartMode').value}));zxartSelected.delete(m.trackID);zxartLastChecked=-1;await loadZXArt()}catch(e){el('zxartStatus').textContent=String(e)}finally{zxartBusy=false;syncZXButtons()}
+   });line.append(a,approve);info.append(line)
   }
   group.append(info);return group
  }));
+ syncZXButtons();
+}
+async function zxApplyBulk(trusted:boolean){
+ if(zxartBusy||zxartState==='running')return;
+ const items=zxartReview.filter(x=>x.sourceID&&(trusted?x.confidence==='tags':zxartSelected.has(x.id))).map(x=>({id:x.id,sourceID:x.sourceID!}));if(!items.length)return;
+ const mode=select('zxartMode').value;
+ if(!confirm('Применить метаданные к '+items.length+' композициям?'+(mode==='force'?' Существующие поля, включая ручные, будут заменены.':'')+(!trusted?' Выбранные совпадения могут относиться к другой версии композиции.':'')))return;
+ zxartBusy=zxartBulkRunning=true;zxartBulkStop=false;syncZXButtons();const epoch=zxartEpoch,progress=el<HTMLProgressElement>('zxartBulkProgress');progress.hidden=false;progress.max=items.length;progress.value=0;
+ let applied=0,skipped=0,processed=0,error='';
+ try{for(let i=0;i<items.length&&!zxartBulkStop&&epoch===zxartEpoch;i+=128){
+  const batch=items.slice(i,i+128);const r=await api<{applied:number,skipped:number}>('admin/zxart/bulk','POST',JSON.stringify({mode,items:batch}));applied+=r.applied;skipped+=r.skipped;processed+=batch.length;progress.value=processed;
+  el('zxartBulkStatus').textContent='Обработано: '+processed+' / '+items.length+' · Применено: '+applied+' · Пропущено: '+skipped;
+ }}catch(e){error=String(e)}finally{
+  zxartBusy=zxartBulkRunning=false;
+  el('zxartBulkStatus').textContent=(error?'Ошибка: '+error+' · ':processed<items.length?'Остановлено · ':'Готово · ')+'Применено: '+applied+' · Пропущено: '+skipped+' · Осталось: '+(items.length-processed);
+  if(epoch===zxartEpoch&&zxartDialog.open){zxartLastChecked=-1;await loadZXArt();syncZXButtons()}
+ }
 }
 async function loadZXArt(){
  window.clearTimeout(zxartTimer);const epoch=zxartEpoch;
@@ -1031,9 +1078,9 @@ async function loadZXArt(){
   const phase=s.phase==='authors'?'Авторы: '+s.authorOffset+' / '+s.authorTotal:s.phase==='catalog'?'Каталог: '+s.musicOffset+' / '+s.catalogTotal:'Обработка библиотеки: '+s.checked+' / '+s.total;
   el('zxartStatus').textContent=(states[s.state]??s.state)+(s.state==='idle'?'':' · '+phase)+(s.error?' · '+s.error:'');
   const progress=el<HTMLProgressElement>('zxartProgress');progress.max=Math.max(1,s.phase==='authors'?s.authorTotal:s.phase==='catalog'?s.catalogTotal:s.total);progress.value=s.phase==='authors'?s.authorOffset:s.phase==='catalog'?s.musicOffset:s.phase==='matching'?s.checked:0;
-  el('zxartCounts').textContent='Подтверждено по файлу: '+s.matched+' · Ранее подтверждено вручную: '+s.approved+' · На проверку: '+s.pending+' · Не найдено: '+s.notFound+' · Пропущено: '+s.skipped+' · Ошибок: '+s.errors;
-  if(!running&&zxartLastChecked!==s.checked){zxartLastChecked=s.checked;await loadZXArtMatches();if(s.state!=='idle'&&(s.matched>0||s.approved>0))await fetchLibrary()}
-  if(running&&epoch===zxartEpoch&&zxartDialog.open)zxartTimer=window.setTimeout(()=>void loadZXArt(),1500)
+  el('zxartCounts').textContent='Подтверждено по файлу: '+s.matched+' · По тегам: '+s.reviewTagged+' · Массово: '+s.reviewBulk+' · Вручную: '+s.reviewManual+' · На проверку: '+s.pending+' · Не найдено: '+s.notFound+' · Пропущено: '+s.skipped+' · Ошибок: '+s.errors;
+  if(!running&&zxartLastChecked!==s.checked){zxartLastChecked=s.checked;await loadZXReview();if(s.state!=='idle'&&(s.matched>0||s.reviewTagged>0||s.reviewBulk>0||s.reviewManual>0))await fetchLibrary()}
+  syncZXButtons();if(running&&epoch===zxartEpoch&&zxartDialog.open)zxartTimer=window.setTimeout(()=>void loadZXArt(),1500)
  }catch(e){if(epoch===zxartEpoch)el('zxartStatus').textContent=String(e)}
 }
 async function controlZXArt(actionName:string){
@@ -1041,11 +1088,17 @@ async function controlZXArt(actionName:string){
  const mode=select('zxartMode').value;
  if(actionName==='start'&&['paused','failed'].includes(zxartState)&&!confirm('Начать новую задачу вместо продолжения предыдущей? Уже сохранённые метаданные останутся.'))return;
  if(actionName==='start'&&mode==='force'&&!confirm('Заменить существующие метаданные, включая введённые вручную, при подтверждённых совпадениях?'))return;
- zxartBusy=true;try{await api('admin/zxart','POST',JSON.stringify({action:actionName,mode,verify:input('zxartVerify').checked,refresh:input('zxartRefreshCatalog').checked,ids:actionName==='start'?zxartIDs:[]}));zxartLastChecked=-1;await loadZXArt()}catch(e){el('zxartStatus').textContent=String(e)}finally{zxartBusy=false}
+ zxartBusy=true;try{await api('admin/zxart','POST',JSON.stringify({action:actionName,mode,verify:input('zxartVerify').checked,refresh:input('zxartRefreshCatalog').checked,ids:actionName==='start'?zxartIDs:[]}));zxartLastChecked=-1;await loadZXArt()}catch(e){el('zxartStatus').textContent=String(e)}finally{zxartBusy=false;syncZXButtons()}
 }
 btn('zxartOpen').onclick=()=>zxartOpen();btn('metadataZXArt').onclick=()=>{metadataDialog.close();zxartOpen(metadataIDs)};
-btn('zxartClose').onclick=()=>zxartDialog.close();zxartDialog.onclose=()=>{zxartEpoch++;window.clearTimeout(zxartTimer)};
+btn('zxartClose').onclick=()=>zxartDialog.close();zxartDialog.onclose=()=>{zxartBulkStop=true;zxartEpoch++;window.clearTimeout(zxartTimer)};
 btn('zxartStart').onclick=()=>void controlZXArt('start');btn('zxartPause').onclick=()=>void controlZXArt('pause');btn('zxartResume').onclick=()=>void controlZXArt('resume');btn('zxartCancel').onclick=()=>void controlZXArt('cancel');btn('zxartRefresh').onclick=()=>void fetchLibrary();
+select('zxartFilter').onchange=()=>{zxartOffset=0;void loadZXArtMatches().catch(e=>el('zxartStatus').textContent=String(e))};
+btn('zxartSelectAll').onclick=()=>{for(const x of zxFiltered())if(x.sourceID)zxartSelected.add(x.id);void loadZXArtMatches().catch(e=>el('zxartStatus').textContent=String(e))};
+btn('zxartSelectNone').onclick=()=>{zxartSelected.clear();void loadZXArtMatches().catch(e=>el('zxartStatus').textContent=String(e))};
+btn('zxartApplyTrusted').onclick=()=>void zxApplyBulk(true);
+btn('zxartApplySelected').onclick=()=>void zxApplyBulk(false);
+btn('zxartBulkStop').onclick=()=>{zxartBulkStop=true};
 btn('zxartPrev').onclick=()=>{zxartOffset=Math.max(0,zxartOffset-50);void loadZXArtMatches().catch(e=>el('zxartStatus').textContent=String(e))};btn('zxartNext').onclick=()=>{zxartOffset+=50;void loadZXArtMatches().catch(e=>el('zxartStatus').textContent=String(e))};
 type DuplicateGroup={label:string;ids:string[];size?:number};
 type DuplicateReport={state:'idle'|'running'|'done'|'cancelled';started?:string;total:number;candidates:number;checked:number;skipped:number;exact?:DuplicateGroup[];possible?:DuplicateGroup[]};
