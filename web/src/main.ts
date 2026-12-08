@@ -352,17 +352,17 @@ btn('favorites').onclick=()=>showLibrary('likes');btn('recent').onclick=()=>show
 function updateMini(){const playing=active&&!paused;for(const id of ['play','miniPlay']){const b=btn(id);const symbol=playing?'Ⅱ':'▶';if(b.textContent!==symbol)b.textContent=symbol;b.title=playing?'Пауза':'Воспроизвести';b.setAttribute('aria-label',b.title);b.classList.toggle('playing',playing);b.disabled=!queue.length||!!stationRestore}btn('miniNext').disabled=!queue.length||!!stationRestore}
 btn('miniPlay').onclick=togglePlay;btn('miniNext').onclick=()=>btn('next').click();
 const win=el('playerWindow'),mobile=matchMedia('(max-width:760px)');
-let opener:HTMLElement|null=null,drag:{x:number,y:number,left:number,top:number}|undefined;
+let opener:HTMLElement|null=null,drag:{x:number,y:number,left:number,top:number,pointer:number,side?:string}|undefined;
 function clampWindow(){if(win.hidden||mobile.matches){positionChip();positionVisual();return}const b=win.getBoundingClientRect();win.style.left=Math.max(0,Math.min(innerWidth-b.width,b.left))+'px';win.style.top=Math.max(0,Math.min(innerHeight-b.height,b.top))+'px';win.style.right='auto';win.style.bottom='auto';positionChip();positionVisual()}
 function syncWindow(){const full=!win.hidden&&mobile.matches;document.body.classList.toggle('player-mobile',full);el('service').inert=full||document.body.classList.contains('visual-overlay');if(full){win.setAttribute('role','dialog');win.setAttribute('aria-modal','true')}else{win.removeAttribute('role');win.removeAttribute('aria-modal');clampWindow()}}
 function showPlayer(open:boolean){if(open){if(!win.hidden)return;void refreshAndFollowDefault();opener=document.activeElement as HTMLElement;win.hidden=false;win.scrollTop=0;el('playerTop').scrollTop=0;el('playerBottom').scrollTop=0;updatePlayerViewport();try{const p=JSON.parse(localStorage.getItem('runeamp-window')??'null');if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)){win.style.left=p.x+'px';win.style.top=p.y+'px';win.style.right='auto';win.style.bottom='auto'}}catch{}syncWindow();requestAnimationFrame(()=>{fitQueue();queueRows.refresh()});btn(win.classList.contains('imported-skin')?'wszMin':'minimize').focus({preventScroll:true})}else{if(visDialog.open)visDialog.close();win.hidden=true;syncWindow();(opener?.isConnected?opener:btn('miniOpen')).focus({preventScroll:true})}}
 btn('openPlayer').onclick=()=>showPlayer(win.hidden);btn('miniOpen').onclick=()=>showPlayer(true);btn('minimize').onclick=()=>showPlayer(false);btn('adminPlayer').onclick=()=>openEditor(undefined,queue.filter(t=>!t.file).map(t=>t.id));
 function updatePlayerViewport(){const vv=window.visualViewport;win.style.setProperty('--player-viewport-height',Math.floor(vv?.height??innerHeight)+'px');win.style.setProperty('--player-viewport-top',Math.max(0,vv?.offsetTop??0)+'px');if(mobile.matches)win.scrollTop=0}
 mobile.addEventListener('change',()=>{updatePlayerViewport();syncWindow();fitQueue()});window.addEventListener('resize',()=>{updatePlayerViewport();clampWindow()});window.visualViewport?.addEventListener('resize',updatePlayerViewport);window.visualViewport?.addEventListener('scroll',updatePlayerViewport);updatePlayerViewport();
-function bindDrag(handle:HTMLElement){handle.onpointerdown=e=>{if(mobile.matches||e.button!==0||(e.target as HTMLElement).closest('button,input'))return;const b=win.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,left:b.left,top:b.top};handle.setPointerCapture(e.pointerId)};
-handle.onpointermove=e=>{if(!drag)return;win.style.left=drag.left+e.clientX-drag.x+'px';win.style.top=drag.top+e.clientY-drag.y+'px';win.style.right='auto';win.style.bottom='auto';clampWindow()};
-const end=()=>{if(!drag)return;drag=undefined;const b=win.getBoundingClientRect();try{localStorage.setItem('runeamp-window',JSON.stringify({x:b.left,y:b.top}))}catch{}};handle.onpointerup=end;handle.onpointercancel=end}
-bindDrag(el('dragHandle'));bindDrag(el('wszDrag'));
+function bindDrag(handle:HTMLElement){handle.onpointerdown=e=>{if(mobile.matches||drag||e.button!==0||(e.target as HTMLElement).closest('button,input,select'))return;const b=win.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,left:b.left,top:b.top,pointer:e.pointerId,side:el('chipPanel').hidden?undefined:el('chipPanel').dataset.side};handle.setPointerCapture(e.pointerId);e.preventDefault()};
+handle.onpointermove=e=>{if(!drag||drag.pointer!==e.pointerId)return;win.style.left=drag.left+e.clientX-drag.x+'px';win.style.top=drag.top+e.clientY-drag.y+'px';win.style.right='auto';win.style.bottom='auto';clampWindow()};
+const end=(e:PointerEvent)=>{if(!drag||drag.pointer!==e.pointerId)return;drag=undefined;const b=win.getBoundingClientRect();try{localStorage.setItem('runeamp-window',JSON.stringify({x:b.left,y:b.top}))}catch{}};handle.onpointerup=end;handle.onpointercancel=end;handle.onlostpointercapture=end}
+bindDrag(el('dragHandle'));bindDrag(el('wszDrag'));bindDrag(el('chipDrag'));
 win.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();if(!el('chipPanel').hidden)setChipOpen(false,true);else showPlayer(false)}if(e.key==='Tab'&&mobile.matches&&!document.body.classList.contains('visual-docked-mobile')){const nodes=Array.from(win.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(n=>!n.hasAttribute('disabled')&&n.getClientRects().length>0);if(!nodes.length)return;if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes.at(-1)?.focus()}else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0].focus()}}});
 const auth=el<HTMLDialogElement>('authDialog');function openAuth(){el('authError').textContent='';input('loginPassword').value='';if(!auth.open)auth.showModal()}
 function applyRole(){
@@ -818,14 +818,25 @@ let renderedChipCount=0,renderedChipKind='',chipWanted=false;
 function positionChip(){
  const panel=el('chipPanel');
  if(win.hidden||panel.hidden||mobile.matches)return;
- let b=win.getBoundingClientRect();const width=panel.offsetWidth+6;
- const side=chipSide(b.left,b.right,innerWidth,width);
+ let b=win.getBoundingClientRect();
+ const desired=244+Math.max(0,renderedChipCount-1)*232;
+ const available=innerWidth-b.width-12;
  const docked=visDialog.open&&!visDialog.classList.contains('overlay')&&!visDialog.classList.contains('expanded')&&!document.fullscreenElement;
- const reserve=docked&&innerWidth-b.width>=width+190?190:0;
+ const reserve=docked&&available>=desired+190?190:0;
+ // Fit the drawer in the available horizontal space. Its chip grid can
+ // scroll sideways if the viewport cannot show all full-width columns.
+ // If a resized player occupies nearly the entire desktop, keep the
+ // inspector reachable as an overlay within the player.
+ if(available<170){
+  panel.dataset.side='inside';panel.style.setProperty('--chip-width',Math.min(desired,b.width-12)+'px');
+  panel.style.setProperty('--chip-max-height',Math.max(100,innerHeight-b.top-8)+'px');return;
+ }
+ panel.style.setProperty('--chip-width',Math.min(desired,available-reserve)+'px');
+ const width=panel.offsetWidth+6;
+ const side=drag?.side==="left"||drag?.side==="right"?drag.side:chipSide(b.left,b.right,innerWidth,width);
  const min=side==='right'?reserve:width,max=innerWidth-b.width-(side==='right'?width:reserve);
  const left=Math.max(0,Math.min(innerWidth-b.width,Math.max(min,Math.min(max,b.left))));
  if(Math.abs(left-b.left)>1){win.style.left=left+'px';win.style.right='auto';b=win.getBoundingClientRect()}
-
  panel.dataset.side=side;
  panel.style.setProperty('--chip-max-height',Math.max(100,innerHeight-b.top-4)+'px');
 }
@@ -856,7 +867,8 @@ function chipPlayer(){return ay instanceof PT3Music?ay:ay instanceof TrackerMusi
 function chipHex(n:number){return (n??0).toString(16).toUpperCase().padStart(2,'0')}
 function chipText(id:string,value:string){const node=el(id);if(node.textContent!==value)node.textContent=value}
 function buildChipInspector(count:number,isSID:boolean){
- el('chipChannels').replaceChildren(...Array.from({length:count},(_,c)=>{
+ const grid=el('chipChannels');grid.style.setProperty('--chip-count',String(count));grid.dataset.kind=isSID?'sid':'ay';grid.scrollLeft=0;
+ grid.replaceChildren(...Array.from({length:count},(_,c)=>{
   const group=document.createElement('fieldset'),legend=document.createElement('legend'),channels=document.createElement('div');
   legend.textContent=(isSID?'SID':'Чип')+' '+(c+1);channels.className='chip-channels';group.append(legend,channels);
   for(let i=0;i<3;i++){
@@ -911,7 +923,7 @@ function syncChipPanel(){
  }
  const kind=isSID?'sid':'ay';
  if(count!==renderedChipCount||kind!==renderedChipKind){
-  renderedChipCount=count;renderedChipKind=kind;buildChipInspector(count,isSID);
+  renderedChipCount=count;renderedChipKind=kind;buildChipInspector(count,isSID);positionChip();
   el('chipModelRow').hidden=el('chipLayoutRow').hidden=isSID;
   el('chipInspectorNote').textContent=isSID?'SID: выходы голосов до аналогового фильтра и микшера. Частота номинальная; показаны записываемые регистры 00–18.':'Осциллограммы: выходы каналов до стереомикса и фильтров. T — тон, N — шум, ENV — огибающая.';
  }
