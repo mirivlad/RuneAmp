@@ -89,7 +89,7 @@ int rr_init(int len,int sr,int fmt){
   tickHz=dump.hz;clock=dump.clock;ym=dump.ym;ay_resetay(&song,0);
  }
  if(!ayumi_configure(&chip,ym,clock,sr))return 0;
- native_model=ym;rr_chip_control(0,0,0);
+ native_model=ym;rr_chip_control(0,0,0);chip_inspect_init(clock);
  rate=sr;remaining=0;format=fmt;elapsed=0;return 1;
 }
 int rr_render(int n){
@@ -125,11 +125,11 @@ int rr_render(int n){
   else for(unsigned reg=0;reg<14;++reg)song.regs[reg]=dump.frames[dump.interleaved?reg*dump.count+frameIndex:frameIndex*dump.stride+reg];
   ++frameIndex;break;
  }if(song.ended||++elapsed>(int)tickHz*60*30){song.ended=true;return i;}
-   uint8_t *r=song.regs;
+   uint8_t *r=song.regs;chip_latch(r);
    for(int j=0;j<3;j++){ayumi_set_tone(&chip,j,((r[j*2+1]&15)<<8)|r[j*2]);ayumi_set_mixer(&chip,j,(r[7]>>j)&1,(r[7]>>(j+3))&1,(r[8+j]>>4)&1);ayumi_set_volume(&chip,j,r[8+j]&15);}
    ayumi_set_noise(&chip,r[6]&31);ayumi_set_envelope(&chip,(r[12]<<8)|r[11]);if(r[13]!=255)ayumi_set_envelope_shape(&chip,r[13]&15);remaining+=rate;
   }
-  remaining-=tickHz;if(format==11&&dump.version!=3)ymSample(chip);ayumi_process(&chip);ayumi_remove_dc(&chip);output[i*2]=(float)(chip.left*.38);output[i*2+1]=(float)(chip.right*.38);
+  remaining-=tickHz;if(format==11&&dump.version!=3)ymSample(chip);ayumi_process(&chip);chip_tap(i);ayumi_remove_dc(&chip);output[i*2]=(float)(chip.left*.38);output[i*2+1]=(float)(chip.right*.38);
  }
  return n;
 }

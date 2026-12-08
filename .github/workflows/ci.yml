@@ -40,6 +40,7 @@ jobs:
       - run: npm run build
         working-directory: web
       - run: node web/tests/sid-csp-parity.cjs
+      - run: node web/tests/chip-inspector.cjs
       - name: Install browser regression test dependencies
         run: |
           npm install --prefix "$RUNNER_TEMP/runeamp-browser" --no-audit --no-fund playwright@1.62.1

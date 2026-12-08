@@ -1,12 +1,12 @@
 import {cp,mkdir,readFile,writeFile} from 'node:fs/promises';
-import {sidCSP} from './sid-csp.mjs';
+import {sidInspectorPlayer} from './sid-inspector-player.mjs';
 const source=new URL('../node_modules/libsidplayfp-wasm/dist/',import.meta.url);
-const dest=new URL('../public/audio/sid-v2/',import.meta.url);
+const build=new URL('../vendor/sid-inspector/',import.meta.url);
+const dest=new URL('../public/audio/sid-v3/',import.meta.url);
 await mkdir(dest,{recursive:true});
-for(const f of ['index.js','player.js','songlengths.js','upstream-versions.js','libsidplayfp.js','libsidplayfp.wasm','LICENSE','THIRD-PARTY-NOTICES.md','MODIFICATIONS.md','UPSTREAM.json','complete-source.tar.gz']){
- await cp(new URL(f,source),new URL(f,dest));
-}
-
-const glue=new URL('libsidplayfp.js',dest);
-await writeFile(glue,sidCSP(await readFile(glue,'utf8')));
-await cp(new URL('./sid-csp.mjs',import.meta.url),new URL('runeamp-sid-csp.mjs',dest));
+for(const f of ['index.js','player.js','songlengths.js','upstream-versions.js','LICENSE','THIRD-PARTY-NOTICES.md','MODIFICATIONS.md','UPSTREAM.json','complete-source.tar.gz'])await cp(new URL(f,source),new URL(f,dest));
+for(const f of ['libsidplayfp.js','libsidplayfp.wasm','inspect-patch.py','compile-inspector.sh','build-inspector.sh','inspector.Dockerfile','README.md'])await cp(new URL(f,build),new URL(f,dest));
+const player=new URL('player.js',dest);
+await writeFile(player,sidInspectorPlayer(await readFile(player,'utf8')));
+await cp(new URL('./sid-inspector-player.mjs',import.meta.url),new URL('sid-inspector-player.mjs',dest));
+await writeFile(new URL('RUNEAMP-MODIFICATIONS.md',dest),'RuneAmp 0.13: native voice-mixing mute and pre-filter scope in reSIDfp, compiled from the pinned complete-source.tar.gz with inspect-patch.py and compile-inspector.sh. Emscripten 3.1.74, DYNAMIC_EXECUTION=0. See README.md and source scripts. GPL-2.0-or-later.\n');

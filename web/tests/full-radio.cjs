@@ -52,7 +52,7 @@ try{
  await p.locator('#openPlayer').click();assert.equal(await p.locator('#repeat').inputValue(),'off');assert.equal(await p.locator('#shuffle').isChecked(),false);assert.equal(await p.locator('#shuffleProfile').inputValue(),'discovery');
  await change('#repeat','all');await p.locator('#next').click();await p.waitForFunction(last=>document.querySelector('#now').textContent!==last,last);await p.waitForFunction(()=>document.querySelector('#status').textContent==='Воспроизведение');await p.evaluate(()=>document.querySelector('#audio').pause());
  const repeated=await selected();await change('#repeat','one');await p.evaluate(()=>document.querySelector('#audio').dispatchEvent(new Event('ended')));await p.waitForFunction(()=>document.querySelector('#status').textContent==='Воспроизведение');assert.equal(await selected(),repeated);
- await p.locator('#miniStationExit').click();assert(await p.locator('#activeStationBar').isHidden());await waitCount(p,count);
+ assert(await p.locator('#playerStationExit').isVisible());const beforeExit=await selected();await p.locator('#playerStationExit').click();assert.equal(await selected(),beforeExit);assert(await p.locator('#playerStationExit').isHidden());assert(await p.locator('#activeStationBar').isHidden());await waitCount(p,count);
  assert.deepEqual(errors,[]);await p.close();
  // Large queue without rendering thousands of DOM rows or serializing the catalog.
  useLarge=true;const q=await browser.newPage();q.on('pageerror',e=>errors.push(String(e)));await q.goto(url+'/radio');await q.locator('#customStations button').click();await waitCount(q,large.length);

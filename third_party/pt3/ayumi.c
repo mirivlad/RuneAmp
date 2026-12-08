@@ -137,6 +137,7 @@ static void update_mixer(struct ayumi* ay) {
     out = (update_tone(ay, i) | ay->channels[i].t_off) & (noise | ay->channels[i].n_off);
     out *= ay->channels[i].e_on ? envelope : ay->channels[i].volume * 2 + 1;
     double level = ay->channels[i].pcm_active ? ay->channels[i].pcm_level : ay->dac_table[out];
+    ay->channels[i].scope_level = ay->channels[i].muted ? 0 : level;
     if (ay->channels[i].muted) continue;
     ay->left += level * ay->channels[i].pan_left;
     ay->right += level * ay->channels[i].pan_right;

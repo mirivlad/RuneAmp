@@ -1,3 +1,4 @@
+import {ayVoice,sidVoice,sidMuted,type ChipSnapshot} from './chip-inspector.ts';
 import {auditSelection,auditTrack} from './library-audit.ts';
 import {sidHeader,maxSIDSize} from './sid-format.ts';
 import {TrackerMusic,trackerFormats,maxTrackerSize} from './tracker.ts';
@@ -53,21 +54,21 @@ const select=(id:string)=>el<HTMLSelectElement>(id);
 const audio=el<HTMLAudioElement>('audio');
 let library:Track[]=[],queue:Track[]=[],saved:Playlist[]=[],current=-1,selected=-1,bag:number[]=[],history:number[]=[],generation=0,failed=new Set<number>();
 let ay:PT3Music|TrackerMusic|undefined,ayContext:AudioContext|undefined,nativeContext:AudioContext|undefined,nativeAnalyser:AnalyserNode|undefined,nativeEffects:AudioEffects|undefined,objectURL='',fallback=false,active=false,paused=false;
-let chipSettings=defaultChipSettings();
+let chipSettings=defaultChipSettings(),sidMuteSettings=sidMuted([]);
 let volume=.65,shuffle=false,repeat='all',eq=flat(),shuffleProfile:ShuffleProfile='random';
 function message(s:string){el('message').textContent=s;if(!s.startsWith('В библиотеке:')&&!s.startsWith('Показаны первые'))el('playerNotice').textContent=s}
 function status(s:string){el('status').textContent=s}
 const fmt=(s:number)=>Number.isFinite(s)?Math.floor(s/60).toString().padStart(2,'0')+':'+Math.floor(s%60).toString().padStart(2,'0'):'--:--';
 async function api<T>(path:string,method='GET',body?:BodyInit){const headers:Record<string,string>={};if(method!=='GET')headers['X-RuneAmp-Request']='1';if(typeof body==='string')headers['Content-Type']='application/json';const r=await fetch('/api/'+path,{method,body,headers});if(!r.ok){if((r.status===401||r.status===403)&&identity.role!=='guest'&&!authBusy&&path!=='me')void initIdentity();const x=await r.json().catch(()=>({error:'HTTP '+r.status}));throw Error(x.error??'HTTP '+r.status)}return await r.json() as T}
-function pref(){if(sharedToken)return;try{localStorage.setItem('runeamp-pref',JSON.stringify({volume,shuffle,repeat,eq,shuffleProfile,chipSettings}))}catch{}}
-function settings(){try{const p=JSON.parse(localStorage.getItem('runeamp-pref')??'{}');if(Number.isFinite(p.volume))volume=Math.max(0,Math.min(1,p.volume));eq=sanitizeEQ(p.eq);chipSettings=normalizeChipSettings(p.chipSettings);shuffle=!!p.shuffle;shuffleProfile=normalizeShuffleProfile(p.shuffleProfile);if(['off','all','one'].includes(p.repeat))repeat=p.repeat}catch{}input('volume').value=String(volume*100);input('shuffle').checked=shuffle;select('repeat').value=repeat;select('shuffleProfile').value=shuffleProfile}
+function pref(){if(sharedToken)return;try{localStorage.setItem('runeamp-pref',JSON.stringify({volume,shuffle,repeat,eq,shuffleProfile,chipSettings,sidMuteSettings}))}catch{}}
+function settings(){try{const p=JSON.parse(localStorage.getItem('runeamp-pref')??'{}');if(Number.isFinite(p.volume))volume=Math.max(0,Math.min(1,p.volume));eq=sanitizeEQ(p.eq);chipSettings=normalizeChipSettings(p.chipSettings);sidMuteSettings=sidMuted(p.sidMuteSettings);shuffle=!!p.shuffle;shuffleProfile=normalizeShuffleProfile(p.shuffleProfile);if(['off','all','one'].includes(p.repeat))repeat=p.repeat}catch{}input('volume').value=String(volume*100);input('shuffle').checked=shuffle;select('repeat').value=repeat;select('shuffleProfile').value=shuffleProfile}
 function changeVolume(){if(nativeEffects)nativeEffects.update(eq,volume);else audio.volume=volume;ay?.setEffects(eq)}
 async function activate(){if(!nativeContext){nativeContext=new AudioContext();const source=nativeContext.createMediaElementSource(audio);nativeEffects=new AudioEffects(nativeContext);nativeAnalyser=nativeEffects.analyser;source.connect(nativeEffects.input);audio.volume=1;nativeEffects.update(eq,volume,true)}await resumeAudio(nativeContext)}
 let stationSeekAbort:AbortController|undefined;
 function stationSeekSignal(){stationSeekAbort?.abort();stationSeekAbort=new AbortController();return stationSeekAbort.signal}
 function stopPlayback(keepChip=false){stationSeekAbort?.abort();recordListening(false);generation++;ay?.dispose();ay=undefined;if(!keepChip)chipWanted=false;syncChipPanel();audio.pause();audio.removeAttribute('src');audio.load();if(objectURL){URL.revokeObjectURL(objectURL);objectURL=''}active=false;paused=false;fallback=false;status('Остановлено')}
 function updateNow(){const t=queue[current];paintStationProgress();syncSubsong(t);el('now').textContent=t?.name??'Выберите композицию';el('format').textContent=t?(t.format==='ts'?'TurboSound · 6ch':t.format.toUpperCase())+' / '+(t.mode==='ay'?'AY/YM':t.mode==='module'?'TRACKER':t.mode==='gme'?'CHIP':t.mode==='sid'?'C64 SID':'AUDIO'):'READY';el('queuecount').textContent=queue.length+' треков';btn('playerShare').disabled=btn('miniShare').disabled=!t||!!t.file||t.source==='local';btn('stop').disabled=!active;btn('play').disabled=!queue.length||!!stationRestore;btn('prev').disabled=!queue.length||!!stationRestore;btn('next').disabled=!queue.length||!!stationRestore;el('miniNow').textContent=t?.name??'Музыка не выбрана';updateLike();updateMini()}
-async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(stationRestore)return;if(stationPending)stationPending=false;const old=current,tgt=queue[i];const offset=stationOffset?.id===tgt.id?stationOffset.seconds:0;stationOffset=undefined;stopPlayback(tgt.mode==='ay');if(remember&&old>=0&&old!==i)history.push(old);current=i;selected=i;activeSmart?.cycle.mark(i);listeningStarted=true;const bagIndex=bag.indexOf(i);if(bagIndex>=0){bag[bagIndex]=bag[bag.length-1];bag.pop()}const g=generation,t=queue[i];active=true;noteRecent(t);status('Загрузка…');renderQueue();if(activeSmart&&!win.hidden)queueRows.scrollTo(i,true);updateNow();try{
+async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(stationRestore)return;if(stationPending)stationPending=false;const old=current,tgt=queue[i];const offset=stationOffset?.id===tgt.id?stationOffset.seconds:0;stationOffset=undefined;stopPlayback(tgt.mode==='ay'||tgt.mode==='sid');if(remember&&old>=0&&old!==i)history.push(old);current=i;selected=i;activeSmart?.cycle.mark(i);listeningStarted=true;const bagIndex=bag.indexOf(i);if(bagIndex>=0){bag[bagIndex]=bag[bag.length-1];bag.pop()}const g=generation,t=queue[i];active=true;noteRecent(t);status('Загрузка…');renderQueue();if(activeSmart&&!win.hidden)queueRows.scrollTo(i,true);updateNow();try{
  if(t.mode==='ay'||t.mode==='sid'||(t.mode==='module'&&t.size<=maxTrackerSize)){
  ayContext??=new AudioContext();try{await resumeAudio(ayContext)}catch(e){if(g===generation){stopPlayback();message(String(e instanceof Error?e.message:e));status(sharedToken?'Нажмите Play для воспроизведения':'Звук недоступен');updateNow()}return}
  if(g!==generation)return;
@@ -77,7 +78,7 @@ async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(
  const complete=()=>{if(g===generation){recordListening(true);failed.clear();advance(true)}};
  const notice=(s:string)=>{if(g===generation&&!paused)status(s)};
  const fail=(reason:string)=>{if(g===generation)onFailure((t.mode==='module'?'libopenmpt':t.mode==='sid'?'SID':'AY')+': '+reason)};
- if(t.mode==='module'||t.mode==='sid'){const player=new TrackerMusic(ayContext,notice,complete,fail,t.mode==='sid'?{song:t.song??t.defaultSong??1,limit:t.sidSeconds}:undefined);ay=player;player.setEffects(eq);await player.load(f,offset)}
+ if(t.mode==='module'||t.mode==='sid'){const player=new TrackerMusic(ayContext,notice,complete,fail,t.mode==='sid'?{song:t.song??t.defaultSong??1,limit:t.sidSeconds}:undefined);ay=player;player.setEffects(eq);if(t.mode==='sid')player.setSIDMuted(sidMuteSettings);await player.load(f,offset)}
  else{const player=new PT3Music(ayContext,notice,complete,fail);ay=player;player.setEffects(eq);player.setChipSettings(chipSettings);await player.load(f)}
  if(g===generation&&paused)ay?.setPaused(true)
  }
@@ -813,7 +814,7 @@ btn('eqNativePresets').onclick=btn('eqSkinPresets').onclick=()=>{el('eqPresetToo
 for(const id of ['balance','wszBalance']){input(id).oninput=()=>{eq.balance=Number(input(id).value)/100;eqChange()};input(id).ondblclick=()=>{eq.balance=0;eqChange()}}
 btn('queueActionsToggle').onclick=()=>{if(el('playlistBody').hidden)el('playlistBody').hidden=false;el('playlistActions').hidden=!el('playlistActions').hidden;el('playerSettings').hidden=true;el('wszActionMenu').hidden=true;fitQueue();clampWindow()};
 // CHIP is an attached drawer; never move the queue or resize the player on desktop.
-let renderedChipCount=0,chipWanted=false;
+let renderedChipCount=0,renderedChipKind='',chipWanted=false;
 function positionChip(){
  const panel=el('chipPanel');
  if(win.hidden||panel.hidden||mobile.matches)return;
@@ -851,46 +852,91 @@ select('subsongSelect').onchange=()=>{
  if(i>=0){void playAt(i);return}
  stopPlayback();queue[current]=next;failed.clear();bag=[];history=[];renderQueue();updateNow();void playAt(current,false);
 };
+function chipPlayer(){return ay instanceof PT3Music?ay:ay instanceof TrackerMusic&&queue[current]?.mode==='sid'?ay:undefined}
+function chipHex(n:number){return (n??0).toString(16).toUpperCase().padStart(2,'0')}
+function chipText(id:string,value:string){const node=el(id);if(node.textContent!==value)node.textContent=value}
+function buildChipInspector(count:number,isSID:boolean){
+ el('chipChannels').replaceChildren(...Array.from({length:count},(_,c)=>{
+  const group=document.createElement('fieldset'),legend=document.createElement('legend'),channels=document.createElement('div');
+  legend.textContent=(isSID?'SID':'Чип')+' '+(c+1);channels.className='chip-channels';group.append(legend,channels);
+  for(let i=0;i<3;i++){
+   const index=c*3+i,b=document.createElement('button');b.id='chipMute'+index;b.type='button';
+   b.onclick=()=>{if(isSID){sidMuteSettings[index]=!sidMuteSettings[index];changeSID()}else{chipSettings.muted[index]=!chipSettings.muted[index];changeChip()}};
+   channels.append(b);
+  }
+  const voices=document.createElement('div');voices.className='chip-voices';
+  for(let i=0;i<3;i++){
+   const index=c*3+i,voice=document.createElement('div'),label=document.createElement('small');voice.className='chip-voice';label.id='chipVoice'+index;label.textContent='—';voice.append(label);
+   {const canvas=document.createElement('canvas');canvas.id='chipScope'+index;canvas.width=240;canvas.height=44;canvas.setAttribute('aria-label','Осциллограмма канала '+(index+1));voice.append(canvas)}
+   voices.append(voice);
+  }
+  const meta=document.createElement('small');meta.id='chipMeta'+c;meta.className='chip-meta';
+  const details=document.createElement('details'),summary=document.createElement('summary'),regs=document.createElement('div');summary.textContent=isSID?'Записи регистров (HEX)':'Регистры (HEX)';regs.className='chip-registers';
+  for(let i=0;i<(isSID?25:14);i++){const cell=document.createElement('span'),addr=document.createElement('small'),value=document.createElement('b');addr.textContent=chipHex(i);value.id='chipReg'+c+'-'+i;value.textContent='--';cell.append(addr,value);regs.append(cell)}
+  details.open=true;details.append(summary,regs);group.append(voices,meta,details);return group;
+ }));
+}
+function paintChipScope(canvas:HTMLCanvasElement,samples:Float32Array|undefined,channel:number){
+ const ctx=canvas.getContext('2d');if(!ctx)return;
+ const w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
+ ctx.strokeStyle='#80808055';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,h/2);ctx.lineTo(w,h/2);ctx.stroke();
+ if(!samples||samples.length<6)return;
+ const n=samples.length/3,scale=h*.43;
+ ctx.strokeStyle=['#7dd9a3','#e7c56e','#87b8f1'][channel];ctx.beginPath();
+ for(let i=0;i<n;i++){const x=i*w/(n-1),y=h/2-Math.max(-1,Math.min(1,samples[i*3+channel]))*scale;if(!i)ctx.moveTo(x,y);else ctx.lineTo(x,y)}ctx.stroke();
+}
+function renderChipSnapshot(c:number,s:ChipSnapshot){
+ const r=s.registers;
+ for(let i=0;i<r.length;i++)chipText('chipReg'+c+'-'+i,chipHex(r[i]));
+ if(s.kind==='ay'){
+  for(let i=0;i<3;i++){
+   const v=ayVoice(r,s.clock,i),index=c*3+i;
+   chipText('chipVoice'+index,'ABC'[i]+' · '+v.frequency.toFixed(1)+' Hz · '+(v.envelope?'ENV '+s.envelope:'VOL '+v.volume)+' · '+(s.pcmMask!&(1<<i)?'PCM':(v.tone?'T ':'')+(v.noise?'N':'')||'—'));
+   paintChipScope(el<HTMLCanvasElement>('chipScope'+index),s.scope,i);
+  }
+  chipText('chipMeta'+c,'Шум: '+(r[6]&31)+' · ENV '+((r[12]<<8)|r[11])+' / '+chipHex(r[13])+' · '+(s.clock/1000000).toFixed(3)+' MHz');
+ }else{
+  for(let i=0;i<3;i++){const v=sidVoice(r,s.clock,i);chipText('chipVoice'+(c*3+i),'V'+(i+1)+' · ≈'+v.frequency.toFixed(1)+' Hz · '+v.wave+' · '+(v.gate?'GATE ':'')+(v.sync?'SYNC ':'')+(v.ring?'RING ':'')+(v.test?'TEST ':'')+'ADSR '+[v.attack,v.decay,v.sustain,v.release].map(n=>n.toString(16).toUpperCase()).join('/')+' · PW '+v.pulse);paintChipScope(el<HTMLCanvasElement>('chipScope'+(c*3+i)),s.scope,i)}
+  chipText('chipMeta'+c,'VOL '+(r[24]&15)+' · FC '+((r[22]<<3)|(r[21]&7))+' · RES '+(r[23]>>4)+' · '+(s.model??'SID'));
+ }
+}
 function syncChipPanel(){
- const player=ay instanceof PT3Music?ay:undefined;
+ const player=chipPlayer(),isSID=player instanceof TrackerMusic;
  const count=player?.chipCount??0,toggle=btn('chipToggle'),panel=el('chipPanel');
  toggle.hidden=!count;
  if(!count){
+  player?.setChipInspect(false);
   if(!panel.hidden)setChipOpen(false,false,false);
-  renderedChipCount=0;
-  return;
+  renderedChipCount=0;renderedChipKind='';return;
  }
- if(count!==renderedChipCount){
-  renderedChipCount=count;
-  el('chipChannels').replaceChildren(...Array.from({length:count},(_,c)=>{
-   const group=document.createElement('fieldset'),legend=document.createElement('legend'),channels=document.createElement('div');
-   legend.textContent=count===2?'Чип '+(c+1):'Каналы';channels.className='chip-channels';group.append(legend,channels);
-   for(let i=0;i<3;i++){
-    const index=c*3+i,b=document.createElement('button');b.id='chipMute'+index;b.type='button';
-    b.onclick=()=>{chipSettings.muted[index]=!chipSettings.muted[index];changeChip()};
-    channels.append(b);
-   }return group;
-  }));
+ const kind=isSID?'sid':'ay';
+ if(count!==renderedChipCount||kind!==renderedChipKind){
+  renderedChipCount=count;renderedChipKind=kind;buildChipInspector(count,isSID);
+  el('chipModelRow').hidden=el('chipLayoutRow').hidden=isSID;
+  el('chipInspectorNote').textContent=isSID?'SID: выходы голосов до аналогового фильтра и микшера. Частота номинальная; показаны записываемые регистры 00–18.':'Осциллограммы: выходы каналов до стереомикса и фильтров. T — тон, N — шум, ENV — огибающая.';
  }
  if(panel.hidden&&chipWanted)setChipOpen(true,false,false);
- if(panel.hidden)return;
+ player?.setChipInspect(!panel.hidden&&!win.hidden&&!document.hidden);
+ if(panel.hidden||win.hidden||document.hidden)return;
  select('chipModel').value=chipSettings.model;select('chipLayout').value=chipSettings.layout;
  const models=player?.chipModels??[];
- const label=(chipSettings.model==='auto'?models.map(n=>n?'YM2149':'AY-3-8910').join(' + '):chipSettings.model==='ym'?'YM2149':'AY-3-8910');
- const info=(count===2?'TurboSound · 6 каналов · ':'3 канала · ')+label;
- if(el('chipInfo').textContent!==info)el('chipInfo').textContent=info;
+ const label=isSID?'reSIDfp · '+models.join(' + '):(chipSettings.model==='auto'?models.map(n=>n?'YM2149':'AY-3-8910').join(' + '):chipSettings.model==='ym'?'YM2149':'AY-3-8910');
+ const info=(isSID?count+' SID · '+count*3+' голосов · ':count===2?'TurboSound · 6 каналов · ':'3 канала · ')+label;
+ chipText('chipInfo',info);
  for(let i=0;i<count*3;i++){
-  const b=btn('chipMute'+i),muted=chipSettings.muted[i],ch='ABC'[i%3];
+  const b=btn('chipMute'+i),muted=isSID?sidMuteSettings[i]:chipSettings.muted[i],ch=isSID?'V'+(i%3+1):'ABC'[i%3];
   const text=ch+(muted?' · MUTE':' · ON');if(b.textContent!==text)b.textContent=text;
   b.setAttribute('aria-pressed',String(muted));b.setAttribute('aria-label','Чип '+(Math.floor(i/3)+1)+', канал '+ch+(muted?', включить':', отключить'));
  }
+ player?.chipSnapshot.forEach((s,c)=>{if(c<count&&s.kind===kind)renderChipSnapshot(c,s)});
 }
 function changeChip(){chipSettings=normalizeChipSettings(chipSettings);if(ay instanceof PT3Music)ay.setChipSettings(chipSettings);pref();syncChipPanel()}
+function changeSID(){sidMuteSettings=sidMuted(sidMuteSettings);if(ay instanceof TrackerMusic)ay.setSIDMuted(sidMuteSettings);pref();syncChipPanel()}
 btn('chipToggle').onclick=()=>{setChipOpen(el('chipPanel').hidden,true);syncChipPanel();positionVisual()};
 btn('chipClose').onclick=()=>{setChipOpen(false,true);positionVisual()};
 select('chipModel').onchange=()=>{chipSettings=normalizeChipSettings({...chipSettings,model:select('chipModel').value});changeChip()};
 select('chipLayout').onchange=()=>{chipSettings=normalizeChipSettings({...chipSettings,layout:select('chipLayout').value});changeChip()};
-btn('chipReset').onclick=()=>{chipSettings=defaultChipSettings();changeChip()};
+btn('chipReset').onclick=()=>{if(chipPlayer() instanceof TrackerMusic){sidMuteSettings=sidMuted([]);changeSID()}else{chipSettings=defaultChipSettings();changeChip()}};
 new ResizeObserver(positionChip).observe(win);
 installServiceIcons();if(matchMedia('(max-width:760px)').matches){el('folderTreeBody').hidden=true;btn('toggleFolders').setAttribute('aria-expanded','false')}readTaste();settings();changeVolume();syncEQ();renderQueue();updateNow();applyRole();routePage();void fetchLibrary();void initIdentity();document.addEventListener('visibilitychange',()=>{if(!document.hidden)void initIdentity()});window.addEventListener('focus',()=>void initIdentity());setInterval(()=>{if(!document.hidden)void initIdentity()},60000);
 void restoreSkins().then(()=>{if(sharedToken)void loadSharedQueue()});void loadServiceTheme();
@@ -1030,7 +1076,7 @@ function paintStationProgress(){
 }
 function paintStation(){paintStationProgress();
  el('activeStationBar').hidden=!(activeSmart||stationRestore);
- btn('miniStationExit').hidden=!(activeSmart||stationRestore);
+ btn('miniStationExit').hidden=btn('playerStationExit').hidden=!(activeSmart||stationRestore);
  el('activeStation').textContent=activeSmart?'Радио: '+activeSmart.station.name+(activeSmart.preview?' · предпросмотр':''):stationRestore?'Восстановление радио…':'';
 }
 function leaveStation(){
@@ -1038,7 +1084,7 @@ function leaveStation(){
  if(queueRestored)scheduleQueueSave();
 }
 function exitStation(){const pending=stationPending;leaveStation();if(pending)stopPlayback();updateNow()}
-btn('stationExit').onclick=btn('miniStationExit').onclick=exitStation;
+btn('stationExit').onclick=btn('miniStationExit').onclick=btn('playerStationExit').onclick=exitStation;
 async function restoreSmartStation(){
  const state=stationRestore;
  if(!state||!identityReady||!queueRestored||stationRestoreBusy)return;
