@@ -8,7 +8,7 @@ int abs(int);
 }
 static size_t strlen(const char *s){size_t n=0;while(s[n])n++;return n;}
 static int strncmp(const char *a,const char *b,size_t n){for(size_t i=0;i<n;i++){if(a[i]!=b[i])return (unsigned char)a[i]-(unsigned char)b[i];if(!a[i])break;}return 0;}
-struct AYSongInfo {unsigned char *module; void *data; bool ended; bool noLoop; unsigned loops; uint8_t regs[14];};
+struct AYSongInfo {unsigned char *module; void *data; bool ended; bool noLoop; unsigned loops; unsigned moduleSize; uint8_t regs[14];};
 enum {AY_CHNL_A_FINE,AY_CHNL_A_COARSE,AY_CHNL_B_FINE,AY_CHNL_B_COARSE,AY_CHNL_C_FINE,AY_CHNL_C_COARSE,AY_NOISE_PERIOD,AY_MIXER,AY_CHNL_A_VOL,AY_CHNL_B_VOL,AY_CHNL_C_VOL,AY_ENV_FINE,AY_ENV_COARSE,AY_ENV_SHAPE};
 unsigned short ay_sys_getword(unsigned char *p){return p[0]|(p[1]<<8);}
 void ay_sys_writeword(unsigned char *p,unsigned short v){p[0]=v;p[1]=v>>8;}
@@ -41,7 +41,7 @@ float* rr_output(){return output;}
 int rr_ended(){return song.ended;}
 int rr_init(int len,int sr,int fmt){
  if(len<16||len>(fmt>=10?MAX_DUMP_INPUT:65536)||sr<22050||sr>192000||(fmt<1||fmt>12||fmt==3))return 0;
- memset(module,0,fmt>=10?sizeof(module):131072);memcpy(module,input,len);song={};song.module=module;tickHz=50;frameIndex=0;unsigned clock=1773400,ym=0;
+ memset(module,0,fmt>=10?sizeof(module):131072);memcpy(module,input,len);song={};song.module=module;song.moduleSize=len;tickHz=50;frameIndex=0;unsigned clock=1773400,ym=0;
  if(fmt==2){
   if(len<133||!module[0])return 0;
   const int pat=ay_sys_getword(module+99);
@@ -108,7 +108,10 @@ int rr_render(int n){
   if(!frame)song.ended=true;break;
  }
  case 11:case 12:
-  if(frameIndex>=dump.count){song.ended=true;break;}
+  if(frameIndex>=dump.count){
+   if(!dump.hasLoop||++song.loops>=2){song.ended=true;break;}
+   frameIndex=dump.loopFrame;
+  }
   for(unsigned reg=0;reg<14;++reg)song.regs[reg]=dump.frames[dump.interleaved?reg*dump.count+frameIndex:frameIndex*dump.stride+reg];
   ++frameIndex;break;
  }if(song.ended||++elapsed>(int)tickHz*60*30){song.ended=true;return i;}

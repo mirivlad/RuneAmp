@@ -6,8 +6,8 @@ Copyright 1999–2004 S. V. Bulba):
 https://github.com/l29ah/ayfly/tree/c1ff6d559edc24ec43c7df0bf23a4531b976133d
 GPL-2.0-or-later. RuneAmp distributes these modifications under GPL-3.0.
 The tone tables originate in PT1Play.h and STCPlay.h. Changes: isolated
-static single-track state, bounded command loops and table lookups, first-loop
-end notification, PT2 relative-offset validation, ASC0 header normalization
+static single-track state, bounded command loops and table lookups, bounded explicit terminal-loop
+playback (one repeat, not a general pattern-repeat limit), PT2 relative-offset validation, ASC0 header normalization
 and validation of used pattern pointers. Legacy replay is isolated in a worker;
 it is not a fully verified parser for every possible module.
 
@@ -21,3 +21,15 @@ Test: node third_party/ayfly/test.cjs [directory of test modules] [--full].
 Real samples used for validation were from
 https://github.com/vitamin-caig/zxtune/tree/736bf6006bb86993b3b256ac7fd47a572f8def19/samples/chiptunes/AY-3-8910
 and are not distributed with RuneAmp. No songs are included in tests.
+
+
+Loop policy: PT1/PT2/PT3, ASC1, STP, PSC and SQT repeat only the validated
+unconditional end-of-song jump, once. ASC0, PSG, VTX, STC and YM3 retain
+their ordinary termination. YM3b has an explicit loop footer, including
+frame zero; YM5/6 use a valid nonzero loop point (zero is ambiguous).
+Finite positions and instrument sample/ornament loops are never counted.
+Invalid targets stop playback rather than being redirected to the start.
+The existing 30-minute guard remains an emergency bound, not an algorithm
+for identifying loops. libopenmpt retains repeat_count=0 so its own
+finite pattern loops and infinite-loop detection work without replaying
+ordinary finite songs. See the synthetic regression tests.
