@@ -1,3 +1,4 @@
+import {maxSIDSize,sidLimit} from './sid-format.ts';
 import {AudioEffects,flat,type EQSettings} from './equalizer.ts';
 export const trackerFormats=['mod','xm','s3m','it','mptm','med','stm','mtm','669','ult','far','m15','nst','stk'] as const;
 export const maxTrackerSize=32*1024*1024;
@@ -7,20 +8,20 @@ export class TrackerMusic{
  private nodes=new Set<AudioBufferSourceNode>();private spectrum=new Uint8Array(1024);
  private next=0;private started=0;private base=0;private token=0;private timer?:number;
  private ready=false;private pending=false;private ended=false;private paused=false;private eq=flat();private lastVolume=-1;
- constructor(private ctx:AudioContext,private status:(s:string)=>void,private complete:()=>void,private failure:(reason:string)=>void){
+ constructor(private ctx:AudioContext,private status:(s:string)=>void,private complete:()=>void,private failure:(reason:string)=>void,private sid?:{song:number,limit?:number}){
   this.gain=ctx.createGain();this.effects=new AudioEffects(ctx);this.analyser=this.effects.analyser;
   this.gain.connect(this.effects.input);this.effects.update(this.eq,1,true);this.gain.gain.value=0;
  }
  get seconds(){return Math.min(Number.isFinite(this.duration)?this.duration:Infinity,this.base+(this.started?Math.max(0,Math.min(this.next,this.ctx.currentTime)-this.started):0))}
  get levels(){this.analyser.getByteFrequencyData(this.spectrum);return this.spectrum}
- get seekable(){return Number.isFinite(this.duration)&&this.ready&&!this.ended}
+ get seekable(){return !this.sid&&Number.isFinite(this.duration)&&this.ready&&!this.ended}
  private clearWatch(){if(this.timer!==undefined)window.clearTimeout(this.timer);this.timer=undefined}
- private watch(){this.clearWatch();this.timer=window.setTimeout(()=>this.fail('Трекерный декодер не ответил'),8000)}
+ private watch(){this.clearWatch();this.timer=window.setTimeout(()=>this.fail('Декодер не ответил'),8000)}
  private flush(){for(const n of this.nodes){try{n.stop()}catch{}n.disconnect()}this.nodes.clear();this.next=this.started=0}
  private fail(message:string){this.stop();this.status(message);this.failure(message)}
  async load(file:File,position=0){
-  if(!file.size||file.size>maxTrackerSize){this.fail('Трекерный файл слишком большой');return}
-  const w=new Worker(new URL('./tracker-worker.ts',import.meta.url),{type:'module'});this.worker=w;
+  if(!file.size||file.size>(this.sid?maxSIDSize:maxTrackerSize)){this.fail('Трекерный файл слишком большой');return}
+  const w=this.sid?new Worker(new URL('./sid-worker.ts',import.meta.url),{type:'module'}):new Worker(new URL('./tracker-worker.ts',import.meta.url),{type:'module'});this.worker=w;
   w.onerror=()=>{if(this.worker===w)this.fail('Ошибка трекерного декодера')};
   w.onmessage=({data})=>{
    if(this.worker!==w||data.token!==this.token)return;this.clearWatch();this.pending=false;
@@ -28,7 +29,7 @@ export class TrackerMusic{
    if(data.type==='ready'||data.type==='seeked'){
     if(data.type==='ready')this.duration=data.duration;
     this.base=Number.isFinite(data.pos)?data.pos:0;this.ready=true;this.ended=false;
-    if(!this.paused)this.status('Воспроизведение');return;
+    if(!this.paused)this.status('Воспроизведение');this.requestChunk();return;
    }
    if(data.type==='chunk'){
     const samples:Float32Array=data.samples,n=samples.length/2;
@@ -38,11 +39,11 @@ export class TrackerMusic{
      this.next=Math.max(this.next,this.ctx.currentTime+.045);if(!this.started)this.started=this.next;
      source.start(this.next);this.next+=buffer.duration;this.nodes.add(source);source.onended=()=>{this.nodes.delete(source);source.disconnect()}
     }
-    this.ended=!!data.ended;
+    this.ended=!!data.ended;this.requestChunk();
    }
   };
   try{this.watch();const bytes=await file.arrayBuffer();if(this.worker!==w)return;
-   w.postMessage({type:'init',token:this.token,file:bytes,rate:this.ctx.sampleRate,position,wasmUrl:new URL(import.meta.env.BASE_URL+'audio/openmpt/libopenmpt.js',document.baseURI).href},[bytes]);
+   w.postMessage({type:'init',token:this.token,file:bytes,rate:this.ctx.sampleRate,position,song:this.sid?.song,limit:sidLimit(this.sid?.limit),wasmUrl:new URL(import.meta.env.BASE_URL+(this.sid?'audio/sid/index.js':'audio/openmpt/libopenmpt.js'),document.baseURI).href},[bytes]);
   }catch{if(this.worker===w)this.fail('Не удалось открыть трекерный файл')}
  }
  seek(seconds:number){
@@ -56,7 +57,10 @@ export class TrackerMusic{
   const v=enabled?volume:0;if(v!==this.lastVolume){this.gain.gain.value=v;this.lastVolume=v}
   if(!this.worker||this.paused||!enabled||this.ctx.state!=='running')return;
   if(this.ended&&this.ctx.currentTime>=this.next){this.stop();this.complete();return}
-  if(this.ready&&!this.ended&&!this.pending&&this.next-this.ctx.currentTime<.65){
+  this.requestChunk()
+ }
+ private requestChunk(){
+  if(this.worker&&!this.paused&&this.ctx.state==='running'&&this.ready&&!this.ended&&!this.pending&&this.next-this.ctx.currentTime<.65){
    this.pending=true;this.watch();this.worker.postMessage({type:'chunk',token:this.token});
   }
  }

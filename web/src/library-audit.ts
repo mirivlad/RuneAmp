@@ -1,7 +1,8 @@
 import {ayFormats,formatOf,maxAYSize,aySynthesisRate} from './ay-format.ts';
+import {maxSIDSize} from './sid-format.ts';
 import {maxTrackerSize} from './tracker.ts';
 
-export type AuditTrack={id:string;name:string;path:string;source:string;format:string;mode:string;size:number};
+export type AuditTrack={id:string;name:string;path:string;source:string;format:string;mode:string;size:number;song?:number;defaultSong?:number;sidSeconds?:number};
 export type AuditResult={seconds:number;rms:number};
 export function auditSelection<T extends AuditTrack>(tracks:T[],all:boolean):T[]{
  const sorted=tracks.slice().sort((a,b)=>a.id.localeCompare(b.id));
@@ -32,18 +33,18 @@ async function boundedFile(t:AuditTrack,limit:number,signal:AbortSignal){
  const file=new Uint8Array(total);let off=0;for(const c of chunks){file.set(c,off);off+=c.length}return file.buffer;
 }
 export async function auditTrack(t:AuditTrack,signal:AbortSignal):Promise<AuditResult>{
- if(t.mode!=='ay'&&(t.mode!=='module'||t.size>maxTrackerSize)){
+ if(t.mode!=='sid'&&t.mode!=='ay'&&(t.mode!=='module'||t.size>maxTrackerSize)){
   const r=await fetch('/api/admin/check-audio/'+encodeURIComponent(t.id),{method:'POST',headers:{'X-RuneAmp-Request':'1'},signal});
   const data=await r.json();if(!r.ok)throw Error((r.status===503?'Проверка пропущена: ':'')+(data.error??'HTTP '+r.status));return data as AuditResult;
  }
- const isAY=t.mode==='ay',fmt=formatOf(t.name);
+ const isSID=t.mode==='sid',isAY=t.mode==='ay',fmt=formatOf(t.name);
  if(isAY&&!fmt)throw Error('Неизвестный формат AY');
  const rate=isAY?aySynthesisRate(fmt!,44100):44100;
- const file=await boundedFile(t,isAY?maxAYSize(fmt!):maxTrackerSize,signal);
- const worker=isAY?new Worker(new URL('./pt3-worker.ts',import.meta.url),{type:'module'}):new Worker(new URL('./tracker-worker.ts',import.meta.url),{type:'module'});
+ const file=await boundedFile(t,isSID?maxSIDSize:isAY?maxAYSize(fmt!):maxTrackerSize,signal);
+ const worker=isSID?new Worker(new URL('./sid-worker.ts',import.meta.url),{type:'module'}):isAY?new Worker(new URL('./pt3-worker.ts',import.meta.url),{type:'module'}):new Worker(new URL('./tracker-worker.ts',import.meta.url),{type:'module'});
  try{
-  const wasmUrl=new URL(import.meta.env.BASE_URL+'audio/'+(isAY?(fmt==='pt3'||fmt==='ts'?'pt3':'ayfly')+'.wasm':'openmpt/libopenmpt.js'),document.baseURI).href;
-  const ready=await workerRequest(worker,{type:'init',file,rate,format:isAY?ayFormats[fmt!]:undefined,wasmUrl,position:0,token:1},signal,[file]);
+  const wasmUrl=new URL(import.meta.env.BASE_URL+'audio/'+(isAY?(fmt==='pt3'||fmt==='ts'?'pt3':'ayfly')+'.wasm':isSID?'sid/index.js':'openmpt/libopenmpt.js'),document.baseURI).href;
+  const ready=await workerRequest(worker,{type:'init',file,rate,format:isAY?ayFormats[fmt!]:undefined,wasmUrl,position:0,token:1,song:t.song??t.defaultSong,limit:t.sidSeconds},signal,[file]);
   if(ready.type!=='ready')throw Error('Декодер не запустился');
   let count=0,energy=0;
   while(count<rate*6){

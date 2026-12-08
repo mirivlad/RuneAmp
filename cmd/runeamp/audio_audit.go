@@ -21,8 +21,8 @@ func (a *App) checkAudio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	if t.Mode == "ay" {
-		fail(w, 400, "Проверяется браузерным AY-декодером")
+	if t.Mode == "ay" || t.Mode == "sid" {
+		fail(w, 400, "Проверяется браузерным декодером")
 		return
 	}
 	select {
@@ -50,10 +50,6 @@ func (a *App) checkAudio(w http.ResponseWriter, r *http.Request) {
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.ExtraFiles = []*os.File{f}
 	sampleRate := 22050
-	if t.Mode == "sid" {
-		cmd = sidCommand(ctx, f, song, 3)
-		sampleRate = 44100
-	}
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
