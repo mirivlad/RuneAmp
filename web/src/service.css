@@ -38,10 +38,6 @@ body.light #service button.danger:where(:not(.mini button)){color:#b42335;border
 #service .stations button strong{font-size:16px}
 #service .stations button span{color:#e2e8f5;font-size:12px;margin-top:4px}
 #service #radioPersonal{grid-column:1/-1;min-height:88px;--station-a:#31385c;--station-b:#59427b}
-#service #radioZX{--station-a:#244e45;--station-b:#19392f}
-#service #radioTS{--station-a:#594087;--station-b:#382b61}
-#service #radioTracker{--station-a:#325987;--station-b:#22395f}
-#service #radioAudio{--station-a:#75523a;--station-b:#51392d}
 #service .bulk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:1;justify-content:flex-end}
 #service .selection-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;min-height:42px}
 #service .selection-tools label{flex:0 0 auto;white-space:nowrap}
@@ -424,3 +420,15 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 
 #auditDialog{width:min(760px,95vw);max-height:90vh;overflow:auto}
 #auditDialog progress{width:100%}
+
+#service #customStations.unified-stations{display:contents}
+#service #customStations button[data-color="blue"]{--station-a:#325987;--station-b:#22395f}
+#service #customStations button[data-color="green"]{--station-a:#244e45;--station-b:#19392f}
+#service #customStations button[data-color="purple"]{--station-a:#594087;--station-b:#382b61}
+#service #customStations button[data-color="orange"]{--station-a:#75523a;--station-b:#51392d}
+#service #customStations button[data-color="rose"]{--station-a:#804555;--station-b:#512f43}
+#service #customStations button[data-color="teal"]{--station-a:#246b70;--station-b:#20454f}
+#service #customStations button[data-color="gold"]{--station-a:#74612e;--station-b:#4d411d}
+#stationCandidates{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin:12px 0}
+#stationCandidates label{display:flex;align-items:center;gap:6px;padding:5px}
+#stationAdminList [draggable=true]{cursor:grab}

@@ -1,0 +1,35 @@
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=require('node:net');
+const {spawn}=require('node:child_process'),{randomUUID}=require('node:crypto'),{toneSID}=require('./sid-fixture.cjs');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-radio-e2e-')),delay=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{let server,browser,logs='';try{
+ const port=await new Promise(r=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>r(p))})});
+ const url='http://127.0.0.1:'+port,dirs=Object.fromEntries(['music','uploads','data'].map(d=>[d,path.join(root,d)]));for(const d of Object.values(dirs))fs.mkdirSync(d);
+ fs.writeFileSync(path.join(dirs.music,'tone.sid'),toneSID());fs.writeFileSync(path.join(dirs.music,'tone.mp3'),Buffer.alloc(150,1));fs.writeFileSync(path.join(dirs.music,'tone.pt3'),Buffer.alloc(256,0));fs.writeFileSync(path.join(dirs.music,'tone.ym'),Buffer.alloc(256,0));
+ const password=randomUUID();assert(process.env.RUNEAMP_TEST_BIN);
+ server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC_WRITABLE:'1',RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port,RUNEAMP_SECURE_COOKIE:'0'}});server.stderr.on('data',x=>logs+=x);
+ for(let i=0;i<80;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null||i===79)throw Error(logs);await delay(100)}
+ browser=await chromium.launch({args:['--no-sandbox']});const p=await browser.newPage({viewport:{width:1280,height:800}}),errors=[];p.on('pageerror',e=>errors.push(String(e)));
+ const r=await p.request.post(url+'/api/login',{headers:{'X-RuneAmp-Request':'1'},data:{name:'admin',password}});assert(r.ok(),await r.text());
+ const headers={'X-RuneAmp-Request':'1'},api=async()=>p.request.get(url+'/api/admin/stations').then(r=>r.json());
+ const legacy={name:'Existing station',id:'',public:true,description:'Keep me',query:'',folder:'',formats:['mp3'],author:'',platform:'',chip:'',group:'',year:'',profile:'random'};
+ assert.equal((await api()).length,0);
+ const old=await p.request.put(url+'/api/admin/stations',{headers,data:legacy}).then(r=>r.json());assert(old.id);
+ await p.goto(url+'/');await p.locator('#customStations button').filter({hasText:'Existing station'}).waitFor();
+ assert.equal(await p.locator('#radioZX,#radioTS,#radioTracker,#radioAudio').count(),0);
+ await p.locator('#manageStations').click();await p.locator('#stationGenerate').click();await p.locator('#stationCandidates label').filter({hasText:'Commodore 64'}).waitFor();
+ assert((await p.locator('#stationCandidates').textContent()).includes('Atari ST'));
+ await p.locator('#stationSelectNone').click();await p.locator('#stationCandidates label').filter({hasText:'Commodore 64'}).locator('input').check();
+ await p.locator('#stationGenerateSave').click();await p.locator('#stationAdminList .catalog-row').filter({hasText:'Commodore 64'}).waitFor();
+ let items=await api();assert.equal(items.length,2);const sid=items.find(s=>s.platform==='Commodore 64');assert(sid);assert.deepEqual(sid.formats,[]);
+ const row=()=>p.locator('#stationAdminList .catalog-row').filter({hasText:'Commodore 64'});
+ await row().getByRole('button',{name:'Изменить'}).click();await p.locator('#stationArt').fill('SID');await p.locator('#stationColor').selectOption('purple');await p.locator('#stationHome').uncheck();await p.locator('#stationSave').click();await p.locator('#stationForm').waitFor({state:'hidden'});
+ await row().getByRole('button',{name:'↑',exact:true}).click();
+ await p.waitForFunction(()=>document.querySelector('#stationAdminList .catalog-row').textContent.includes('Commodore 64'));
+ items=await api();assert.equal(items[0].id,sid.id);assert.equal(items[0].art,'SID');assert.equal(items[0].color,'purple');assert.equal(items[0].homeHidden,true);assert.equal(items[1].id,old.id);
+ await p.locator('#home').click();await p.locator('#customStations button').filter({hasText:'Existing station'}).waitFor();assert.equal(await p.locator('#customStations button').filter({hasText:'Commodore 64'}).count(),0);
+ await p.locator('#radioNav').click();await p.locator('#customStations button').filter({hasText:'Commodore 64'}).waitFor();assert.equal(await p.locator('#customStations button').first().getAttribute('data-art'),'SID');
+ await p.reload();await p.locator('#customStations button').filter({hasText:'Commodore 64'}).waitFor();assert.equal(await p.locator('#customStations button').first().getAttribute('data-color'),'purple');
+ await p.locator('#manageStations').click();await p.locator('#stationGenerate').click();const duplicate=p.locator('#stationCandidates label').filter({hasText:'Commodore 64'}).locator('input');await duplicate.waitFor();assert(await duplicate.isDisabled());
+ assert.deepEqual(errors,[]);console.log('PASS existing station preserved, no fixed cards, generator, order, appearance, home visibility, reload, duplicate prevention');
+}finally{await browser?.close();if(server){server.kill();await Promise.race([new Promise(r=>server.once('exit',r)),delay(1000)])}fs.rmSync(root,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exitCode=1});

@@ -30,10 +30,11 @@ body.light #service[data-service-theme]{
 #service[data-service-theme] main .hero p{color:#e6dfcb}
 #service[data-theme-art=industrial] main .hero:after{border-radius:0;transform:none;right:0;top:0;width:42%;height:100%;background:repeating-linear-gradient(90deg,transparent 0 13px,#f0c77b20 14px 16px,transparent 17px 20px);mask-image:linear-gradient(90deg,transparent,#000)}
 #service[data-service-theme] #radioPersonal{--channel:var(--theme-personal,#d6aa69);--channel-image:var(--theme-image-personal,none)}
-#service[data-service-theme] #radioZX{--channel:var(--theme-zx,#b3d177);--channel-image:var(--theme-image-zx,none)}
-#service[data-service-theme] #radioTS{--channel:var(--theme-ts,#f096a5);--channel-image:var(--theme-image-ts,none)}
-#service[data-service-theme] #radioTracker{--channel:var(--theme-tracker,#78c5b6);--channel-image:var(--theme-image-tracker,none)}
-#service[data-service-theme] #radioAudio{--channel:var(--theme-audio,#e6ad70);--channel-image:var(--theme-image-audio,none)}
+#service[data-service-theme] #customStations button{--channel:var(--app-accent)}
+#service[data-service-theme] #customStations button[data-theme-slot="zx"]{--channel:var(--theme-zx,#b3d177);--channel-image:var(--theme-image-zx,none)}
+#service[data-service-theme] #customStations button[data-theme-slot="ts"]{--channel:var(--theme-ts,#f096a5);--channel-image:var(--theme-image-ts,none)}
+#service[data-service-theme] #customStations button[data-theme-slot="tracker"]{--channel:var(--theme-tracker,#78c5b6);--channel-image:var(--theme-image-tracker,none)}
+#service[data-service-theme] #customStations button[data-theme-slot="audio"]{--channel:var(--theme-audio,#e6ad70);--channel-image:var(--theme-image-audio,none)}
 #service[data-service-theme] main .stations button[data-art]{border:1px solid var(--app-line);border-top:4px solid var(--channel);background:linear-gradient(0deg,#141714df,#14171466),var(--channel-image,none) center/cover no-repeat,#272c26;color:#fff4dd}
 #service[data-service-theme] main .stations button[data-art]::before{color:var(--channel);opacity:.7;letter-spacing:0;font-family:ui-monospace,monospace}
 #service[data-theme-art=industrial] main .stations button::after{border-radius:0;right:0;top:0;width:50%;height:100%;border:0;box-shadow:none;background:repeating-linear-gradient(90deg,transparent 0 7px,#ffffff0d 8px 9px)}
@@ -51,3 +52,11 @@ body.light #service[data-service-theme]{
 /* Preserve the mini-player's original foreground, independent of service palette. */
 #service[data-service-theme] .mini{color:#e8edf5}
 body.light #service[data-service-theme] .mini{color:#1e293b}
+
+#service[data-service-theme] #customStations button[data-color="blue"]{--channel:#81b5ec}
+#service[data-service-theme] #customStations button[data-color="green"]{--channel:#b3d177}
+#service[data-service-theme] #customStations button[data-color="purple"]{--channel:#b29ae8}
+#service[data-service-theme] #customStations button[data-color="orange"]{--channel:#e6ad70}
+#service[data-service-theme] #customStations button[data-color="rose"]{--channel:#f096a5}
+#service[data-service-theme] #customStations button[data-color="teal"]{--channel:#78c5b6}
+#service[data-service-theme] #customStations button[data-color="gold"]{--channel:#d6c477}
