@@ -19,6 +19,7 @@ struct tone_channel {
   int e_on;
   int volume;
   int pcm_active;
+  int muted;
   double pcm_level;
   double pan_left;
   double pan_right;
@@ -60,6 +61,7 @@ struct ayumi {
 };
 
 int ayumi_configure(struct ayumi* ay, int is_ym, double clock_rate, int sr);
+void ayumi_set_model(struct ayumi* ay, int is_ym);
 void ayumi_set_pan(struct ayumi* ay, int index, double pan, int is_eqp);
 void ayumi_set_tone(struct ayumi* ay, int index, int period);
 void ayumi_set_noise(struct ayumi* ay, int period);

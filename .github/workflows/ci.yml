@@ -21,6 +21,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: node third_party/ayfly/test.cjs
+      - run: node web/tests/chip-decoder.cjs
       - run: node web/tests/tracker-decoder.cjs
       - run: node --experimental-strip-types --test web/tests/*.test.ts
       - run: npm ci
@@ -37,6 +38,8 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/share-playback.cjs
       - name: Playlist card and row layout regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/playlist-layout.cjs
+      - name: CHIP control and layout regression
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/chip-panel.cjs
       - name: Mobile queue and skin regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/mobile-skins.cjs
   image:
