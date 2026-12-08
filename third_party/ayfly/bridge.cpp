@@ -26,6 +26,7 @@ unsigned char ay_readay(AYSongInfo *i,int r){return i->regs[r];}
 #include "STCPlay.h"
 #include "PT1Play.h"
 #include "registers.h"
+#include "ym-effects.h"
 static constexpr int MAX_DUMP_INPUT=2*1024*1024,MAX_DUMP_OUTPUT=4*1024*1024;
 static uint8_t input[MAX_DUMP_INPUT],module[MAX_DUMP_OUTPUT];
 static Dump dump;
@@ -41,7 +42,7 @@ float* rr_output(){return output;}
 int rr_ended(){return song.ended;}
 int rr_init(int len,int sr,int fmt){
  if(len<16||len>(fmt>=10?MAX_DUMP_INPUT:65536)||sr<22050||sr>192000||(fmt<1||fmt>12||fmt==3))return 0;
- memset(module,0,fmt>=10?sizeof(module):131072);memcpy(module,input,len);song={};song.module=module;song.moduleSize=len;tickHz=50;frameIndex=0;unsigned clock=1773400,ym=0;
+ memset(module,0,fmt>=10?sizeof(module):131072);memcpy(module,input,len);song={};effects={};dump={};song.module=module;song.moduleSize=len;tickHz=50;frameIndex=0;unsigned clock=1773400,ym=0;
  if(fmt==2){
   if(len<133||!module[0])return 0;
   const int pat=ay_sys_getword(module+99);
@@ -112,14 +113,15 @@ int rr_render(int n){
    if(!dump.hasLoop||++song.loops>=2){song.ended=true;break;}
    frameIndex=dump.loopFrame;
   }
-  for(unsigned reg=0;reg<14;++reg)song.regs[reg]=dump.frames[dump.interleaved?reg*dump.count+frameIndex:frameIndex*dump.stride+reg];
+  if(format==11)ymFrame(dump,frameIndex,song.regs,rate);
+  else for(unsigned reg=0;reg<14;++reg)song.regs[reg]=dump.frames[dump.interleaved?reg*dump.count+frameIndex:frameIndex*dump.stride+reg];
   ++frameIndex;break;
  }if(song.ended||++elapsed>(int)tickHz*60*30){song.ended=true;return i;}
    uint8_t *r=song.regs;
    for(int j=0;j<3;j++){ayumi_set_tone(&chip,j,((r[j*2+1]&15)<<8)|r[j*2]);ayumi_set_mixer(&chip,j,(r[7]>>j)&1,(r[7]>>(j+3))&1,(r[8+j]>>4)&1);ayumi_set_volume(&chip,j,r[8+j]&15);}
    ayumi_set_noise(&chip,r[6]&31);ayumi_set_envelope(&chip,(r[12]<<8)|r[11]);if(r[13]!=255)ayumi_set_envelope_shape(&chip,r[13]&15);remaining+=rate;
   }
-  remaining-=tickHz;ayumi_process(&chip);ayumi_remove_dc(&chip);output[i*2]=(float)(chip.left*.38);output[i*2+1]=(float)(chip.right*.38);
+  remaining-=tickHz;if(format==11&&dump.version!=3)ymSample(chip);ayumi_process(&chip);ayumi_remove_dc(&chip);output[i*2]=(float)(chip.left*.38);output[i*2+1]=(float)(chip.right*.38);
  }
  return n;
 }

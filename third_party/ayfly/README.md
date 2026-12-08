@@ -12,8 +12,14 @@ and validation of used pattern pointers. Legacy replay is isolated in a worker;
 it is not a fully verified parser for every possible module.
 
 registers.h contains a bounded canonical-Huffman LH5 decoder and YM/VTX
-register-dump readers; PSG commands are decoded in bridge.cpp. YM5/6 digital
-effects and sampled drums are not supported. Ayumi synthesizer is reused from
+register-dump readers; PSG commands are decoded in bridge.cpp. YM2 uses the
+fixed ST-Sound sample bank; YM5/6 embedded digidrums (unsigned/signed 8-bit and
+4-bit DAC levels), square-wave SID and sync-buzzer are decoded in ym-effects.h.
+Sinus-SID is not implemented; MIX1 and YMT1/2 are not supported by this decoder.
+The timer effects are scheduled at the PCM sample rate, not cycle-accurately.
+The YM2 sample bank in ym2-drums.h is vendored from Arnaud Carré’s ST-Sound
+(commit a27c29339bed5076cd3342cae8270d2e813b914c), with the original license.
+Ayumi synthesizer is reused from
 third_party/pt3 (MIT).
 
 Build: clang and clang++ with wasm-ld, ./third_party/ayfly/build.sh.

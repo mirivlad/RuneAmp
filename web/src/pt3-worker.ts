@@ -17,7 +17,7 @@ worker.onmessage=async({data})=>{try{
    const instance=await WebAssembly.instantiate(compiled),w=instance.exports as unknown as WasmAY;
    new Uint8Array(w.memory.buffer,w.rr_input(),b.length).set(b);
    const result=w.rr_init(b.length,data.rate,pt3?3:format);
-   if(result!==1)throw Error(result===-2?'YM2: формат пока не поддерживается':result===-3?'YM5/6: цифровые ударные пока не поддерживаются':'Не удалось распознать музыкальный модуль.');
+   if(result!==1)throw Error('Не удалось распознать музыкальный модуль.');
    chips.push(w);
   }
   worker.postMessage({type:'ready',chips:chips.length});return;

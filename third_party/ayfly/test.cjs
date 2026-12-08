@@ -42,6 +42,32 @@ async function checkLoop(){
 }
 function ym3b(loop){const b=Buffer.concat([ym(),Buffer.alloc(4)]);b.write('YM3b');b.writeUInt32LE(loop,b.length-4);return b}
 function ym5(loop){const h=Buffer.alloc(37);h.write('YM5!LeOnArD!');h.writeUInt32BE(frames,12);h.writeUInt32BE(1,16);h.writeUInt32BE(2000000,22);h.writeUInt16BE(50,26);h.writeUInt32BE(loop,28);return Buffer.concat([h,ym().subarray(4),Buffer.alloc(2*frames),Buffer.from('End!')])}
+// A drum-only stream: all three normal tone/noise channels are silent.
+// Test both layouts and both sample encodings independently of musical files.
+function drumYM(version,flags,interleaved=true,invalid=false){
+ const h=Buffer.alloc(34);h.write('YM'+version+'!LeOnArD!');
+ h.writeUInt32BE(frames,12);h.writeUInt32BE(flags|(interleaved?1:0),16);
+ h.writeUInt16BE(1,20);h.writeUInt32BE(2000000,22);h.writeUInt16BE(50,26);
+ const sample=Buffer.alloc(512);
+ for(let i=0;i<sample.length;i++)sample[i]=flags&4?(i%32<16?15:0):(i%32<16?100:156);
+ const size=Buffer.alloc(4);size.writeUInt32BE(invalid?0xffffffff:sample.length);
+ const r=Buffer.alloc(frames*16);
+ for(let f=0;f<frames;f++){
+  const put=(reg,v)=>r[interleaved?reg*frames+f:f*16+reg]=v;
+  put(7,63);put(13,255);
+  if(f%5===0){
+   if(version===5){put(3,0x10);put(8,0x20);put(15,100)}
+   else{put(1,0x50);put(6,0x20);put(14,100)}
+  }
+ }
+ return Buffer.concat([h,size,sample,Buffer.alloc(3),r,Buffer.from('End!')]);
+}
+function drumYM2(){
+ const b=Buffer.alloc(4+frames*14);b.write('YM2!');
+ b.fill(63,4+7*frames,4+8*frames);b.fill(255,4+13*frames);
+ for(let f=0;f<frames;f+=5){b[4+10*frames+f]=128;b[4+12*frames+f]=60;}
+ return b;
+}
 async function decode(data,fmt,{seconds=3,valid=true,full=false}={}){
  const {instance}=await WebAssembly.instantiate(fmt===3?fs.readFileSync(path.join(root,'web/public/audio/pt3.wasm')):wasm);
  const w=instance.exports;new Uint8Array(w.memory.buffer,w.rr_input(),data.length).set(data);
@@ -66,6 +92,13 @@ async function decode(data,fmt,{seconds=3,valid=true,full=false}={}){
   ['YM3b invalid loop',ym3b(999),2],['YM5 explicit loop',ym5(25),3.5],
   ['YM5 ambiguous zero',ym5(0),2],['YM5 invalid loop',ym5(999),2],
  ]){const r=await decode(b,11,{full:true});assert.equal(Number(r.seconds),expected,label);console.log('PASS',label,r)}
+ for(const [label,b] of [
+  ['YM2 built-in drums',drumYM2()],
+  ['YM5 embedded drums unsigned',drumYM(5,0)],
+  ['YM6 embedded drums signed',drumYM(6,2,false)],
+  ['YM6 embedded drums 4-bit',drumYM(6,4)]
+ ]){const r=await decode(b,11,{full:true});assert.equal(Number(r.seconds),2,label);assert(Number(r.rms)>.005,label+' drum signal missing');console.log('PASS',label,r)}
+ await decode(drumYM(6,0,true,true),11,{valid:false});
  await checkLoop();
  for(const fmt of Object.values(formats).filter(n=>n!==3))await decode(Buffer.alloc(16),fmt,{valid:false});
  const args=process.argv.slice(2);if(args.length){for(const name of fs.readdirSync(args[0])){const fmt=formats[path.extname(name).slice(1).toLowerCase()];if(!fmt)continue;console.log('PASS',name,await decode(fs.readFileSync(path.join(args[0],name)),fmt,{seconds:10,full:args.includes('--full')}))}}
