@@ -33,6 +33,24 @@ try{
  const columns=()=>p.locator('#chipChannels').evaluate(e=>({scroll:e.scrollWidth,client:e.clientWidth,children:Array.from(e.querySelectorAll('fieldset'),f=>{const b=f.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,width:b.width}})}));
  const checkColumns=async(n,fit=true)=>{const a=await columns();assert.equal(a.children.length,n);for(let i=1;i<n;i++){assert(Math.abs(a.children[i].top-a.children[0].top)<2,JSON.stringify(a));assert(a.children[i].left>=a.children[i-1].right,JSON.stringify(a))}if(fit)assert(a.scroll<=a.client+2,JSON.stringify(a));return a};
  await checkColumns(2);
+ // Alternate the shortest and longest possible diagnostics synchronously,
+ // measuring every scope and label before the real worker's next update.
+ const checkStableLabels=async(kind)=>p.evaluate(kind=>{
+  const labels=[...document.querySelectorAll('#chipChannels .chip-voice small')],scopes=[...document.querySelectorAll('#chipChannels canvas')],meta=[...document.querySelectorAll('#chipChannels .chip-meta')];
+  const saved=[...labels,...meta].map(e=>e.textContent);
+  const short=kind==='sid'?'V1 · ≈0.0 Hz · PW 0\n—\nADSR 0/0/0/0 · —':'A · 0.1 Hz\nVOL 0 · —';
+  const long=kind==='sid'?'V3 · ≈3994.8 Hz · PW 4095\nTRI+SAW+PULSE+NOISE\nADSR F/F/F/F · G S R T':'C · 125000.0 Hz\nENV 31 · T N';
+  const geom=()=>scopes.map(e=>{const r=e.getBoundingClientRect();return [r.top,r.left,r.width,r.height]});
+  try{
+   labels.forEach(e=>e.textContent=short);meta.forEach(e=>e.textContent='—\n—');const first=geom();
+   for(let i=0;i<30;i++){
+    labels.forEach((e,j)=>e.textContent=(i+j)%2?long:short);meta.forEach(e=>e.textContent=i%2?'Шум: 31 · ENV 65535 / FF\n2.000 MHz':'—\n—');
+    if(JSON.stringify(geom())!==JSON.stringify(first))throw Error('Scope geometry changed: '+JSON.stringify({first,now:geom()}));
+    for(const e of [...labels,...meta])if(e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1)throw Error('Clipped diagnostic text: '+e.textContent+' '+e.scrollWidth+'/'+e.clientWidth+' '+e.scrollHeight+'/'+e.clientHeight);
+   }
+  }finally{[...labels,...meta].forEach((e,i)=>e.textContent=saved[i])}
+ },kind);
+ await checkStableLabels('ay');
  // Drag the attached assembly by the CHIP header on either side.
  for(const side of ['right','left']){
   await p.locator('#playerWindow').evaluate((e,side)=>{e.style.left=(side==='right'?50:700)+'px';e.style.top='80px';e.style.right='auto';e.style.bottom='auto'},side);
@@ -62,7 +80,7 @@ try{
   await p.setViewportSize(viewport);await p.waitForTimeout(180);l=await bounds();
   assert(l.c.left>=-1&&l.c.right<=l.width+1&&l.c.bottom<=l.height+1&&l.queue>0,JSON.stringify(l));
   assert(await p.locator('#chipClose').isVisible());
-  const a=await checkColumns(2,false);assert(a.scroll>a.client);await p.locator('#chipChannels').evaluate(e=>e.scrollLeft=e.scrollWidth);await p.locator('#chipMute5').click();await p.locator('#chipChannels').evaluate(e=>e.scrollLeft=0);
+  const a=await checkColumns(2,false);assert(a.scroll>a.client);await checkStableLabels('ay');await p.locator('#chipChannels').evaluate(e=>e.scrollLeft=e.scrollWidth);await p.locator('#chipMute5').click();await p.locator('#chipChannels').evaluate(e=>e.scrollLeft=0);
  }
  await p.locator('#chipReset').click();assert.equal(await p.locator('#chipModel').inputValue(),'auto');assert.equal(await p.locator('#chipLayout').inputValue(),'ABC');
  await p.locator('#next').click();await p.locator('#chipMute2').waitFor({state:'visible'});
@@ -75,11 +93,11 @@ try{
  await p.locator('#chipReset').click();assert.equal(await p.locator('#chipMute0').getAttribute('aria-pressed'),'false');
  await p.setViewportSize({width:1600,height:900});
  await p.locator('#next').click();await p.locator('#chipMute5').waitFor({state:'visible'});await checkColumns(2);
- await p.locator('#next').click();await p.locator('#chipMute8').waitFor({state:'visible'});await checkColumns(3);
+ await p.locator('#next').click();await p.locator('#chipMute8').waitFor({state:'visible'});await checkColumns(3);await checkStableLabels('sid');
  await p.waitForTimeout(200);l=await bounds();assert(l.c.left>=-1&&l.c.right<=l.width+1,JSON.stringify(l));
- await p.setViewportSize({width:900,height:650});await p.waitForTimeout(200);await checkColumns(3,false);
+ await p.setViewportSize({width:900,height:650});await p.waitForTimeout(200);await checkColumns(3,false);await checkStableLabels('sid');
  l=await bounds();assert(l.c.left>=-1&&l.c.right<=l.width+1,JSON.stringify(l));
  await p.locator('#chipMute8').click();
  await p.locator('#next').click();await p.locator('#chipToggle').waitFor({state:'hidden'});assert(await p.locator('#chipPanel').isHidden());
- assert.deepEqual(errors,[]);console.log('PASS CHIP columns and attached header drag on both sides, desktop/mobile, PT3/TurboSound/YM/SID, real register snapshots, scopes, controls, persistence, track changes and incompatible format');
+ assert.deepEqual(errors,[]);console.log('PASS stable CHIP labels, columns and attached header drag on both sides, desktop/mobile, PT3/TurboSound/YM/SID, real register snapshots, scopes, controls, persistence, track changes and incompatible format');
 }finally{await browser?.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

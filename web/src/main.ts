@@ -1,4 +1,4 @@
-import {ayVoice,sidVoice,sidMuted,type ChipSnapshot} from './chip-inspector.ts';
+import {chipVoiceLabel,sidMuted,type ChipSnapshot} from './chip-inspector.ts';
 import {auditSelection,auditTrack} from './library-audit.ts';
 import {sidHeader,maxSIDSize} from './sid-format.ts';
 import {TrackerMusic,trackerFormats,maxTrackerSize} from './tracker.ts';
@@ -878,7 +878,7 @@ function buildChipInspector(count:number,isSID:boolean){
   }
   const voices=document.createElement('div');voices.className='chip-voices';
   for(let i=0;i<3;i++){
-   const index=c*3+i,voice=document.createElement('div'),label=document.createElement('small');voice.className='chip-voice';label.id='chipVoice'+index;label.textContent='—';voice.append(label);
+   const index=c*3+i,voice=document.createElement('div'),label=document.createElement('small');voice.className='chip-voice';label.id='chipVoice'+index;label.textContent=isSID?'—\n—\n—':'—\n—';voice.append(label);
    {const canvas=document.createElement('canvas');canvas.id='chipScope'+index;canvas.width=240;canvas.height=44;canvas.setAttribute('aria-label','Осциллограмма канала '+(index+1));voice.append(canvas)}
    voices.append(voice);
   }
@@ -900,16 +900,14 @@ function paintChipScope(canvas:HTMLCanvasElement,samples:Float32Array|undefined,
 function renderChipSnapshot(c:number,s:ChipSnapshot){
  const r=s.registers;
  for(let i=0;i<r.length;i++)chipText('chipReg'+c+'-'+i,chipHex(r[i]));
+ for(let i=0;i<3;i++){
+  const index=c*3+i;chipText('chipVoice'+index,chipVoiceLabel(s,i));
+  paintChipScope(el<HTMLCanvasElement>('chipScope'+index),s.scope,i);
+ }
  if(s.kind==='ay'){
-  for(let i=0;i<3;i++){
-   const v=ayVoice(r,s.clock,i),index=c*3+i;
-   chipText('chipVoice'+index,'ABC'[i]+' · '+v.frequency.toFixed(1)+' Hz · '+(v.envelope?'ENV '+s.envelope:'VOL '+v.volume)+' · '+(s.pcmMask!&(1<<i)?'PCM':(v.tone?'T ':'')+(v.noise?'N':'')||'—'));
-   paintChipScope(el<HTMLCanvasElement>('chipScope'+index),s.scope,i);
-  }
-  chipText('chipMeta'+c,'Шум: '+(r[6]&31)+' · ENV '+((r[12]<<8)|r[11])+' / '+chipHex(r[13])+' · '+(s.clock/1000000).toFixed(3)+' MHz');
+  chipText('chipMeta'+c,'Шум: '+(r[6]&31)+' · ENV '+((r[12]<<8)|r[11])+' / '+chipHex(r[13])+'\n'+(s.clock/1000000).toFixed(3)+' MHz');
  }else{
-  for(let i=0;i<3;i++){const v=sidVoice(r,s.clock,i);chipText('chipVoice'+(c*3+i),'V'+(i+1)+' · ≈'+v.frequency.toFixed(1)+' Hz · '+v.wave+' · '+(v.gate?'GATE ':'')+(v.sync?'SYNC ':'')+(v.ring?'RING ':'')+(v.test?'TEST ':'')+'ADSR '+[v.attack,v.decay,v.sustain,v.release].map(n=>n.toString(16).toUpperCase()).join('/')+' · PW '+v.pulse);paintChipScope(el<HTMLCanvasElement>('chipScope'+(c*3+i)),s.scope,i)}
-  chipText('chipMeta'+c,'VOL '+(r[24]&15)+' · FC '+((r[22]<<3)|(r[21]&7))+' · RES '+(r[23]>>4)+' · '+(s.model??'SID'));
+  chipText('chipMeta'+c,'VOL '+(r[24]&15)+' · FC '+((r[22]<<3)|(r[21]&7))+' · RES '+(r[23]>>4)+'\n'+(s.model??'SID'));
  }
 }
 function syncChipPanel(){
@@ -925,7 +923,7 @@ function syncChipPanel(){
  if(count!==renderedChipCount||kind!==renderedChipKind){
   renderedChipCount=count;renderedChipKind=kind;buildChipInspector(count,isSID);positionChip();
   el('chipModelRow').hidden=el('chipLayoutRow').hidden=isSID;
-  el('chipInspectorNote').textContent=isSID?'SID: выходы голосов до аналогового фильтра и микшера. Частота номинальная; показаны записываемые регистры 00–18.':'Осциллограммы: выходы каналов до стереомикса и фильтров. T — тон, N — шум, ENV — огибающая.';
+  el('chipInspectorNote').textContent=isSID?'SID: выходы голосов до аналогового фильтра и микшера. G/S/R/T — GATE/SYNC/RING/TEST. Частота номинальная; показаны записываемые регистры 00–18.':'Осциллограммы: выходы каналов до стереомикса и фильтров. T — тон, N — шум, ENV — огибающая.';
  }
  if(panel.hidden&&chipWanted)setChipOpen(true,false,false);
  player?.setChipInspect(!panel.hidden&&!win.hidden&&!document.hidden);
