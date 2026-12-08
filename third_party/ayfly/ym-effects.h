@@ -6,6 +6,7 @@ struct YMVoiceFX {
  unsigned length,flags;
  double pos,step,sidPhase,sidStep;
  unsigned sidVolume;
+ bool sinus;
 };
 struct YMEffects {
  YMVoiceFX voices[3];
@@ -31,13 +32,12 @@ static void ymCommand(const Dump &d,const uint8_t *r,unsigned slot,unsigned rate
  if(kind==1){
   unsigned n=r[8+voice]&31;
   if(n<d.drumCount)drumStart(voice,d.drums[n].data,d.drums[n].size,d.flags,frequency,rate);
- }else if(kind==0){
-  auto &v=effects.voices[voice];v.sidStep=(double)frequency/(2*rate);v.sidVolume=r[8+voice]&15;
+ }else if(kind==0||kind==2){
+  auto &v=effects.voices[voice];v.sinus=kind==2;v.sidStep=(double)frequency/((v.sinus?8:2)*rate);v.sidVolume=r[8+voice]&15;
  }else if(kind==3){
   effects.syncStep=(double)frequency/rate;effects.syncPhase=0;effects.syncShape=r[8+voice]&15;
  }
- // Sinus-SID (kind 2) is not specified by a working ST-Sound reference
- // implementation. Do not treat it as square-wave SID.
+
 }
 static void ymFrame(const Dump &d,unsigned frame,uint8_t *r,unsigned rate){
  uint8_t previous11=r[11],previous12=r[12];
@@ -65,8 +65,13 @@ static void ymSample(ayumi &chip){
  for(unsigned i=0;i<3;++i){
   auto &v=effects.voices[i];auto &c=chip.channels[i];c.pcm_active=0;
   if(v.sidStep>0){
-   ayumi_set_volume(&chip,i,v.sidPhase>=.5?v.sidVolume:0);
-   c.e_on=0;
+   // YM6 original format spec describes an eight-step signed sine loop,
+   // one sample per timer interrupt. The original SIDSINPOWER is unspecified;
+   // use half-scale amplitude to retain headroom in the mixed PSG output.
+   if(v.sinus){
+    static const double wave[]={0,.7071067811865475,1,.7071067811865475,0,-.7071067811865475,-1,-.7071067811865475};
+    c.pcm_active=1;c.pcm_level=wave[(unsigned)(v.sidPhase*8)&7]*v.sidVolume/32.0;
+   }else{ayumi_set_volume(&chip,i,v.sidPhase>=.5?v.sidVolume:0);c.e_on=0;}
    v.sidPhase+=v.sidStep;v.sidPhase-=(unsigned)v.sidPhase;
    continue; // SID takes precedence on the same voice, as in ST-Sound.
   }

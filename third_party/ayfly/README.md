@@ -15,7 +15,7 @@ registers.h contains a bounded canonical-Huffman LH5 decoder and YM/VTX
 register-dump readers; PSG commands are decoded in bridge.cpp. YM2 uses the
 fixed ST-Sound sample bank; YM5/6 embedded digidrums (unsigned/signed 8-bit and
 4-bit DAC levels), square-wave SID and sync-buzzer are decoded in ym-effects.h.
-Sinus-SID is not implemented; MIX1 and YMT1/2 are not supported by this decoder.
+Sinus-SID uses the eight-step sine loop from the original YM6 specification, with a chosen half-scale gain. MIX1 and YMT1/2 use bounded PCM playback; the CHIP controls are disabled for these sampled formats.
 The timer effects are scheduled at the PCM sample rate, not cycle-accurately.
 The YM2 sample bank in ym2-drums.h is vendored from Arnaud Carré’s ST-Sound
 (commit a27c29339bed5076cd3342cae8270d2e813b914c), with the original license.
@@ -39,3 +39,5 @@ The existing 30-minute guard remains an emergency bound, not an algorithm
 for identifying loops. libopenmpt retains repeat_count=0 so its own
 finite pattern loops and infinite-loop detection work without replaying
 ordinary finite songs. See the synthetic regression tests.
+
+YM6 effect specification: https://www.lynn3686.com/ym3456_tidy.html (Arnaud Carré). MIX1 and YMT layouts and repeat semantics: ST-Sound, commit a27c29339bed5076cd3342cae8270d2e813b914c.

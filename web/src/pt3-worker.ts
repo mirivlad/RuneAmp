@@ -1,6 +1,6 @@
 import {chipArguments,normalizeChipSettings,defaultChipSettings} from './chip-control.ts';
 import {splitTurboSound,validSinglePT3} from './turbosound.ts';
-type WasmAY={memory:WebAssembly.Memory;rr_input:()=>number;rr_output:()=>number;rr_init:(length:number,rate:number,format:number)=>number;rr_render:(n:number)=>number;rr_ended:()=>number;rr_chip_control:(model:number,layout:number,mask:number)=>void;rr_chip_model:()=>number};
+type WasmAY={memory:WebAssembly.Memory;rr_input:()=>number;rr_output:()=>number;rr_init:(length:number,rate:number,format:number)=>number;rr_render:(n:number)=>number;rr_ended:()=>number;rr_chip_control:(model:number,layout:number,mask:number)=>void;rr_chip_model:()=>number;rr_chip_count:()=>number};
 const worker=self as unknown as {onmessage:(e:MessageEvent)=>void;postMessage:(data:unknown,transfer?:Transferable[])=>void};
 let chips:WasmAY[]=[];let settings=defaultChipSettings();
 function applyChipSettings(){chips.forEach((w,i)=>w.rr_chip_control(...chipArguments(settings,i)));}
@@ -13,7 +13,7 @@ worker.onmessage=async({data})=>{try{
   if(format===13&&!parts)throw Error('Не найден контейнер 02TS.');
   const modules=parts??[file];
   if(pt3&&modules.some(b=>!validSinglePT3(b)))throw Error('Неподдерживаемый или повреждённый PT3.');
-  const wasmUrl=new URL(data.wasmUrl);wasmUrl.searchParams.set("abi","2");
+  const wasmUrl=new URL(data.wasmUrl);wasmUrl.searchParams.set("abi","3");
   const response=await fetch(wasmUrl);if(!response.ok)throw Error('Модуль проигрывателя не найден.');
   const compiled=await WebAssembly.compile(await response.arrayBuffer());
   chips=[];
@@ -24,7 +24,7 @@ worker.onmessage=async({data})=>{try{
    if(result!==1)throw Error('Не удалось распознать музыкальный модуль.');
    chips.push(w);
   }
-  const models=chips.map(w=>w.rr_chip_model());applyChipSettings();worker.postMessage({type:'ready',chips:chips.length,models});return;
+  const models=chips.map(w=>w.rr_chip_model());applyChipSettings();worker.postMessage({type:'ready',chips:chips.reduce((n,w)=>n+w.rr_chip_count(),0),models});return;
  }
  if(data.type==='chunk'&&chips.length){
   const frames=4096,mixed=new Float32Array(frames*2);let count=0;

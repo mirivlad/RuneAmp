@@ -90,7 +90,7 @@ func (a *App) resolveShare(s shareRecord) (shareView, error) {
 	}
 	a.mu.RLock()
 	for _, id := range ids {
-		if t, ok := a.tracks[id]; ok {
+		if t, ok := a.lookupTrackLocked(id); ok {
 			v.Tracks = append(v.Tracks, t)
 		}
 	}
@@ -163,7 +163,7 @@ func (a *App) shareCreate(ac *Accounts) http.HandlerFunc {
 		}
 		if p.Kind == "track" {
 			p.Scope = ""
-			if len(p.Target) != 32 {
+			if !validTrackID(p.Target) {
 				fail(w, 400, "Некорректный трек")
 				return
 			}
