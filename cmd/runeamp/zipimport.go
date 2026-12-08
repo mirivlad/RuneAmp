@@ -21,7 +21,7 @@ import (
 const (
 	maxZIPUpload   int64 = 2 << 30
 	maxZIPExpanded int64 = 8 << 30
-	maxZIPEntries        = 50000
+	maxZIPEntries        = 500000
 	maxZIPDepth          = 12
 )
 
@@ -37,12 +37,14 @@ type zipReport struct {
 	Warnings    []string `json:"warnings,omitempty"`
 }
 type zipImport struct {
-	ctx     context.Context
-	root    *os.Root
-	work    *os.Root
-	report  zipReport
-	budget  int64
-	entries int
+	ctx      context.Context
+	root     *os.Root
+	work     *os.Root
+	report   zipReport
+	budget   int64
+	entries  int
+	limits   archiveLimits
+	progress func(zipReport, int, string)
 }
 
 func randomName() (string, error) {
@@ -67,7 +69,8 @@ func (r contextReader) Read(b []byte) (int, error) {
 
 // Only malformed archive data is recoverable. Limits, cancellation and disk
 // failures must still abort the transaction.
-var errDamagedZIP = errors.New("повреждённый или неподдерживаемый ZIP")
+var errZIP64 = errors.New("ZIP64")
+var errDamagedZIP = errors.New("повреждённый или неподдерживаемый архив")
 
 func damaged(e error) error { return fmt.Errorf("%w: %v", errDamagedZIP, e) }
 func archiveReadError(e error) error {
@@ -99,8 +102,8 @@ func (z *zipImport) warn(name string, archive bool, e error) {
 }
 
 // Inspect the end record before the ZIP reader allocates the central directory.
-func boundedZIP(f *os.File, size int64) (*zip.Reader, error) {
-	if size > maxZIPUpload {
+func boundedZIP(f *os.File, size int64, limits archiveLimits) (*zip.Reader, error) {
+	if size > limits.upload {
 		return nil, errors.New("Превышен лимит размера ZIP")
 	}
 	if size < 22 {
@@ -124,9 +127,9 @@ func boundedZIP(f *os.File, size int64) (*zip.Reader, error) {
 		count := int(binary.LittleEndian.Uint16(b[i+10:]))
 		central := binary.LittleEndian.Uint32(b[i+12:])
 		if count == 65535 || central == 0xffffffff || binary.LittleEndian.Uint32(b[i+16:]) == 0xffffffff {
-			return nil, damaged(errors.New("ZIP64 не поддерживается"))
+			return nil, errZIP64
 		}
-		if count > maxZIPEntries || central > 32<<20 {
+		if count > limits.entries || central > 128<<20 {
 			return nil, errors.New("Слишком много записей ZIP")
 		}
 		// Validate the real central directory, not just the claimed entry count.
@@ -189,6 +192,9 @@ func (z *zipImport) copyEntry(f *zip.File, dst *os.File, limit int64) (int64, er
 	if f.UncompressedSize64 > uint64(limit) || f.UncompressedSize64 > uint64(z.budget) {
 		return 0, errors.New("Превышен лимит распаковки ZIP")
 	}
+	if e := spaceCheck(dst, int64(f.UncompressedSize64)); e != nil {
+		return 0, e
+	}
 	src, e := f.Open()
 	if e != nil {
 		return 0, archiveReadError(e)
@@ -207,22 +213,49 @@ func (z *zipImport) copyEntry(f *zip.File, dst *os.File, limit int64) (int64, er
 	}
 	return n, nil
 }
-func (z *zipImport) extract(f *os.File, size int64, prefix string, depth int) error {
-	if depth > maxZIPDepth {
-		return errors.New("Слишком глубокая вложенность ZIP")
+func (z *zipImport) countEntry() error {
+	z.entries++
+	if z.entries > z.limits.entries {
+		return errors.New("Превышен лимит количества записей архива")
 	}
-	archive, e := boundedZIP(f, size)
+	if z.progress != nil && z.entries%128 == 0 {
+		z.progress(z.report, z.entries, "extracting")
+	}
+	return z.ctx.Err()
+}
+func (z *zipImport) extractNamed(f *os.File, size int64, name, prefix string, depth int) error {
+	if depth > z.limits.depth {
+		return errors.New("Слишком глубокая вложенность архивов")
+	}
+	if size > z.limits.upload {
+		return errors.New("Архив превышает лимит загрузки")
+	}
+	var magic [4]byte
+	_, _ = f.ReadAt(magic[:], 0)
+	if archiveSuffix(name) != ".zip" && string(magic[:2]) != "PK" {
+		return z.readArchive(f, name, prefix, depth)
+	}
+	archive, e := boundedZIP(f, size, z.limits)
+	if errors.Is(e, errZIP64) {
+		return z.readArchive(f, name, prefix, depth)
+	}
 	if e != nil {
 		return e
+	}
+	return z.extractZIP(archive, prefix, depth)
+}
+func (z *zipImport) extractZIP(archive *zip.Reader, prefix string, depth int) error {
+	var e error
+	if depth > z.limits.depth {
+		return errors.New("Слишком глубокая вложенность ZIP")
 	}
 	z.report.Archives++
 	for _, entry := range archive.File {
 		if e = z.ctx.Err(); e != nil {
 			return e
 		}
-		z.entries++
-		if z.entries > maxZIPEntries {
-			return errors.New("Слишком много записей во вложенных ZIP")
+		if e = z.countEntry(); e != nil {
+			return e
 		}
 		name := entry.Name
 		if !utf8.ValidString(name) {
@@ -255,7 +288,7 @@ func (z *zipImport) extract(f *os.File, size int64, prefix string, depth int) er
 			z.report.Skipped++
 			continue
 		}
-		if strings.EqualFold(path.Ext(rel), ".zip") {
+		if archiveSuffix(rel) != "" {
 			temp, e := randomName()
 			if e != nil {
 				return e
@@ -264,9 +297,9 @@ func (z *zipImport) extract(f *os.File, size int64, prefix string, depth int) er
 			if e != nil {
 				return e
 			}
-			n, e := z.copyEntry(entry, nested, maxZIPUpload)
+			n, e := z.copyEntry(entry, nested, z.limits.upload)
 			if e == nil {
-				e = z.extract(nested, n, path.Dir(target), depth+1)
+				e = z.extractNamed(nested, n, rel, path.Dir(target), depth+1)
 			}
 			ce := nested.Close()
 			re := z.work.Remove(temp)
@@ -346,9 +379,21 @@ func (z *zipImport) extract(f *os.File, size int64, prefix string, depth int) er
 }
 
 func (a *App) importZIP(w http.ResponseWriter, r *http.Request) {
+	var cleanup []func()
+	transferred := false
+	release := func() {
+		for i := len(cleanup) - 1; i >= 0; i-- {
+			cleanup[i]()
+		}
+	}
+	defer func() {
+		if !transferred {
+			release()
+		}
+	}()
 	select {
 	case a.uploadSlots <- struct{}{}:
-		defer func() { <-a.uploadSlots }()
+		cleanup = append(cleanup, func() { <-a.uploadSlots })
 	default:
 		fail(w, 503, "Загрузка занята")
 		return
@@ -367,7 +412,8 @@ func (a *App) importZIP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Папка назначения недоступна")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxZIPUpload+65536)
+	limits := importLimits()
+	r.Body = http.MaxBytesReader(w, r.Body, limits.upload+65536)
 	mr, e := r.MultipartReader()
 	if e != nil {
 		fail(w, 400, "Ожидается multipart")
@@ -380,13 +426,14 @@ func (a *App) importZIP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer part.Close()
 	name := part.FileName()
-	base := strings.TrimSuffix(name, path.Ext(name))
-	if !strings.EqualFold(path.Ext(name), ".zip") || !validDirectory(base) || base == "." || strings.ContainsAny(base, "/:") {
-		fail(w, 400, "Некорректное имя ZIP")
+	suffix := archiveSuffix(name)
+	base := name[:len(name)-len(suffix)]
+	if suffix == "" || !validDirectory(base) || base == "." || strings.ContainsAny(base, "/:") {
+		fail(w, 400, "Некорректное имя архива")
 		return
 	}
 	if _, ok := zipPath(base); !ok {
-		fail(w, 400, "Некорректное имя ZIP")
+		fail(w, 400, "Некорректное имя архива")
 		return
 	}
 	parent, e := root.OpenRoot(dir)
@@ -394,13 +441,13 @@ func (a *App) importZIP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Папка недоступна")
 		return
 	}
-	defer parent.Close()
+	cleanup = append(cleanup, func() { _ = parent.Close() })
 	parentFD, e := parent.Open(".")
 	if e != nil {
 		fail(w, 500, "Папка недоступна")
 		return
 	}
-	defer parentFD.Close()
+	cleanup = append(cleanup, func() { _ = parentFD.Close() })
 	if _, e = parent.Lstat(base); e == nil {
 		fail(w, 409, "Папка с именем архива уже существует")
 		return
@@ -417,13 +464,13 @@ func (a *App) importZIP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Не удалось создать временную папку")
 		return
 	}
-	defer parent.RemoveAll(temp)
+	cleanup = append(cleanup, func() { _ = parent.RemoveAll(temp) })
 	work, e := parent.OpenRoot(temp)
 	if e != nil {
 		fail(w, 500, "Ошибка подготовки импорта")
 		return
 	}
-	defer work.Close()
+	cleanup = append(cleanup, func() { _ = work.Close() })
 	if e = work.Mkdir("result", 0755); e != nil {
 		fail(w, 500, "Ошибка подготовки импорта")
 		return
@@ -433,94 +480,127 @@ func (a *App) importZIP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка подготовки импорта")
 		return
 	}
-	defer result.Close()
+	cleanup = append(cleanup, func() { _ = result.Close() })
 	archive, e := work.OpenFile("source.zip", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if e != nil {
 		fail(w, 500, "Ошибка подготовки импорта")
 		return
 	}
-	defer archive.Close()
-	n, e := io.Copy(archive, io.LimitReader(contextReader{r.Context(), part}, maxZIPUpload+1))
-	if e != nil || n > maxZIPUpload {
-		fail(w, 400, "ZIP превышает 2 ГиБ или загрузка прервана")
+	cleanup = append(cleanup, func() { _ = archive.Close() })
+	n, e := io.Copy(&spaceWriter{f: archive}, io.LimitReader(contextReader{r.Context(), part}, limits.upload+1))
+	if e != nil || n > limits.upload {
+		fail(w, 400, "Архив превышает лимит или загрузка прервана")
 		return
 	}
-	z := zipImport{ctx: r.Context(), root: result, work: work, budget: maxZIPExpanded}
-	if e = z.extract(archive, n, ".", 0); e != nil {
-		fail(w, 422, "Импорт отменён: "+e.Error())
-		return
-	}
-	if z.report.Tracks == 0 {
-		fail(w, 422, "В архиве нет поддерживаемой музыки")
-		return
-	}
-	full := path.Join(dir, base)
-	if !validDirectory(full) {
-		fail(w, 400, "Слишком длинный путь")
-		return
-	}
-	// Prepare the entire index delta before publishing. No partially imported directory is visible.
-	tracks := make([]Track, 0, z.report.Tracks)
-	e = fs.WalkDir(result.FS(), ".", func(p string, d fs.DirEntry, e error) error {
-		if e != nil {
-			return e
+	run := func(ctx context.Context, w http.ResponseWriter, j *archiveJob) {
+		z := zipImport{ctx: ctx, root: result, work: work, budget: limits.expanded, limits: limits}
+		if j != nil {
+			z.progress = j.progress
 		}
-		if d.IsDir() {
+
+		if e = z.extractNamed(archive, n, name, ".", 0); e != nil {
+			fail(w, 422, "Импорт отменён: "+e.Error())
+			return
+		}
+		if z.report.Tracks == 0 {
+			fail(w, 422, "В архиве нет поддерживаемой музыки")
+			return
+		}
+		if j != nil {
+			j.progress(z.report, z.entries, "extracting")
+			j.progress(z.report, 0, "indexing")
+		}
+		full := path.Join(dir, base)
+		if !validDirectory(full) {
+			fail(w, 400, "Слишком длинный путь")
+			return
+		}
+		// Prepare the entire index delta before publishing. No partially imported directory is visible.
+		tracks := make([]Track, 0, z.report.Tracks)
+		e = fs.WalkDir(result.FS(), ".", func(p string, d fs.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			if e = ctx.Err(); e != nil {
+				return e
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if !validDirectory(path.Join(full, p)) {
+				return errors.New("Слишком длинный путь")
+			}
+			info, e := d.Info()
+			if e != nil {
+				return e
+			}
+			if t, ok := makeTrack(source, path.Join(full, p), info.Size()); ok {
+				tracks = append(tracks, extractMetadata(classifyAY(t, result, p), result, p))
+				if j != nil && len(tracks)%128 == 0 {
+					j.progress(z.report, len(tracks), "indexing")
+				}
+			}
 			return nil
-		}
-		if !validDirectory(path.Join(full, p)) {
-			return errors.New("Слишком длинный путь")
-		}
-		info, e := d.Info()
+		})
 		if e != nil {
-			return e
+			fail(w, 422, "Импорт отменён: "+e.Error())
+			return
 		}
-		if t, ok := makeTrack(source, path.Join(full, p), info.Size()); ok {
-			tracks = append(tracks, extractMetadata(classifyAY(t, result, p), result, p))
+		if j != nil {
+			j.progress(z.report, len(tracks), "indexing")
+			j.progress(z.report, z.entries, "publishing")
 		}
-		return nil
-	})
-	if e != nil {
-		fail(w, 422, "Импорт отменён: "+e.Error())
-		return
-	}
-	a.scanMu.Lock()
-	defer a.scanMu.Unlock()
-	if r.Context().Err() != nil {
-		return
-	}
-	if !safeDirectory(root, dir) {
-		fail(w, 409, "Папка назначения изменилась")
-		return
-	}
-	current, e := root.Open(dir)
-	if e != nil {
-		fail(w, 409, "Папка назначения изменилась")
-		return
-	}
-	oldInfo, e1 := parentFD.Stat()
-	newInfo, e2 := current.Stat()
-	current.Close()
-	if e1 != nil || e2 != nil || !os.SameFile(oldInfo, newInfo) {
-		fail(w, 409, "Папка назначения изменилась")
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	// Linux atomic, no-replace publication, including a concurrent external writer.
-	fd := int(parentFD.Fd())
-	if e = unix.Renameat2(fd, path.Join(temp, "result"), fd, base, unix.RENAME_NOREPLACE); e != nil {
-		if errors.Is(e, fs.ErrExist) {
-			fail(w, 409, "Папка с именем архива уже существует")
-		} else {
-			fail(w, 500, "Не удалось опубликовать импорт: "+e.Error())
+		a.scanMu.Lock()
+		defer a.scanMu.Unlock()
+		if ctx.Err() != nil {
+			return
 		}
+		if !safeDirectory(root, dir) {
+			fail(w, 409, "Папка назначения изменилась")
+			return
+		}
+		current, e := root.Open(dir)
+		if e != nil {
+			fail(w, 409, "Папка назначения изменилась")
+			return
+		}
+		oldInfo, e1 := parentFD.Stat()
+		newInfo, e2 := current.Stat()
+		current.Close()
+		if e1 != nil || e2 != nil || !os.SameFile(oldInfo, newInfo) {
+			fail(w, 409, "Папка назначения изменилась")
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		// Linux atomic, no-replace publication, including a concurrent external writer.
+		fd := int(parentFD.Fd())
+		if e = unix.Renameat2(fd, path.Join(temp, "result"), fd, base, unix.RENAME_NOREPLACE); e != nil {
+			if errors.Is(e, fs.ErrExist) {
+				fail(w, 409, "Папка с именем архива уже существует")
+			} else {
+				fail(w, 500, "Не удалось опубликовать импорт: "+e.Error())
+			}
+			return
+		}
+		for _, t := range tracks {
+			t = a.resolveID(t)
+			a.tracks[t.ID] = t
+		}
+		z.report.Path = full
+		respond(w, z.report)
+	}
+	if r.URL.Path == "/api/import-archive" {
+		j, ok := a.startArchive(name, run, release)
+		if !ok {
+			fail(w, 409, "Другой импорт уже выполняется")
+			return
+		}
+		transferred = true
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		respond(w, j.snapshot())
 		return
 	}
-	for _, t := range tracks {
-		t = a.resolveID(t)
-		a.tracks[t.ID] = t
-	}
-	z.report.Path = full
-	respond(w, z.report)
+	run(r.Context(), w, nil)
 }

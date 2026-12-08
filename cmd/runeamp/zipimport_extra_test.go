@@ -38,8 +38,8 @@ func TestZIPExpandedBudget(t *testing.T) {
 	}
 	defer f.Close()
 	f.Write(data)
-	z := zipImport{ctx: context.Background(), root: r, work: work, budget: 5}
-	if e = z.extract(f, int64(len(data)), ".", 0); e == nil {
+	z := zipImport{ctx: context.Background(), root: r, work: work, budget: 5, limits: importLimits()}
+	if e = z.extractNamed(f, int64(len(data)), "source.zip", ".", 0); e == nil {
 		t.Fatal("budget ignored")
 	}
 	if z.report.Tracks != 0 {
