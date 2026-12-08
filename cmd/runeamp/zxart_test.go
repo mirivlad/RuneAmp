@@ -43,7 +43,7 @@ func zxTestClient(t *testing.T, b []byte, requests *int) *zxClient {
 		case strings.HasPrefix(r.URL.Path, "/file/id:1/"):
 			w.Write(b)
 		case strings.Contains(r.URL.Path, "export:author"):
-			fmt.Fprint(w, `{"totalAmount":1,"start":0,"limit":200,"responseStatus":"success","responseData":{"author":[{"id":7,"title":"Composer"}]}}`)
+			fmt.Fprint(w, `{"totalAmount":1,"start":0,"limit":200,"responseStatus":"success","responseData":{"author":[{"id":7,"title":"Different composer"}]}}`)
 		case strings.Contains(r.URL.Path, "export:zxMusic"):
 			fmt.Fprint(w, `{"totalAmount":1,"start":0,"limit":200,"responseStatus":"success","responseData":{"zxMusic":[{"id":1,"title":"Track title","internalTitle":"Track title","url":"https://zxart.ee/music/1","originalUrl":"https://zxart.ee/file/id:1/filename:track.pt3","originalFileName":"Track%20title.pt3","type":"PT3","year":1998,"authorIds":[7]}]}}`)
 		default:
@@ -231,5 +231,112 @@ func TestZXArtChangedFileInvalidation(t *testing.T) {
 	}
 	if v := get(); v.Year != "" || v.Author != "manual" || len(v.MetadataOrigins) != 0 {
 		t.Fatal(v)
+	}
+}
+
+func TestZXArtReviewConfidence(t *testing.T) {
+	a, tracks, _ := zxFixture(t)
+	_ = a
+	tr := tracks["Track title.pt3"]
+	r := zxRecord{ID: 1, Title: "Track title", Author: "Composer", Type: "PT3", Filename: "Other.pt3", URL: "https://zxart.ee/music/1"}
+	check := func(rs []zxRecord, level string, id int64) {
+		t.Helper()
+		got, n := zxConfidence(tr, rs)
+		if got != level || n != id {
+			t.Fatal(got, n, level, id)
+		}
+	}
+	check([]zxRecord{r}, "tags", 1)
+	second := r
+	second.ID = 2
+	check([]zxRecord{r, second}, "ambiguous", 0)
+	second.Title = "Different"
+	second.Author = "Different"
+	second.Filename = "Track%20title.pt3"
+	check([]zxRecord{r, second}, "tags", 1)
+	check([]zxRecord{second}, "filename", 2)
+	second.Filename = "Unrelated.pt3"
+	check([]zxRecord{second}, "single", 2)
+	check([]zxRecord{second, second}, "ambiguous", 0)
+	check(make([]zxRecord, 8), "ambiguous", 0)
+}
+func TestZXArtBulkLegacySavedResults(t *testing.T) {
+	a, tracks, _ := zxFixture(t)
+	items := []zxReviewChoice{}
+	for i, name := range []string{"Track title.pt3", "Other.pt3", "No metadata.pt3"} {
+		tr := tracks[name]
+		h, e := a.hashDuplicate(context.Background(), tr, make([]byte, 128<<10))
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := zxRecord{ID: int64(i + 1), Title: "Canonical", Author: "New author", Filename: name, Type: "PT3", URL: "https://zxart.ee/music/1", Year: json.RawMessage("1998")}
+		m := zxMatch{TrackID: tr.ID, Name: name, SHA: h, State: "proposed", Records: []zxRecord{r}}
+		if i == 2 {
+			r.ID = 9
+			m.Records = append(m.Records, r)
+		}
+		raw, _ := json.Marshal(m)
+		if _, e = a.db.Exec("INSERT INTO zxart_matches VALUES(?,?)", tr.ID, string(raw)); e != nil {
+			t.Fatal(e)
+		}
+		items = append(items, zxReviewChoice{tr.ID, int64(i + 1)})
+	}
+	// Simulate records persisted by 0.14.0, with no new catalog lookup.
+	w := httptest.NewRecorder()
+	a.zxReview(w, httptest.NewRequest("GET", "/api/admin/zxart/review", nil))
+	var review []zxReviewItem
+	if e := json.Unmarshal(w.Body.Bytes(), &review); e != nil || len(review) != 3 {
+		t.Fatal(w.Body.String(), e)
+	}
+	if _, e := a.db.Exec("INSERT INTO track_metadata VALUES(?,?,?)", items[0].ID, "author", "My author"); e != nil {
+		t.Fatal(e)
+	}
+	result, e := a.zxApplyReview(context.Background(), items, "fill")
+	if e != nil || result.Applied != 2 || result.Skipped != 1 {
+		t.Fatal(result, e)
+	}
+	ts := []Track{tracks["Track title.pt3"], tracks["Other.pt3"], tracks["No metadata.pt3"]}
+	if e = a.applyMetadata(ts); e != nil {
+		t.Fatal(e)
+	}
+	if ts[0].Author != "My author" || ts[0].Year != "1998" || ts[1].MetadataOrigins["year"].Method != "bulk" || ts[2].Year != "" {
+		t.Fatal(ts)
+	}
+	result, e = a.zxApplyReview(context.Background(), items, "force")
+	if e != nil || result.Applied != 0 || result.Skipped != 3 {
+		t.Fatal(result, e)
+	}
+}
+
+func TestZXArtAutoTagsWithoutDownloads(t *testing.T) {
+	a, tracks, _ := zxFixture(t)
+	r := zxRecord{ID: 1, Title: "Track title", AuthorIDs: []int64{7}, Type: "PT3", Filename: "Track%20title.pt3", URL: "https://zxart.ee/music/1", Year: json.RawMessage("1998")}
+	raw, _ := json.Marshal(r)
+	if _, e := a.db.Exec("INSERT INTO zxart_authors VALUES(7,'Composer')"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := a.db.Exec("INSERT INTO zxart_catalog(id,record) VALUES(1,?)", string(raw)); e != nil {
+		t.Fatal(e)
+	}
+	s := zxStatus{State: "running", Phase: "matching", Mode: "fill", Verify: false, Total: len(tracks)}
+	for _, x := range tracks {
+		if _, e := a.db.Exec("INSERT INTO zxart_queue(id) VALUES(?)", x.ID); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := a.processZX(context.Background(), &s, nil); e != nil {
+		t.Fatal(e)
+	}
+	if s.Checked != 4 || s.Tagged != 3 || s.Proposed != 0 || s.Matched != 0 || s.Skipped != 1 {
+		t.Fatal(s)
+	}
+	ts := []Track{tracks["Track title.pt3"], tracks["Other.pt3"], tracks["No metadata.pt3"]}
+	if e := a.applyMetadata(ts); e != nil {
+		t.Fatal(e)
+	}
+	for _, x := range ts {
+		if x.Year != "1998" || x.MetadataOrigins["year"].Method != "tags" {
+			t.Fatal(x)
+		}
 	}
 }

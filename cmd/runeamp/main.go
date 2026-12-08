@@ -550,6 +550,8 @@ func main() {
 	mux.HandleFunc("GET /api/admin/zxart", accounts.require("admin", a.zxStatus))
 	mux.HandleFunc("POST /api/admin/zxart", accounts.require("admin", a.zxControl))
 	mux.HandleFunc("GET /api/admin/zxart/matches", accounts.require("admin", a.zxMatches))
+	mux.HandleFunc("GET /api/admin/zxart/review", accounts.require("admin", a.zxReview))
+	mux.HandleFunc("POST /api/admin/zxart/bulk", accounts.require("admin", a.zxBulkApprove))
 	mux.HandleFunc("POST /api/admin/zxart/approve", accounts.require("admin", a.zxApprove))
 	mux.HandleFunc("PATCH /api/admin/metadata", accounts.require("admin", a.updateMetadata))
 	mux.HandleFunc("POST /api/admin/check-audio/{id}", accounts.require("admin", a.checkAudio))

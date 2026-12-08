@@ -442,3 +442,6 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #zxartMatches .info>div{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 #zxartMatches a{color:inherit;text-decoration:underline;overflow-wrap:anywhere}
 #zxartMatches small{overflow-wrap:anywhere}
+
+#zxartMatches .info>label{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+#zxartMatches .info>label input{flex-shrink:0;margin-top:3px}

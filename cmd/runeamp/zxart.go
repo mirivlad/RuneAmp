@@ -242,7 +242,11 @@ type zxStatus struct {
 	Matched      int    `json:"matched"`
 	Proposed     int    `json:"proposed"`
 	Approved     int    `json:"approved"`
+	Tagged       int    `json:"tagged"`
 	Pending      int    `json:"pending"`
+	ReviewTagged int    `json:"reviewTagged"`
+	ReviewBulk   int    `json:"reviewBulk"`
+	ReviewManual int    `json:"reviewManual"`
 	NotFound     int    `json:"notFound"`
 	Skipped      int    `json:"skipped"`
 	Errors       int    `json:"errors"`
@@ -254,6 +258,7 @@ type zxMatch struct {
 	SHA     string     `json:"sha256"`
 	Records []zxRecord `json:"records"`
 	State   string     `json:"state"`
+	Method  string     `json:"method,omitempty"`
 }
 
 func (a *App) initZX() error {
@@ -317,7 +322,12 @@ func (a *App) zxStatus(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка БД")
 		return
 	}
-	if e = a.db.QueryRow("SELECT COUNT(*) FROM zxart_matches WHERE json_extract(record,'$.state')='proposed'").Scan(&s.Pending); e != nil {
+	if e = a.db.QueryRow(`SELECT
+ COALESCE(SUM(CASE WHEN json_extract(record,'$.state')='proposed' THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN json_extract(record,'$.state')='approved' AND json_extract(record,'$.method')='tags' THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN json_extract(record,'$.state')='approved' AND json_extract(record,'$.method')='bulk' THEN 1 ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN json_extract(record,'$.state')='approved' AND COALESCE(json_extract(record,'$.method'),'manual')='manual' THEN 1 ELSE 0 END),0)
+ FROM zxart_matches`).Scan(&s.Pending, &s.ReviewTagged, &s.ReviewBulk, &s.ReviewManual); e != nil {
 		fail(w, 500, "Ошибка БД")
 		return
 	}
@@ -711,7 +721,10 @@ func (a *App) processZX(ctx context.Context, s *zxStatus, c *zxClient) error {
 			if m.State == "matched" || m.State == "approved" {
 				method := "sha256"
 				if m.State == "approved" {
-					method = "manual"
+					method = m.Method
+					if method == "" {
+						method = "manual"
+					}
 				}
 				if e = zxApply(tx, p.t, m.Records[0], m.SHA, s.Mode, method); e != nil {
 					return e
@@ -735,7 +748,11 @@ func (a *App) processZX(ctx context.Context, s *zxStatus, c *zxClient) error {
 			case "matched":
 				next.Matched++
 			case "approved":
-				next.Approved++
+				if m.Method == "tags" {
+					next.Tagged++
+				} else {
+					next.Approved++
+				}
 			case "proposed":
 				next.Proposed++
 			case "skipped":
@@ -789,6 +806,7 @@ func (a *App) processZX(ctx context.Context, s *zxStatus, c *zxClient) error {
 				m.State = "error"
 			} else if hasApproval && hasSaved && previous.SHA == m.SHA && zxFormat(saved) == t.Format {
 				m.State = "approved"
+				m.Method = previous.Method
 				m.Records = []zxRecord{saved}
 			} else if s.Verify {
 				exact := append([]zxRecord(nil), byHash[zxKey(t.Format, m.SHA)]...)
@@ -836,6 +854,18 @@ func (a *App) processZX(ctx context.Context, s *zxStatus, c *zxClient) error {
 				} else if len(exact) > 1 {
 					m.State = "proposed"
 					m.Records = exact
+				}
+			}
+		}
+		if m.State == "proposed" {
+			if level, source := zxConfidence(t, m.Records); level == "tags" {
+				for _, candidate := range m.Records {
+					if candidate.ID == source {
+						m.State = "approved"
+						m.Method = "tags"
+						m.Records = []zxRecord{candidate}
+						break
+					}
 				}
 			}
 		}
@@ -898,7 +928,22 @@ func (a *App) zxMatches(w http.ResponseWriter, r *http.Request) {
 	if offset < 0 {
 		offset = 0
 	}
-	rows, e := a.db.Query("SELECT record FROM zxart_matches WHERE json_extract(record,'$.state')='proposed' ORDER BY id LIMIT 50 OFFSET ?", offset)
+	var rows *sql.Rows
+	var e error
+	if raw := r.URL.Query().Get("ids"); raw != "" {
+		ids := strings.Split(raw, ",")
+		if len(ids) > 50 {
+			fail(w, 400, "До 50 записей")
+			return
+		}
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		rows, e = a.db.Query("SELECT record FROM zxart_matches WHERE json_extract(record,'$.state')='proposed' AND id IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+") ORDER BY id", args...)
+	} else {
+		rows, e = a.db.Query("SELECT record FROM zxart_matches WHERE json_extract(record,'$.state')='proposed' ORDER BY id LIMIT 50 OFFSET ?", offset)
+	}
 	if e != nil {
 		fail(w, 500, "Ошибка БД")
 		return
@@ -970,6 +1015,7 @@ func (a *App) zxApprove(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			m.State = "approved"
+			m.Method = "manual"
 			m.Records = []zxRecord{candidate}
 			b, _ := json.Marshal(m)
 			if _, e = tx.Exec("UPDATE zxart_matches SET record=? WHERE id=?", string(b), p.ID); e != nil {
