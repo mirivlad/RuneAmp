@@ -46,6 +46,8 @@ type App struct {
 	roots         map[string]*os.Root
 	mu            sync.RWMutex
 	scanMu        sync.Mutex
+	archiveMu     sync.Mutex
+	archiveJob    *archiveJob
 	duplicateMu   sync.Mutex
 	duplicateJob  *duplicateJob
 	tracks        map[string]Track
@@ -542,6 +544,9 @@ func main() {
 	mux.HandleFunc("GET /api/stream/{id}", a.stream)
 	mux.HandleFunc("POST /api/upload", accounts.require("admin", a.upload))
 	mux.HandleFunc("POST /api/import-zip", accounts.require("admin", a.importZIP))
+	mux.HandleFunc("POST /api/import-archive", accounts.require("admin", a.importZIP))
+	mux.HandleFunc("GET /api/admin/archive-import", accounts.require("admin", a.archiveStatus))
+	mux.HandleFunc("DELETE /api/admin/archive-import/{id}", accounts.require("admin", a.archiveCancel))
 	mux.HandleFunc("GET /api/playlists", a.playlists)
 	mux.HandleFunc("POST /api/playlists/append", a.appendPlaylist(accounts, true))
 	mux.HandleFunc("POST /api/personal-playlists/append", a.appendPlaylist(accounts, false))

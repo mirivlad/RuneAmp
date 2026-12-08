@@ -16,6 +16,13 @@ jobs:
           go-version-file: go.mod
       - name: Ensure FFmpeg for existing audio tests
         run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
+      - name: Build streaming archive reader and fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libarchive-dev bzip2 xz-utils zstd
+          gcc -O2 -Wall -Wextra third_party/archive/read.c -larchive -o "$RUNNER_TEMP/runeamp-archive-reader"
+          gcc -O2 -Wall -Wextra third_party/archive/fixture.c -larchive -o "$RUNNER_TEMP/runeamp-archive-fixture"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: go test ./...
       - uses: actions/setup-node@v4
         with:
@@ -44,6 +51,8 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/playlist-layout.cjs
       - name: Subsong selection regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/subsongs.cjs
+      - name: Real archive import and background progress regression
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/archive-import.cjs
       - name: CHIP control and layout regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/chip-panel.cjs
       - name: Mobile queue and skin regression
