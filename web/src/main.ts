@@ -23,7 +23,7 @@ import {decodeSkin,disposeSkin,drawSkin,drawPlaylistFrame,hasPlaylistFrame,reada
 import {chipSide,defaultChipSettings,normalizeChipSettings} from './chip-control.ts';
 import {PT3Music} from './pt3.ts';
 import {formatOf,maxAYSize} from './ay-format.ts';
-type Track={id:string,name:string,path:string,source:string,format:string,size:number,mode:string,author?:string,title?:string,group?:string,year?:string,platform?:string,chip?:string,songs?:number,defaultSong?:number,song?:number,sidSeconds?:number,file?:File};
+type Track={id:string,name:string,path:string,source:string,format:string,size:number,mode:string,author?:string,title?:string,group?:string,year?:string,platform?:string,chip?:string,songs?:number,defaultSong?:number,song?:number,sidSeconds?:number,metadataOrigins?:Record<string,{id:number,url:string,updated:number,method:string}>,file?:File};
 // Resolve virtual subsong IDs from the physical library, without duplicating files.
 function songTrack(t:Track,n:number):Track{
  const base=t.id.split('~')[0],name=t.name.replace(/ · \d+\/\d+$/,'');
@@ -376,7 +376,7 @@ function applyRole(){
 async function setIdentity(id:Identity){
  const changed=identity.name!==id.name||identity.role!==id.role,first=!identityReady,oldRole=identity.role;
  if(changed){auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
- if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationGenerator').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
+ if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationGenerator').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('zxartDialog').open)el<HTMLDialogElement>('zxartDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
  identityReady=true;void restoreSmartStation();
  if(first||changed){void loadPublicStations();applyRole();renderLibrary();renderQueue();if(oldRole==='admin'&&id.role!=='admin'&&location.pathname==='/admin')window.history.replaceState(null,'','/');routePage();await fetchSaved()}
 }
@@ -966,7 +966,9 @@ function openMetadata(ids:string[]){
   mode.add(new Option('Не менять','keep'));mode.add(new Option('Установить','set'));mode.add(new Option('Восстановить из файла','reset'));
   const value=document.createElement('input');value.dataset.field=key;value.maxLength=512;value.value=single?.[key]??'';value.disabled=true;value.setAttribute('aria-label',label);
   mode.onchange=()=>{value.disabled=mode.value!=='set'};
-  row.append(title,mode,value);return row;
+  row.append(title,mode,value);
+  const origin=single?.metadataOrigins?.[key];if(origin){const a=document.createElement('a');a.textContent='ZX-Art #'+origin.id+' · '+(origin.method==='sha256'?'SHA-256':'подтверждено вручную');a.title=new Date(origin.updated*1000).toLocaleString();a.href=origin.url;a.target='_blank';a.rel='noopener noreferrer';row.append(a)}
+  return row;
  }));
  metadataDialog.showModal();
 }
@@ -991,6 +993,60 @@ btn('metadataSave').onclick=async()=>{
 };
 
 
+type ZXStatus={state:string,phase:string,mode:string,verify:boolean,authorOffset:number,authorTotal:number,musicOffset:number,catalogTotal:number,total:number,checked:number,matched:number,proposed:number,approved:number,pending:number,notFound:number,skipped:number,errors:number,error?:string};
+type ZXRecord={id:number,title:string,author?:string,year?:string|number,url:string,type:string};
+type ZXMatch={trackID:string,name:string,records:ZXRecord[]};
+const zxartDialog=el<HTMLDialogElement>('zxartDialog');
+let zxartIDs:string[]=[],zxartOffset=0,zxartTimer:number|undefined,zxartEpoch=0,zxartBusy=false,zxartState='idle',zxartLastChecked=-1;
+function zxartOpen(ids:string[]=[]){
+ if(identity.role!=='admin')return;
+ zxartIDs=[...new Set(ids)];zxartOffset=0;zxartLastChecked=-1;zxartEpoch++;el('zxartScope').textContent=ids.length?'Выбранные композиции: '+ids.length:'Вся библиотека';el('zxartMatches').replaceChildren();zxartDialog.showModal();void loadZXArt();
+}
+async function loadZXArtMatches(){
+ const epoch=zxartEpoch,offset=zxartOffset;
+ const items=await api<ZXMatch[]>('admin/zxart/matches?offset='+offset);const byID=new Map(library.map(t=>[t.id,t]));
+ if(epoch!==zxartEpoch||offset!==zxartOffset||!zxartDialog.open)return;
+ el('zxartPage').textContent=items.length?(offset+1)+'–'+(offset+items.length):'Нет записей';btn('zxartPrev').disabled=offset===0;btn('zxartNext').disabled=items.length<50;
+ el('zxartMatches').replaceChildren(...items.map(m=>{
+  const group=document.createElement('div');group.className='catalog-row';const info=document.createElement('div');info.className='info';const title=document.createElement('strong');title.textContent=m.name;info.append(title);const local=byID.get(m.trackID);if(local){const sub=document.createElement('small');sub.textContent=[local.path,local.author,local.title].filter(Boolean).join(' · ');info.append(sub)}
+  for(const candidate of m.records){
+   const line=document.createElement('div'),a=document.createElement('a');a.href=candidate.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=[candidate.author,candidate.title,candidate.year].filter(Boolean).join(' — ');
+   const approve=action('Подтвердить',async()=>{
+    if(zxartState==='running'||zxartBusy)return;
+    const mode=select('zxartMode').value;if(!confirm('Применить метаданные ZX-Art к «'+m.name+'»?'+(mode==='force'?' Существующие поля будут заменены.':'')))return;
+    zxartBusy=true;try{await api('admin/zxart/approve','POST',JSON.stringify({id:m.trackID,sourceID:candidate.id,mode}));zxartLastChecked=-1;await loadZXArt();await fetchLibrary()}catch(e){el('zxartStatus').textContent=String(e)}finally{zxartBusy=false}
+   });approve.disabled=zxartState==='running';line.append(a,approve);info.append(line)
+  }
+  group.append(info);return group
+ }));
+}
+async function loadZXArt(){
+ window.clearTimeout(zxartTimer);const epoch=zxartEpoch;
+ if(!zxartDialog.open||identity.role!=='admin')return;
+ try{
+  const s=await api<ZXStatus>('admin/zxart');if(epoch!==zxartEpoch||!zxartDialog.open)return;zxartState=s.state;
+  const running=s.state==='running',paused=['paused','failed'].includes(s.state);
+  btn('zxartStart').disabled=running;btn('zxartPause').disabled=!running;btn('zxartResume').disabled=!paused;btn('zxartCancel').disabled=!running&&!paused;
+  const states:Record<string,string>={idle:'Не запускалось',running:'Выполняется',paused:'Пауза',failed:'Ошибка — можно продолжить',done:'Завершено',cancelled:'Отменено'};
+  const phase=s.phase==='authors'?'Авторы: '+s.authorOffset+' / '+s.authorTotal:s.phase==='catalog'?'Каталог: '+s.musicOffset+' / '+s.catalogTotal:'Обработка библиотеки: '+s.checked+' / '+s.total;
+  el('zxartStatus').textContent=(states[s.state]??s.state)+(s.state==='idle'?'':' · '+phase)+(s.error?' · '+s.error:'');
+  const progress=el<HTMLProgressElement>('zxartProgress');progress.max=Math.max(1,s.phase==='authors'?s.authorTotal:s.phase==='catalog'?s.catalogTotal:s.total);progress.value=s.phase==='authors'?s.authorOffset:s.phase==='catalog'?s.musicOffset:s.phase==='matching'?s.checked:0;
+  el('zxartCounts').textContent='Подтверждено по файлу: '+s.matched+' · Ранее подтверждено вручную: '+s.approved+' · На проверку: '+s.pending+' · Не найдено: '+s.notFound+' · Пропущено: '+s.skipped+' · Ошибок: '+s.errors;
+  if(!running&&zxartLastChecked!==s.checked){zxartLastChecked=s.checked;await loadZXArtMatches();if(s.state!=='idle'&&(s.matched>0||s.approved>0))await fetchLibrary()}
+  if(running&&epoch===zxartEpoch&&zxartDialog.open)zxartTimer=window.setTimeout(()=>void loadZXArt(),1500)
+ }catch(e){if(epoch===zxartEpoch)el('zxartStatus').textContent=String(e)}
+}
+async function controlZXArt(actionName:string){
+ if(zxartBusy)return;
+ const mode=select('zxartMode').value;
+ if(actionName==='start'&&['paused','failed'].includes(zxartState)&&!confirm('Начать новую задачу вместо продолжения предыдущей? Уже сохранённые метаданные останутся.'))return;
+ if(actionName==='start'&&mode==='force'&&!confirm('Заменить существующие метаданные, включая введённые вручную, при подтверждённых совпадениях?'))return;
+ zxartBusy=true;try{await api('admin/zxart','POST',JSON.stringify({action:actionName,mode,verify:input('zxartVerify').checked,refresh:input('zxartRefreshCatalog').checked,ids:actionName==='start'?zxartIDs:[]}));zxartLastChecked=-1;await loadZXArt()}catch(e){el('zxartStatus').textContent=String(e)}finally{zxartBusy=false}
+}
+btn('zxartOpen').onclick=()=>zxartOpen();btn('metadataZXArt').onclick=()=>{metadataDialog.close();zxartOpen(metadataIDs)};
+btn('zxartClose').onclick=()=>zxartDialog.close();zxartDialog.onclose=()=>{zxartEpoch++;window.clearTimeout(zxartTimer)};
+btn('zxartStart').onclick=()=>void controlZXArt('start');btn('zxartPause').onclick=()=>void controlZXArt('pause');btn('zxartResume').onclick=()=>void controlZXArt('resume');btn('zxartCancel').onclick=()=>void controlZXArt('cancel');btn('zxartRefresh').onclick=()=>void fetchLibrary();
+btn('zxartPrev').onclick=()=>{zxartOffset=Math.max(0,zxartOffset-50);void loadZXArtMatches().catch(e=>el('zxartStatus').textContent=String(e))};btn('zxartNext').onclick=()=>{zxartOffset+=50;void loadZXArtMatches().catch(e=>el('zxartStatus').textContent=String(e))};
 type DuplicateGroup={label:string;ids:string[];size?:number};
 type DuplicateReport={state:'idle'|'running'|'done'|'cancelled';started?:string;total:number;candidates:number;checked:number;skipped:number;exact?:DuplicateGroup[];possible?:DuplicateGroup[]};
 const duplicateDialog=el<HTMLDialogElement>('duplicateDialog'),duplicateGroupsRows=new VirtualRows(el('duplicateGroups'),64),duplicateTrackRows=new VirtualRows(el('duplicateTracks'),64);

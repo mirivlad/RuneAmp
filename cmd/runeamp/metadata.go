@@ -143,7 +143,10 @@ func extractMetadata(t Track, root *os.Root, name string) Track {
 }
 func (a *App) initMetadata() error {
 	_, e := a.db.Exec("CREATE TABLE IF NOT EXISTS track_metadata (id TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(id,field))")
-	return e
+	if e != nil {
+		return e
+	}
+	return a.initZX()
 }
 func metadataField(m *Metadata, key string) *string {
 	switch key {
@@ -167,19 +170,26 @@ func (a *App) applyMetadata(ts []Track) error {
 	for i, t := range ts {
 		byID[t.ID] = i
 	}
-	rows, e := a.db.Query("SELECT id,field,value FROM track_metadata")
+	rows, e := a.db.Query("SELECT z.id,z.field,z.value,z.source_id,z.url,z.updated,z.method FROM zxart_metadata z WHERE NOT EXISTS (SELECT 1 FROM track_metadata m WHERE m.id=z.id AND m.field=z.field) UNION ALL SELECT id,field,value,0,'',0,'' FROM track_metadata")
 	if e != nil {
 		return e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id, key, value string
-		if e = rows.Scan(&id, &key, &value); e != nil {
+		var p MetadataOrigin
+		if e = rows.Scan(&id, &key, &value, &p.ID, &p.URL, &p.Updated, &p.Method); e != nil {
 			return e
 		}
 		if i, ok := byID[id]; ok {
 			if f := metadataField(&ts[i].Metadata, key); f != nil {
 				*f = value
+				if p.ID != 0 {
+					if ts[i].MetadataOrigins == nil {
+						ts[i].MetadataOrigins = map[string]MetadataOrigin{}
+					}
+					ts[i].MetadataOrigins[key] = p
+				}
 			}
 		}
 	}
@@ -234,6 +244,9 @@ func (a *App) updateMetadata(w http.ResponseWriter, r *http.Request) {
 		for key, value := range p.Fields {
 			if value == nil {
 				_, e = tx.Exec("DELETE FROM track_metadata WHERE id=? AND field=?", id, key)
+				if e == nil {
+					_, e = tx.Exec("DELETE FROM zxart_metadata WHERE id=? AND field=?", id, key)
+				}
 			} else {
 				_, e = tx.Exec("INSERT INTO track_metadata(id,field,value) VALUES(?,?,?) ON CONFLICT(id,field) DO UPDATE SET value=excluded.value", id, key, *value)
 			}

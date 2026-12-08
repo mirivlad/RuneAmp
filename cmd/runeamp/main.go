@@ -24,7 +24,14 @@ import (
 	"time"
 )
 
+type MetadataOrigin struct {
+	ID      int64  `json:"id"`
+	URL     string `json:"url"`
+	Updated int64  `json:"updated"`
+	Method  string `json:"method"`
+}
 type Track struct {
+	MetadataOrigins map[string]MetadataOrigin `json:"metadataOrigins,omitempty"`
 	Metadata
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -46,6 +53,9 @@ type App struct {
 	roots         map[string]*os.Root
 	mu            sync.RWMutex
 	scanMu        sync.Mutex
+	zxMu          sync.Mutex
+	zxCancel      context.CancelFunc
+	zxStop        string
 	archiveMu     sync.Mutex
 	archiveJob    *archiveJob
 	duplicateMu   sync.Mutex
@@ -124,6 +134,9 @@ func (a *App) scan() error {
 		if err != nil {
 			return err
 		}
+	}
+	if e := a.pruneZXChanged(next); e != nil {
+		return e
 	}
 	a.mu.Lock()
 	a.tracks = next
@@ -534,6 +547,10 @@ func main() {
 	mux.HandleFunc("PUT /api/admin/stations", accounts.require("admin", a.stationSave))
 	mux.HandleFunc("DELETE /api/admin/stations/{id}", accounts.require("admin", a.stationDelete))
 
+	mux.HandleFunc("GET /api/admin/zxart", accounts.require("admin", a.zxStatus))
+	mux.HandleFunc("POST /api/admin/zxart", accounts.require("admin", a.zxControl))
+	mux.HandleFunc("GET /api/admin/zxart/matches", accounts.require("admin", a.zxMatches))
+	mux.HandleFunc("POST /api/admin/zxart/approve", accounts.require("admin", a.zxApprove))
 	mux.HandleFunc("PATCH /api/admin/metadata", accounts.require("admin", a.updateMetadata))
 	mux.HandleFunc("POST /api/admin/check-audio/{id}", accounts.require("admin", a.checkAudio))
 	mux.HandleFunc("GET /api/admin/duplicates", accounts.require("admin", a.duplicateStatus))
