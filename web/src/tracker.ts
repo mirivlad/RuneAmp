@@ -1,9 +1,10 @@
+import {ChipTimeline,sidMuted} from './chip-inspector.ts';
 import {maxSIDSize,sidLimit} from './sid-format.ts';
 import {AudioEffects,flat,type EQSettings} from './equalizer.ts';
 export const trackerFormats=['mod','xm','s3m','it','mptm','med','stm','mtm','669','ult','far','m15','nst','stk'] as const;
 export const maxTrackerSize=32*1024*1024;
 export class TrackerMusic{
- readonly analyser:AnalyserNode;duration=NaN;
+ readonly analyser:AnalyserNode;duration=NaN;chipCount=0;chipModels:string[]=[];private timeline=new ChipTimeline();private inspect=false;private muted=sidMuted([]);
  private effects:AudioEffects;private gain:GainNode;private worker?:Worker;
  private nodes=new Set<AudioBufferSourceNode>();private spectrum=new Uint8Array(1024);
  private next=0;private started=0;private base=0;private token=0;private timer?:number;
@@ -12,6 +13,9 @@ export class TrackerMusic{
   this.gain=ctx.createGain();this.effects=new AudioEffects(ctx);this.analyser=this.effects.analyser;
   this.gain.connect(this.effects.input);this.effects.update(this.eq,1,true);this.gain.gain.value=0;
  }
+ get chipSnapshot(){return this.timeline.at(this.ctx.currentTime)}
+ setChipInspect(value:boolean){if(!this.sid||value===this.inspect)return;this.inspect=value;if(!value)this.timeline.clear();this.worker?.postMessage({type:'inspect',enabled:value})}
+ setSIDMuted(value:unknown){this.muted=sidMuted(value);if(this.sid)this.worker?.postMessage({type:'sid-mute',muted:this.muted})}
  get seconds(){return Math.min(Number.isFinite(this.duration)?this.duration:Infinity,this.base+(this.started?Math.max(0,Math.min(this.next,this.ctx.currentTime)-this.started):0))}
  get levels(){this.analyser.getByteFrequencyData(this.spectrum);return this.spectrum}
  get seekable(){return !this.sid&&Number.isFinite(this.duration)&&this.ready&&!this.ended}
@@ -27,7 +31,7 @@ export class TrackerMusic{
    if(this.worker!==w||data.token!==this.token)return;this.clearWatch();this.pending=false;
    if(data.type==='error'){this.fail(data.message);return}
    if(data.type==='ready'||data.type==='seeked'){
-    if(data.type==='ready')this.duration=data.duration;
+    if(data.type==='ready'){this.duration=data.duration;this.chipCount=this.sid?data.chips??0:0;this.chipModels=data.models??[];}
     this.base=Number.isFinite(data.pos)?data.pos:0;this.ready=true;this.ended=false;
     if(!this.paused)this.status('Воспроизведение');this.requestChunk();return;
    }
@@ -37,13 +41,13 @@ export class TrackerMusic{
      for(let c=0;c<2;c++){const ch=buffer.getChannelData(c);for(let i=0;i<n;i++)ch[i]=Math.max(-1,Math.min(1,samples[i*2+c]))}
      const source=this.ctx.createBufferSource();source.buffer=buffer;source.connect(this.gain);
      this.next=Math.max(this.next,this.ctx.currentTime+.045);if(!this.started)this.started=this.next;
-     source.start(this.next);this.next+=buffer.duration;this.nodes.add(source);source.onended=()=>{this.nodes.delete(source);source.disconnect()}
+     if(this.inspect)this.timeline.add(this.next,this.ctx.sampleRate,data.telemetry);source.start(this.next);this.next+=buffer.duration;this.nodes.add(source);source.onended=()=>{this.nodes.delete(source);source.disconnect()}
     }
     this.ended=!!data.ended;this.requestChunk();
    }
   };
   try{this.watch();const bytes=await file.arrayBuffer();if(this.worker!==w)return;
-   w.postMessage({type:'init',token:this.token,file:bytes,rate:this.ctx.sampleRate,position,song:this.sid?.song,limit:sidLimit(this.sid?.limit),wasmUrl:new URL(import.meta.env.BASE_URL+(this.sid?'audio/sid-v2/index.js':'audio/openmpt/libopenmpt.js'),document.baseURI).href},[bytes]);
+   w.postMessage({type:'init',token:this.token,file:bytes,rate:this.ctx.sampleRate,position,song:this.sid?.song,muted:this.muted,limit:sidLimit(this.sid?.limit),wasmUrl:new URL(import.meta.env.BASE_URL+(this.sid?'audio/sid-v3/index.js':'audio/openmpt/libopenmpt.js'),document.baseURI).href},[bytes]);
   }catch{if(this.worker===w)this.fail('Не удалось открыть трекерный файл')}
  }
  seek(seconds:number){
@@ -64,6 +68,6 @@ export class TrackerMusic{
    this.pending=true;this.watch();this.worker.postMessage({type:'chunk',token:this.token});
   }
  }
- private stop(){this.worker?.terminate();this.worker=undefined;this.clearWatch();this.flush();this.ready=false;this.pending=false;this.ended=false}
+ private stop(){this.worker?.terminate();this.worker=undefined;this.chipCount=0;this.chipModels=[];this.timeline.clear();this.clearWatch();this.flush();this.ready=false;this.pending=false;this.ended=false}
  dispose(){this.stop();this.gain.disconnect();this.effects.dispose()}
 }

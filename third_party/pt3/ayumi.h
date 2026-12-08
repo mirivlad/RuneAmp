@@ -21,6 +21,7 @@ struct tone_channel {
   int pcm_active;
   int muted;
   double pcm_level;
+  double scope_level; /* actual DAC contribution before stereo mixing */
   double pan_left;
   double pan_right;
 };

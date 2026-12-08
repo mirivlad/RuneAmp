@@ -12,3 +12,28 @@ void rr_chip_control(int model,int layout,int mask){
   chip.channels[i].muted=(mask>>i)&1;
  }
 }
+
+// Diagnostic tap: no new oscillator, no changes to the stereo audio path.
+// 14 latched PSG registers, clock, current envelope step, PCM voice bitmask.
+static uint32_t chip_regs[17];
+static float chip_scope[16384*3];
+static int chip_inspect;
+void rr_chip_inspect(int enabled){chip_inspect=!!enabled;}
+uint32_t *rr_chip_registers(void){return chip_regs;}
+float *rr_chip_scope(void){return chip_scope;}
+static void chip_inspect_init(unsigned clock){
+ for(int i=0;i<17;i++)chip_regs[i]=0;
+ chip_regs[14]=clock;chip_inspect=0;
+}
+static void chip_latch(const uint8_t *r){
+ static const uint8_t mask[14]={255,15,255,15,255,15,31,255,31,31,31,255,255,15};
+ for(int i=0;i<14;i++)if(i!=13||r[i]!=255)chip_regs[i]=r[i]&mask[i];
+}
+static void chip_tap(int frame){
+ if(!chip_inspect)return;
+ chip_regs[15]=chip.envelope;chip_regs[16]=0;
+ for(int c=0;c<3;c++){
+  chip_scope[frame*3+c]=(float)chip.channels[c].scope_level;
+  if(chip.channels[c].pcm_active)chip_regs[16]|=1u<<c;
+ }
+}
