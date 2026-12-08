@@ -58,8 +58,6 @@ type App struct {
 	pathIDs       map[string]string
 }
 
-var formats = map[string]string{"mp3": "native", "flac": "native", "wav": "native", "ogg": "native", "opus": "native", "m4a": "native", "aac": "convert", "aiff": "convert", "wma": "convert", "pt1": "ay", "pt2": "ay", "pt3": "ay", "ts": "ay", "stp": "ay", "asc": "ay", "as0": "ay", "psc": "ay", "sqt": "ay", "stc": "ay", "psg": "ay", "ym": "ay", "vtx": "ay", "mod": "module", "xm": "module", "s3m": "module", "it": "module", "mptm": "module", "med": "module", "stm": "module", "mtm": "module", "669": "module", "ult": "module", "far": "module", "m15": "module", "nst": "module", "stk": "module", "nsf": "gme", "spc": "gme", "gbs": "gme", "vgm": "gme", "vgz": "gme", "ay": "gme", "sid": "sid"}
-
 const maxUpload = 256 << 20
 
 func aySizeLimit(ext string) int64 {
@@ -529,6 +527,8 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/library", a.library)
+	mux.HandleFunc("GET /api/formats", formatCatalog)
+	mux.HandleFunc("PUT /api/admin/stations/order", accounts.require("admin", a.stationOrder))
 	mux.HandleFunc("GET /api/stations", a.stationList(false))
 	mux.HandleFunc("GET /api/admin/stations", accounts.require("admin", a.stationList(true)))
 	mux.HandleFunc("PUT /api/admin/stations", accounts.require("admin", a.stationSave))

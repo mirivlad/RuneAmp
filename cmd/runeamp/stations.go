@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -26,6 +27,13 @@ type Station struct {
 	Group       string   `json:"group"`
 	Year        string   `json:"year"`
 	Profile     string   `json:"profile"`
+	Family      string   `json:"family,omitempty"`
+	Art         string   `json:"art,omitempty"`
+	Color       string   `json:"color,omitempty"`
+	ThemeSlot   string   `json:"themeSlot,omitempty"`
+	HomeHidden  bool     `json:"homeHidden,omitempty"`
+	ShowEmpty   bool     `json:"showEmpty,omitempty"`
+	Order       int      `json:"order"`
 }
 
 func (a *App) initStations() error {
@@ -33,11 +41,27 @@ func (a *App) initStations() error {
 	return e
 }
 func stationValid(s *Station) bool {
-	for _, p := range []*string{&s.Name, &s.Description, &s.Query, &s.Folder, &s.Author, &s.Platform, &s.Chip, &s.Group, &s.Year} {
+	for _, p := range []*string{&s.Name, &s.Description, &s.Query, &s.Folder, &s.Author, &s.Platform, &s.Chip, &s.Group, &s.Year, &s.Art, &s.Color, &s.Family, &s.ThemeSlot} {
 		*p = strings.TrimSpace(*p)
 		if len(*p) > 512 || strings.IndexFunc(*p, unicode.IsControl) >= 0 {
 			return false
 		}
+	}
+	if len([]rune(s.Art)) > 12 || s.Order < 0 || s.Order > 1000000 {
+		return false
+	}
+	switch s.ThemeSlot {
+	case "", "zx", "ts", "tracker", "audio":
+	default:
+		return false
+	}
+	switch s.Color {
+	case "", "blue", "green", "purple", "orange", "rose", "teal", "gold":
+	default:
+		return false
+	}
+	if !knownFamily(s.Family) {
+		return false
 	}
 	if s.Name == "" || len(s.Name) > 120 || len(s.Formats) > 64 {
 		return false
@@ -93,6 +117,7 @@ func (a *App) stationList(admin bool) http.HandlerFunc {
 			fail(w, 500, "Ошибка БД")
 			return
 		}
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
 		respond(w, out)
 	}
 }
@@ -127,11 +152,18 @@ func (a *App) stationSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.ID = hex.EncodeToString(id[:])
+		// Append after existing stations, including records from older releases.
+		var maxOrder int
+		if e = tx.QueryRow("SELECT COALESCE(MAX(CAST(json_extract(config,'$.order') AS INTEGER)),0) FROM stations").Scan(&maxOrder); e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		s.Order = maxOrder + 1
 		raw, _ := json.Marshal(s)
 		_, e = tx.Exec("INSERT INTO stations(id,config,public) VALUES(?,?,?)", s.ID, string(raw), s.Public)
 	} else {
-		var found string
-		e = tx.QueryRow("SELECT id FROM stations WHERE id=?", s.ID).Scan(&found)
+		var previous string
+		e = tx.QueryRow("SELECT config FROM stations WHERE id=?", s.ID).Scan(&previous)
 		if errors.Is(e, sql.ErrNoRows) {
 			fail(w, 404, "Станция не найдена")
 			return
@@ -140,6 +172,12 @@ func (a *App) stationSave(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "Ошибка БД")
 			return
 		}
+		var old Station
+		if json.Unmarshal([]byte(previous), &old) != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		s.Order = old.Order
 		raw, _ := json.Marshal(s)
 		_, e = tx.Exec("UPDATE stations SET config=?,public=? WHERE id=?", string(raw), s.Public, s.ID)
 	}
@@ -166,6 +204,52 @@ func (a *App) stationDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if n == 0 {
 		fail(w, 404, "Станция не найдена")
+		return
+	}
+	respond(w, map[string]bool{"ok": true})
+}
+
+// Reorder atomically. Reject stale or incomplete lists to avoid overwriting a
+// concurrent administrator's changes.
+func (a *App) stationOrder(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 32768)
+	var ids []string
+	d := json.NewDecoder(r.Body)
+	if d.Decode(&ids) != nil || d.Decode(new(any)) != io.EOF || len(ids) > 500 {
+		fail(w, 400, "Некорректный порядок")
+		return
+	}
+	tx, e := a.db.BeginTx(r.Context(), nil)
+	if e != nil {
+		fail(w, 500, "Ошибка БД")
+		return
+	}
+	defer tx.Rollback()
+	var count int
+	if e = tx.QueryRow("SELECT COUNT(*) FROM stations").Scan(&count); e != nil || count != len(ids) {
+		fail(w, 409, "Список станций изменился")
+		return
+	}
+	seen := map[string]bool{}
+	for i, id := range ids {
+		if seen[id] || len(id) != 32 {
+			fail(w, 400, "Некорректный порядок")
+			return
+		}
+		seen[id] = true
+		result, e := tx.Exec("UPDATE stations SET config=json_set(config,'$.order',?) WHERE id=?", i+1, id)
+		if e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		n, e := result.RowsAffected()
+		if e != nil || n != 1 {
+			fail(w, 409, "Список станций изменился")
+			return
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		fail(w, 500, "Ошибка БД")
 		return
 	}
 	respond(w, map[string]bool{"ok": true})
