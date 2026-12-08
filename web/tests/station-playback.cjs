@@ -28,7 +28,7 @@ const {chromium,firefox}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   assert(await p.locator('#activeStationBar').isVisible());
   await p.waitForFunction(()=>JSON.parse(localStorage.getItem('runeamp-queue-v1')).station?.seconds>.4);
   const saved=await p.evaluate(()=>JSON.parse(localStorage.getItem('runeamp-queue-v1')));
-  assert.equal(saved.station.seen.length,3);
+  assert(saved.station.full);assert(Buffer.from(saved.station.visited,'base64').length>=16);
   await p.reload();
   await p.waitForFunction(()=>document.querySelector('#activeStation').textContent==='Радио: Station test');
   assert.equal(await p.locator('#now').textContent(),old);assert.equal(await p.locator('#audio').evaluate(a=>a.paused),true);
