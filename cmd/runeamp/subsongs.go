@@ -14,6 +14,7 @@ func songHeader(t *Track, b []byte) {
 	n, start := 0, 0
 	switch t.Format {
 	case "sid":
+		t.SIDSeconds = sidSeconds()
 		if len(b) < 118 || (string(b[:4]) != "PSID" && string(b[:4]) != "RSID") {
 			return
 		}

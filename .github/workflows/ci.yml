@@ -14,13 +14,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build and verify SID renderer
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libsidplayfp-dev ffmpeg
-          g++ -O2 -Wall -Wextra third_party/sid/render.cpp -lsidplayfp -o "$RUNNER_TEMP/runeamp-sid"
-          python3 third_party/sid/test.py "$RUNNER_TEMP/runeamp-sid"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Ensure FFmpeg for existing audio tests
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg)
       - run: go test ./...
       - uses: actions/setup-node@v4
         with:
@@ -34,6 +29,7 @@ jobs:
       - run: node --experimental-strip-types --test web/tests/*.test.ts
       - run: npm ci
         working-directory: web
+      - run: node web/tests/sid-decoder.cjs
       - run: npm run build
         working-directory: web
       - name: Install browser regression test dependencies

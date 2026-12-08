@@ -36,6 +36,7 @@ type Track struct {
 	Songs       int    `json:"songs,omitempty"`
 	DefaultSong int    `json:"defaultSong,omitempty"`
 	Song        int    `json:"song,omitempty"`
+	SIDSeconds  int    `json:"sidSeconds,omitempty"`
 }
 type Playlist struct {
 	Name string   `json:"name"`
@@ -196,6 +197,10 @@ func (a *App) media(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if t.Mode == "sid" && st.Size() > 65536+126 {
+		fail(w, 400, "SID слишком большой")
+		return
+	}
 	if t.Mode == "ay" {
 		if st.Size() > aySizeLimit(t.Format) {
 			fail(w, 400, "Модуль слишком большой")
@@ -219,8 +224,8 @@ func (a *App) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	if t.Mode == "ay" {
-		fail(w, 400, "AY plays in browser")
+	if t.Mode == "ay" || t.Mode == "sid" {
+		fail(w, 400, "Этот формат воспроизводится в браузере")
 		return
 	}
 	select {
@@ -235,10 +240,6 @@ func (a *App) stream(w http.ResponseWriter, r *http.Request) {
 	song, err := a.validatedSong(t, f)
 	if err != nil {
 		fail(w, 422, "Некорректный подтрек")
-		return
-	}
-	if t.Mode == "sid" {
-		streamSID(ctx, w, f, song)
 		return
 	}
 	args := []string{"-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-threads", "1"}

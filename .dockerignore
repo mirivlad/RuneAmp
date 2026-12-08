@@ -5,3 +5,5 @@ runeamp
 .env
 data
 uploads
+
+web/public/audio/sid

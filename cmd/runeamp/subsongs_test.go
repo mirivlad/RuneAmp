@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -100,23 +98,14 @@ func TestSongHeaders(t *testing.T) {
 	}
 }
 
-func TestSIDStreamIntegration(t *testing.T) {
-	renderer, e := exec.LookPath("runeamp-sid")
-	if e != nil {
-		t.Skip("native SID renderer not built")
-	}
-	if _, e = exec.LookPath("ffmpeg"); e != nil {
-		t.Skip("FFmpeg unavailable")
-	}
-	temp := filepath.Join(t.TempDir(), "tone.sid")
-	if out, e := exec.Command("python3", "../../third_party/sid/test.py", renderer, temp).CombinedOutput(); e != nil {
-		t.Fatalf("fixture: %v %s", e, out)
-	}
-	b, e := os.ReadFile(temp)
-	if e != nil {
-		t.Fatal(e)
-	}
+func TestSIDOriginalMedia(t *testing.T) {
 	a := setup(t)
+	b := make([]byte, 150)
+	copy(b, "PSID")
+	binary.BigEndian.PutUint16(b[4:], 2)
+	binary.BigEndian.PutUint16(b[6:], 124)
+	binary.BigEndian.PutUint16(b[14:], 2)
+	binary.BigEndian.PutUint16(b[16:], 1)
 	f, e := a.roots["music"].OpenFile("tone.sid", os.O_CREATE|os.O_WRONLY, 0600)
 	if e != nil {
 		t.Fatal(e)
@@ -125,28 +114,26 @@ func TestSIDStreamIntegration(t *testing.T) {
 		t.Fatal(e)
 	}
 	f.Close()
+	t.Setenv("RUNEAMP_SID_SECONDS", "45")
 	if e = a.scan(); e != nil {
 		t.Fatal(e)
 	}
 	id := trackID("music", "tone.sid")
-	t.Setenv("RUNEAMP_SID_SECONDS", "2")
-	var pcm [2][]byte
-	for i, suffix := range []string{"", "~2"} {
-		r := httptest.NewRequest("GET", "/api/stream/"+id+suffix, nil)
+	if a.tracks[id].SIDSeconds != 45 {
+		t.Fatal(a.tracks[id])
+	}
+	for _, suffix := range []string{"", "~2"} {
+		r := httptest.NewRequest("GET", "/api/media/"+id+suffix, nil)
 		r.SetPathValue("id", id+suffix)
 		w := httptest.NewRecorder()
+		a.media(w, r)
+		if w.Code != 200 || w.Header().Get("Content-Type") != "application/octet-stream" || !bytes.Equal(w.Body.Bytes(), b) {
+			t.Fatal(w.Code, w.Header())
+		}
+		w = httptest.NewRecorder()
 		a.stream(w, r)
-		if w.Code != 200 || w.Header().Get("Content-Type") != "audio/mpeg" || w.Body.Len() < 20000 {
-			t.Fatal(w.Code, w.Body.Len())
+		if w.Code != 400 {
+			t.Fatal(w.Code)
 		}
-		cmd := exec.Command("ffmpeg", "-v", "error", "-f", "mp3", "-i", "pipe:0", "-f", "s16le", "pipe:1")
-		cmd.Stdin = bytes.NewReader(w.Body.Bytes())
-		pcm[i], e = cmd.Output()
-		if e != nil || len(pcm[i]) < 300000 {
-			t.Fatal(e, len(pcm[i]))
-		}
-	}
-	if bytes.Equal(pcm[0], pcm[1]) {
-		t.Fatal("different subsongs decoded to identical PCM")
 	}
 }
