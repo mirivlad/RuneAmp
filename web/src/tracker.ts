@@ -43,7 +43,7 @@ export class TrackerMusic{
    }
   };
   try{this.watch();const bytes=await file.arrayBuffer();if(this.worker!==w)return;
-   w.postMessage({type:'init',token:this.token,file:bytes,rate:this.ctx.sampleRate,position,song:this.sid?.song,limit:sidLimit(this.sid?.limit),wasmUrl:new URL(import.meta.env.BASE_URL+(this.sid?'audio/sid/index.js':'audio/openmpt/libopenmpt.js'),document.baseURI).href},[bytes]);
+   w.postMessage({type:'init',token:this.token,file:bytes,rate:this.ctx.sampleRate,position,song:this.sid?.song,limit:sidLimit(this.sid?.limit),wasmUrl:new URL(import.meta.env.BASE_URL+(this.sid?'audio/sid-v2/index.js':'audio/openmpt/libopenmpt.js'),document.baseURI).href},[bytes]);
   }catch{if(this.worker===w)this.fail('Не удалось открыть трекерный файл')}
  }
  seek(seconds:number){

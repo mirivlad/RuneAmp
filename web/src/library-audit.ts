@@ -43,7 +43,7 @@ export async function auditTrack(t:AuditTrack,signal:AbortSignal):Promise<AuditR
  const file=await boundedFile(t,isSID?maxSIDSize:isAY?maxAYSize(fmt!):maxTrackerSize,signal);
  const worker=isSID?new Worker(new URL('./sid-worker.ts',import.meta.url),{type:'module'}):isAY?new Worker(new URL('./pt3-worker.ts',import.meta.url),{type:'module'}):new Worker(new URL('./tracker-worker.ts',import.meta.url),{type:'module'});
  try{
-  const wasmUrl=new URL(import.meta.env.BASE_URL+'audio/'+(isAY?(fmt==='pt3'||fmt==='ts'?'pt3':'ayfly')+'.wasm':isSID?'sid/index.js':'openmpt/libopenmpt.js'),document.baseURI).href;
+  const wasmUrl=new URL(import.meta.env.BASE_URL+'audio/'+(isAY?(fmt==='pt3'||fmt==='ts'?'pt3':'ayfly')+'.wasm':isSID?'sid-v2/index.js':'openmpt/libopenmpt.js'),document.baseURI).href;
   const ready=await workerRequest(worker,{type:'init',file,rate,format:isAY?ayFormats[fmt!]:undefined,wasmUrl,position:0,token:1,song:t.song??t.defaultSong,limit:t.sidSeconds},signal,[file]);
   if(ready.type!=='ready')throw Error('Декодер не запустился');
   let count=0,energy=0;

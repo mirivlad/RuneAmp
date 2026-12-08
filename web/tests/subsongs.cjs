@@ -4,6 +4,7 @@ const root=path.resolve(__dirname,'../dist'),id='a'.repeat(32);
 const {toneSID}=require('./sid-fixture.cjs');const sid=toneSID();const track={id,name:'test.sid',path:'test.sid',source:'music',mode:'sid',format:'sid',size:sid.length,songs:3,defaultSong:2,song:2,sidSeconds:20};
 const requests=[];
 const server=http.createServer((req,res)=>{
+ res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; media-src 'self' blob:; img-src 'self' data:; worker-src 'self' blob:; frame-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  const u=new URL(req.url,'http://localhost'),json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
  if(u.pathname==='/api/library')return json([track]);if(u.pathname==='/api/me')return json({role:'guest',name:''});
  if(u.pathname.startsWith('/api/media/')){requests.push(u.pathname);res.setHeader('content-type','application/octet-stream');return res.end(sid)}
