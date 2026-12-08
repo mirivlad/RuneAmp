@@ -44,7 +44,8 @@ static unsigned be32(const uint8_t *p){return (unsigned)p[3]|((unsigned)p[2]<<8)
 static unsigned be16(const uint8_t *p){return (p[0]<<8)|p[1];}
 static bool match(const uint8_t *p,const char *s,unsigned n){for(unsigned i=0;i<n;i++)if(p[i]!=(uint8_t)s[i])return false;return true;}
 static bool stringsEnd(const uint8_t *p,size_t len,size_t &off,unsigned count){while(count--){while(off<len&&p[off])++off;if(off>=len)return false;++off;}return true;}
-struct Dump {const uint8_t *frames;unsigned count,stride,hz,clock,ym;bool interleaved;unsigned loopFrame;bool hasLoop;};
+struct DrumSample {const uint8_t *data;unsigned size;};
+struct Dump {const uint8_t *frames;unsigned count,stride,hz,clock,ym;bool interleaved;unsigned loopFrame;bool hasLoop;unsigned version,flags;unsigned drumCount;DrumSample drums[32];};
 static bool decodeVTX(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &d){
  if(len<17)return false;bool newer=match(p,"ay",2)||match(p,"ym",2),older=match(p,"AY",2)||match(p,"YM",2);
  if(!newer&&!older)return false;
@@ -73,20 +74,28 @@ static bool decodeYM(const uint8_t *p,size_t len,uint8_t *buf,size_t cap,Dump &d
   }
   p=buf;len=size;
  }
- if(match(p,"YM2!",4)){reason=-2;return false;}
- if(match(p,"YM3!",4)||match(p,"YM3b",4)){
+ if(match(p,"YM2!",4)||match(p,"YM3!",4)||match(p,"YM3b",4)){
   unsigned tail=match(p,"YM3b",4)?4:0;if(len<=4+tail||(len-4-tail)%14)return false;
   unsigned count=(unsigned)(len-4-tail)/14;
   unsigned loop=tail?le32(p+len-4):0;
-  d={p+4,count,14,50,2000000,1,true,loop,tail!=0&&loop<count};return true;
+  d={p+4,count,14,50,2000000,1,true,loop,tail!=0&&loop<count};d.version=match(p,"YM2!",4)?2:3;return true;
  }
  if(len<34||(!match(p,"YM5!",4)&&!match(p,"YM6!",4))||!match(p+4,"LeOnArD!",8))return false;
  unsigned frames=be32(p+12),flags=be32(p+16),drums=be16(p+20),clock=be32(p+22),hz=be16(p+26);size_t off=34+be16(p+32);
- // Sampled drum / extended effects are not emulated in this register-only player.
- if(drums){reason=-3;return false;}
- if(off>len||!stringsEnd(p,len,off,3)||!frames||frames>(len-off)/16)return false;
+ // A command has a five-bit sample index. Parse every declared sample
+ // to locate the register data, retaining only addressable samples.
+ if(off>len||drums>(len-off)/4)return false;
+ DrumSample bank[32]={};
+ for(unsigned i=0;i<drums;++i){
+  if(len-off<4)return false;
+  unsigned size=be32(p+off);off+=4;
+  if(size>len-off)return false;
+  if(i<32)bank[i]={p+off,size};
+  off+=size;
+ }
+ if(!stringsEnd(p,len,off,3)||!frames||frames>(len-off)/16)return false;
  // Zero is the default in YM5/6 and cannot distinguish an intentional
  // whole-song loop from a finite capture. Repeat only an explicit nonzero point.
  unsigned loop=be32(p+28);
- d={p+off,frames,16,hz,clock,1,(flags&1)!=0,loop,loop>0&&loop<frames};return true;
+ d={p+off,frames,16,hz,clock,1,(flags&1)!=0,loop,loop>0&&loop<frames};d.version=p[2]=='5'?5:6;d.flags=flags;d.drumCount=drums<32?drums:32;memcpy(d.drums,bank,sizeof(bank));return true;
 }

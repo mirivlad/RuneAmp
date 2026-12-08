@@ -18,6 +18,8 @@ struct tone_channel {
   int n_off;
   int e_on;
   int volume;
+  int pcm_active;
+  double pcm_level;
   double pan_left;
   double pan_right;
 };
