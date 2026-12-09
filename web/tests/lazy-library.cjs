@@ -22,7 +22,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-lazy-e2e-')),delay=ms=>
  assert(!requests.some(s=>s.startsWith('/api/library')),'home must not fetch library');
  assert(await p.locator('#customStationsEmpty').isHidden());
  await p.locator('#customStations button').filter({hasText:'ZX only'}).click();await p.waitForFunction(()=>document.querySelector('#queuecount').textContent==='3 треков');
- assert(requests.includes('/api/stations/'+st.id+'/tracks'));assert(!requests.includes('/api/library'));
+ assert(requests.includes('/api/stations/'+st.id+'/start'));assert(!requests.includes('/api/library'));
  await p.locator('#libraryNav').click();await p.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 '));
  assert(requests.includes('/api/library/tree')&&requests.includes('/api/library/query'));assert(!requests.includes('/api/library'));
  await p.locator('#folderGrid button[title="ZX"]').click();await p.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('3 '));
