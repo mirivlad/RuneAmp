@@ -178,6 +178,10 @@ func (a *App) rescan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка сканирования")
 		return
 	}
+	if r.URL.Query().Get("summary") == "1" {
+		a.libraryTree(w, r)
+		return
+	}
 	a.library(w, r)
 }
 func (a *App) get(id string) (Track, *os.File, error) {
@@ -540,6 +544,16 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/library", a.library)
+	mux.HandleFunc("POST /api/library/resolve", a.resolveTracks)
+	mux.HandleFunc("POST /api/library/query", a.queryLibrary)
+	mux.HandleFunc("GET /api/library/tree", a.libraryTree)
+	mux.HandleFunc("GET /api/library/groups", a.libraryGroups)
+	mux.HandleFunc("POST /api/library/personal-radio", a.personalRadio)
+	mux.HandleFunc("POST /api/admin/library/paths", accounts.require("admin", a.libraryPaths))
+	mux.HandleFunc("POST /api/admin/stations/preview", accounts.require("admin", a.stationPreview))
+	mux.HandleFunc("GET /api/admin/stations/counts", accounts.require("admin", a.stationCounts))
+	mux.HandleFunc("GET /api/admin/stations/groups", accounts.require("admin", a.stationGroups))
+	mux.HandleFunc("GET /api/stations/{id}/tracks", a.stationTracks)
 	mux.HandleFunc("GET /api/formats", formatCatalog)
 	mux.HandleFunc("PUT /api/admin/stations/order", accounts.require("admin", a.stationOrder))
 	mux.HandleFunc("GET /api/stations", a.stationList(false))

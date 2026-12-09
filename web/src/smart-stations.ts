@@ -24,7 +24,10 @@ export function stationCandidates(tracks:readonly LibraryTrack[],group:StationGr
   const value=groupValue(t,group);if(!value)continue;const key=norm(value),prev=groups.get(key);
   if(prev)prev.count++;else groups.set(key,{name:group==='family'?(familyNames[value]??value):group==='format'?value.toUpperCase():value,value,count:1});
  }
- const results=[...groups.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
+ return stationCandidatesFromCounts([...groups.values()],group,existing)
+}
+export function stationCandidatesFromCounts(counts:readonly {value:string;count:number}[],group:StationGroup,existing:readonly Station[]){
+ const results=counts.map(g=>({...g,name:group==='family'?(familyNames[g.value]??g.value):group==='format'?g.value.toUpperCase():g.value})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
  return results.map((g,i)=>{
   const station:Station={id:'',name:g.name,description:'',public:true,query:'',folder:'',formats:group==='format'?[g.value]:[],author:'',platform:group==='platform'?g.value:'',chip:group==='chip'?g.value:'',group:'',year:'',family:group==='family'?g.value:'',profile:'balanced',art:group==='format'?g.name.slice(0,12):'♫',color:stationColors[i%stationColors.length]};
   const duplicate=existing.some(s=>!s.query&&!s.folder&&!s.author&&!s.group&&!s.year&&norm(s.platform)===norm(station.platform)&&norm(s.chip)===norm(station.chip)&&norm(s.family)===norm(station.family)&&s.formats.length===station.formats.length&&s.formats.every(f=>station.formats.includes(f)));

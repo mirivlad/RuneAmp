@@ -1,3 +1,4 @@
+const {selectiveLibrary}=require('./library-query-fixture.cjs');
 const {chromium,firefox}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const http=require('node:http'),{zipSync}=require('fflate');
@@ -8,6 +9,7 @@ const archives={a:zipSync({'main.bmp':bmp(40)}),b:process.env.LAYOUT_WSZ_FIXTURE
 let preferred='a';
 const skins=()=>['a','b','broken'].map(id=>({id,name:id,size:archives[id]?.length||1,visible:true,default:id===preferred}));
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');const json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
+ if(selectiveLibrary(req,res,u,tracks,json))return;
  if(u.pathname==='/api/library')return json(tracks);
  if(u.pathname==='/api/me')return json({role:'guest',name:''});
  if(u.pathname==='/api/skins')return json(skins());

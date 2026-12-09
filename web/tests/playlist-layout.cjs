@@ -1,3 +1,4 @@
+const {selectiveLibrary}=require('./library-query-fixture.cjs');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../dist'),id='a'.repeat(32);
@@ -7,6 +8,7 @@ let role='admin';
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://localhost'),json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
  if(u.pathname==='/api/me')return json({role,name:role==='guest'?'':'test'});
+ if(selectiveLibrary(req,res,u,tracks,json))return;
  if(u.pathname==='/api/library')return json(tracks);
  if(u.pathname==='/api/playlists')return json(lists);
  if(u.pathname==='/api/personal-playlists')return json(role==='guest'?[]:[{name:'Личный плейлист',ids:[id]}]);
