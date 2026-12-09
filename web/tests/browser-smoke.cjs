@@ -20,6 +20,7 @@ const server=http.createServer((req,res)=>{
   return json(res,{state:duplicateMockState,started:'2026-12-01T00:00:00Z',total:100000,candidates:2,checked:duplicateMockState==='done'?2:0,skipped:0,exact:duplicateMockState==='done'?[{label:'example-sha256',ids:[tracks[0].id,tracks[1].id],size:300}]:[],possible:duplicateMockState==='done'?[{label:'Demo author — Demo song',ids:[tracks[2].id,tracks[3].id]}]:[]})
  }
  if(u.pathname==='/api/stations')return json(res,stations.filter(s=>s.public));
+ if(u.pathname.startsWith('/api/stations/')&&u.pathname.endsWith('/start')){req.resume();req.on('end',()=>{const st=stations.find(s=>s.id===u.pathname.split('/')[3]),pool=st?tracks.filter(t=>!st.formats.length||st.formats.includes(t.format)):[];res.setHeader('content-type','application/x-ndjson');res.end(JSON.stringify({first:pool[0]??null,count:pool.length,profile:st?.profile??'random'})+'\n'+JSON.stringify(pool)+'\n')});return}
  if(u.pathname.startsWith('/api/stations/')&&u.pathname.endsWith('/tracks')){const st=stations.find(s=>s.id===u.pathname.split('/')[3]);return json(res,st?tracks.filter(t=>!st.formats.length||st.formats.includes(t.format)):[])}
  if(u.pathname==='/api/admin/stations'){
   if(req.method==='PUT'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{const s=JSON.parse(body);s.id=s.id||'test-station';stations=stations.filter(t=>t.id!==s.id).concat(s);json(res,s)});return}

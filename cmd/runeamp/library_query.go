@@ -68,7 +68,7 @@ func (a *App) resolveTracks(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка метаданных")
 		return
 	}
-	respond(w, ts)
+	compressedJSON(w, r, ts)
 }
 func trackParent(t Track) string {
 	i := strings.LastIndex(t.Path, "/")
@@ -162,7 +162,7 @@ func (a *App) queryLibrary(w http.ResponseWriter, r *http.Request) {
 		out = append(out, t)
 	}
 	sortTracks(out)
-	respond(w, out)
+	compressedJSON(w, r, out)
 }
 
 type folderSummary struct {
@@ -327,15 +327,22 @@ func stationMatches(t Track, s Station) bool {
 	}
 	return s.Query == "" || strings.Contains(strings.ToLower(strings.Join([]string{t.Name, t.Path, t.Title, t.Author, t.Group, t.Platform, t.Chip, t.Year}, " ")), queryNorm(s.Query))
 }
-func (a *App) stationTracks(w http.ResponseWriter, r *http.Request) {
+func (a *App) publishedStation(w http.ResponseWriter, r *http.Request) (Station, bool) {
 	var raw string
+	var s Station
 	if e := a.db.QueryRowContext(r.Context(), "SELECT config FROM stations WHERE id=? AND public=1", r.PathValue("id")).Scan(&raw); e != nil {
 		fail(w, 404, "Радиостанция не опубликована")
-		return
+		return s, false
 	}
-	var s Station
 	if json.Unmarshal([]byte(raw), &s) != nil {
 		fail(w, 500, "Ошибка радиостанции")
+		return s, false
+	}
+	return s, true
+}
+func (a *App) stationTracks(w http.ResponseWriter, r *http.Request) {
+	s, ok := a.publishedStation(w, r)
+	if !ok {
 		return
 	}
 	ts, e := a.selectStation(s)
@@ -344,7 +351,7 @@ func (a *App) stationTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sortTracks(ts)
-	respond(w, ts)
+	compressedJSON(w, r, ts)
 }
 
 // Same bounded recommendation algorithm as the client, without transferring

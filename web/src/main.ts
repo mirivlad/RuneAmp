@@ -1,3 +1,4 @@
+import {readStationStream} from './station-stream.ts';
 import {chipVoiceLabel,sidMuted,type ChipSnapshot} from './chip-inspector.ts';
 import {auditSelection,auditTrack} from './library-audit.ts';
 import {sidHeader,maxSIDSize} from './sid-format.ts';
@@ -38,6 +39,8 @@ function resolveSongTrack(byId:Map<string,Track>,id:string):Track|undefined{
 type Playlist={name:string,ids:string[],scope?:"public"|"personal"};
 type Identity={name:string,role:"guest"|"listener"|"admin"};
 let activeSmart:{station:Station;cycle:StationCycle;refreshed:number;preview:boolean}|undefined,stationPending=false;
+type FastLoad={controller:AbortController;state?:NonNullable<typeof activeSmart>;total:number;next?:{skip:boolean};prev?:boolean;exit?:boolean};
+let fastLoad:FastLoad|undefined;
 let publicStations:Station[]=[],stationsReady=false,stationsError='',stationsRequest:Promise<void>|undefined,stationAdminEpoch=0,stationEditing='',stationAdminBusy=false;
 let stationCatalogReady=false,adminStations:Station[]=[],stationEditingOrder=0;
 let generatedStations:ReturnType<typeof stationCandidates>=[];
@@ -55,20 +58,20 @@ let fullLibraryReady=false,fullLibraryRequest:Promise<void>|undefined,viewTracks
 let library:Track[]=[],queue:Track[]=[],saved:Playlist[]=[],current=-1,selected=-1,bag:number[]=[],history:number[]=[],generation=0,failed=new Set<number>();
 let ay:PT3Music|TrackerMusic|undefined,ayContext:AudioContext|undefined,nativeContext:AudioContext|undefined,nativeAnalyser:AnalyserNode|undefined,nativeEffects:AudioEffects|undefined,objectURL='',fallback=false,active=false,paused=false;
 let chipSettings=defaultChipSettings(),sidMuteSettings=sidMuted([]);
-let volume=.65,shuffle=false,repeat='all',eq=flat(),shuffleProfile:ShuffleProfile='random';
+let autoFollow=true,volume=.65,shuffle=false,repeat='all',eq=flat(),shuffleProfile:ShuffleProfile='random';
 function message(s:string){el('message').textContent=s;if(!s.startsWith('В библиотеке:')&&!s.startsWith('Показаны первые'))el('playerNotice').textContent=s}
 function status(s:string){el('status').textContent=s}
 const fmt=(s:number)=>Number.isFinite(s)?Math.floor(s/60).toString().padStart(2,'0')+':'+Math.floor(s%60).toString().padStart(2,'0'):'--:--';
 async function api<T>(path:string,method='GET',body?:BodyInit,signal?:AbortSignal){const headers:Record<string,string>={};if(method!=='GET')headers['X-RuneAmp-Request']='1';if(typeof body==='string')headers['Content-Type']='application/json';const r=await fetch('/api/'+path,{method,body,headers,signal});if(!r.ok){if((r.status===401||r.status===403)&&identity.role!=='guest'&&!authBusy&&path!=='me')void initIdentity();const x=await r.json().catch(()=>({error:'HTTP '+r.status}));throw Error(x.error??'HTTP '+r.status)}return await r.json() as T}
-function pref(){if(sharedToken)return;try{localStorage.setItem('runeamp-pref',JSON.stringify({volume,shuffle,repeat,eq,shuffleProfile,chipSettings,sidMuteSettings}))}catch{}}
-function settings(){try{const p=JSON.parse(localStorage.getItem('runeamp-pref')??'{}');if(Number.isFinite(p.volume))volume=Math.max(0,Math.min(1,p.volume));eq=sanitizeEQ(p.eq);chipSettings=normalizeChipSettings(p.chipSettings);sidMuteSettings=sidMuted(p.sidMuteSettings);shuffle=!!p.shuffle;shuffleProfile=normalizeShuffleProfile(p.shuffleProfile);if(['off','all','one'].includes(p.repeat))repeat=p.repeat}catch{}input('volume').value=String(volume*100);input('shuffle').checked=shuffle;select('repeat').value=repeat;select('shuffleProfile').value=shuffleProfile}
+function pref(){if(sharedToken)return;try{localStorage.setItem('runeamp-pref',JSON.stringify({volume,shuffle,repeat,eq,shuffleProfile,chipSettings,sidMuteSettings,autoFollow}))}catch{}}
+function settings(){try{const p=JSON.parse(localStorage.getItem('runeamp-pref')??'{}');if(Number.isFinite(p.volume))volume=Math.max(0,Math.min(1,p.volume));eq=sanitizeEQ(p.eq);chipSettings=normalizeChipSettings(p.chipSettings);sidMuteSettings=sidMuted(p.sidMuteSettings);autoFollow=p.autoFollow!==false;shuffle=!!p.shuffle;shuffleProfile=normalizeShuffleProfile(p.shuffleProfile);if(['off','all','one'].includes(p.repeat))repeat=p.repeat}catch{}input('volume').value=String(volume*100);input('autoFollow').checked=autoFollow;input('shuffle').checked=shuffle;select('repeat').value=repeat;select('shuffleProfile').value=shuffleProfile}
 function changeVolume(){if(nativeEffects)nativeEffects.update(eq,volume);else audio.volume=volume;ay?.setEffects(eq)}
 async function activate(){if(!nativeContext){nativeContext=new AudioContext();const source=nativeContext.createMediaElementSource(audio);nativeEffects=new AudioEffects(nativeContext);nativeAnalyser=nativeEffects.analyser;source.connect(nativeEffects.input);audio.volume=1;nativeEffects.update(eq,volume,true)}await resumeAudio(nativeContext)}
 let stationSeekAbort:AbortController|undefined;
 function stationSeekSignal(){stationSeekAbort?.abort();stationSeekAbort=new AbortController();return stationSeekAbort.signal}
 function stopPlayback(keepChip=false){stationSeekAbort?.abort();recordListening(false);generation++;ay?.dispose();ay=undefined;if(!keepChip)chipWanted=false;syncChipPanel();audio.pause();audio.removeAttribute('src');audio.load();if(objectURL){URL.revokeObjectURL(objectURL);objectURL=''}active=false;paused=false;fallback=false;status('Остановлено')}
 function updateNow(){const t=queue[current];paintStationProgress();syncSubsong(t);el('now').textContent=t?.name??'Выберите композицию';el('format').textContent=t?(t.format==='ts'?'TurboSound · 6ch':t.format.toUpperCase())+' / '+(t.mode==='ay'?'AY/YM':t.mode==='module'?'TRACKER':t.mode==='gme'?'CHIP':t.mode==='sid'?'C64 SID':'AUDIO'):'READY';el('queuecount').textContent=queue.length+' треков';btn('playerShare').disabled=btn('miniShare').disabled=!t||!!t.file||t.source==='local';btn('stop').disabled=!active;btn('play').disabled=!queue.length||!!stationRestore;btn('prev').disabled=!queue.length||!!stationRestore;btn('next').disabled=!queue.length||!!stationRestore;el('miniNow').textContent=t?.name??'Музыка не выбрана';updateLike();updateMini()}
-async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(stationRestore)return;if(stationPending)stationPending=false;const old=current,tgt=queue[i];const offset=stationOffset?.id===tgt.id?stationOffset.seconds:0;stationOffset=undefined;stopPlayback(tgt.mode==='ay'||tgt.mode==='sid');if(remember&&old>=0&&old!==i)history.push(old);current=i;selected=i;activeSmart?.cycle.mark(i);listeningStarted=true;const bagIndex=bag.indexOf(i);if(bagIndex>=0){bag[bagIndex]=bag[bag.length-1];bag.pop()}const g=generation,t=queue[i];active=true;noteRecent(t);status('Загрузка…');renderQueue();if(activeSmart&&!win.hidden)queueRows.scrollTo(i,true);updateNow();try{
+async function playAt(i:number,remember=true){if(i<0||i>=queue.length)return;if(stationRestore)return;if(stationPending)stationPending=false;const old=current,tgt=queue[i];const offset=stationOffset?.id===tgt.id?stationOffset.seconds:0;stationOffset=undefined;stopPlayback(tgt.mode==='ay'||tgt.mode==='sid');if(remember&&old>=0&&old!==i)history.push(old);current=i;selected=i;activeSmart?.cycle.mark(i);listeningStarted=true;const bagIndex=bag.indexOf(i);if(bagIndex>=0){bag[bagIndex]=bag[bag.length-1];bag.pop()}const g=generation,t=queue[i];active=true;noteRecent(t);status('Загрузка…');renderQueue();followCurrent();updateNow();try{
  if(t.mode==='ay'||t.mode==='sid'||(t.mode==='module'&&t.size<=maxTrackerSize)){
  ayContext??=new AudioContext();try{await resumeAudio(ayContext)}catch(e){if(g===generation){stopPlayback();message(String(e instanceof Error?e.message:e));status(sharedToken?'Нажмите Play для воспроизведения':'Звук недоступен');updateNow()}return}
  if(g!==generation)return;
@@ -92,8 +95,8 @@ function onFailure(s:string){
  }
  skipBad(s)
 }
-function skipBad(s:string){message((queue[current]?.name??'')+': '+s);failed.add(current);if(failed.size>=queue.length){stopPlayback();updateNow();return}advance(true,true)}
-function advance(auto=false,skip=false){if(!queue.length||stationPending||stationRestore)return;if(auto&&!skip&&repeat==='one'){playAt(current,false);return}if(activeSmart){void advanceStation(skip);return}let i=current;
+function skipBad(s:string){message((queue[current]?.name??'')+': '+s);failed.add(current);if(fastLoad?.state&&fastLoad.state===activeSmart){advance(true,true);return}if(failed.size>=queue.length){stopPlayback();updateNow();return}advance(true,true)}
+function advance(auto=false,skip=false){if(!queue.length||stationPending||stationRestore)return;if(auto&&!skip&&repeat==='one'){playAt(current,false);return}if(fastLoad?.state&&fastLoad.state===activeSmart){fastLoad.next={skip};fastLoad.prev=false;if(auto)status('Загрузка очереди…');return}if(activeSmart){void advanceStation(skip);return}let i=current;
  for(let j=0;j<queue.length;j++){if(shuffle){if(!bag.length){if(auto&&repeat==='off'&&history.length>=queue.length-1){stopPlayback();updateNow();return}bag=queue.map((_,k)=>k).filter(k=>k!==current)}if(!bag.length)i=0;else{const k=chooseShuffleSlot(bag,queue,current,taste,shuffleProfile);i=bag[k];bag[k]=bag[bag.length-1];bag.pop()}}else{i++;if(i>=queue.length){if(auto&&repeat==='off'&&!skip){stopPlayback();updateNow();return}i=0}}if(!failed.has(i)){void playAt(i);return}}stopPlayback();updateNow()}
 function add(ts:Track[]){if(!ts.length)return;radioRequest++;leaveStation();queueChanged=true;const known=new Set(queue.map(t=>t.id));for(const t of ts)if(!known.has(t.id)){queue.push(t);known.add(t.id)}bag=[];history=[];failed.clear();if(selected<0)selected=0;renderQueue();updateNow()}
 const librarySelection=new MultiSelection(),selectedTrackIDs=librarySelection.ids;
@@ -301,10 +304,11 @@ async function restoreQueue(){
    const oldIndex=state.ids.indexOf(state.current);
    if(oldIndex>=0){queue=state.ids.slice(oldIndex+1).flatMap((id:unknown)=>typeof id==='string'?(resolveSongTrack(byId,id)?[resolveSongTrack(byId,id)!]:[]):[]);current=queue.length?0:-1;selected=current}
   }
-  paintStation();renderQueue();updateNow();void restoreSmartStation();
+  paintStation();renderQueue();updateNow();followCurrent();void restoreSmartStation();
  }catch{queueRestored=true;message('Не удалось восстановить очередь')}
 }
 window.addEventListener('pagehide',saveQueue);setInterval(()=>{if(activeSmart&&!activeSmart.preview&&active)saveQueue()},10000);
+function followCurrent(){if(!autoFollow||win.hidden||current<0)return;requestAnimationFrame(()=>{if(autoFollow&&!win.hidden&&current>=0&&el('queue').clientHeight>0)queueRows.scrollTo(current,true)})}
 function renderQueue(){const l=el('queue');queueRows.set(queue.length,i=>row(queue[i],i,true));el('playlistcount').textContent=String(queue.length);el('wszCount').textContent=queue.length+' треков';requestAnimationFrame(renderFrame);if(!queue.length){const e=document.createElement('p');e.className='empty';e.textContent='Добавьте музыку из библиотеки или LOCAL.';l.append(e)}if(queueRestored)scheduleQueueSave()}
 function setLibrary(ts:Track[]){
  library=ts;fullLibraryReady=true;groupCache.clear();
@@ -382,12 +386,13 @@ async function upload(files:File[]){if(identity.role!=='admin'||!files.length||!
 
 btn('rescan').onclick=async()=>{if(identity.role!=='admin'||fileBusy)return;btn('rescan').disabled=true;el('uploadStatus').textContent='Пересканирование…';try{installFolderTree(await api<FolderSummary>('rescan?summary=1','POST'));fullLibraryReady=false;groupCache.clear();await browseFolder();el('uploadStatus').textContent='Библиотека обновлена · '+rootFolder.counts.all+' треков'}catch(e){el('uploadStatus').textContent=String(e)}finally{btn('rescan').disabled=false}};let searchTimer:number|undefined;input('search').oninput=()=>{window.clearTimeout(searchTimer);viewEpoch++;viewAbort?.abort();viewTracks=[];libraryRows.set(0,()=>document.createElement('div'));el('library').textContent='Загрузка…';btn('addAll').disabled=btn('playSelection').disabled=true;el('libraryBulk').hidden=true;searchTimer=window.setTimeout(()=>void renderLibrary(),140)};select('source').onchange=()=>{folderPage=0;renderLibrary()};input('libraryGlobal').onchange=renderLibrary;select('librarySearchScope').onchange=renderLibrary;input('folderSearch').oninput=()=>{folderPage=0;renderFolderNav()};btn('folderUp').onclick=()=>browseLibraryFolder(folderPath.includes('/')?folderPath.slice(0,folderPath.lastIndexOf('/')):'');btn('folderPrev').onclick=()=>{folderPage--;renderFolderNav()};btn('folderNext').onclick=()=>{folderPage++;renderFolderNav()};btn('addAll').onclick=()=>add(filtered());btn('playSelection').onclick=()=>startRadio(filtered(),false);select('libraryFormat').onchange=select('librarySort').onchange=renderLibrary;btn('toggleFolders').onclick=()=>{const body=el('folderTreeBody');body.hidden=!body.hidden;btn('toggleFolders').setAttribute('aria-expanded',String(!body.hidden))};
 btn('upload').onclick=()=>input('uploadFiles').click();input('uploadFiles').onchange=()=>{void upload(Array.from(input('uploadFiles').files??[]));input('uploadFiles').value=''};btn('local').onclick=()=>input('localFiles').click();input('localFiles').onchange=()=>{void localFiles(Array.from(input('localFiles').files??[])).catch(e=>message(String(e)));input('localFiles').value=''};
-function togglePlay(){if(sharedAutoplayPending){sharedAutoplayPending=false;void playAt(selected>=0?selected:0);return}if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();if(!active){void playAt(selected>=0?selected:0);return}paused=!paused;if(ay)ay.setPaused(paused);else if(paused)audio.pause();else if(audio.getAttribute('src'))void audio.play().catch(e=>{if(!paused)onFailure(String(e))});status(paused?'Пауза':'Воспроизведение');updateMini()}
-btn('play').onclick=togglePlay;btn('stop').onclick=()=>{const t=queue[current],seconds=stationPosition();stationPending=false;stopPlayback();if(activeSmart&&t)stationOffset={id:t.id,seconds};updateNow();scheduleQueueSave()};btn('next').onclick=()=>{failed.clear();advance()};btn('prev').onclick=()=>{if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();const p=history.pop();void playAt(p??(current<0?queue.length-1:(current-1+queue.length)%queue.length),false)};
+function togglePlay(){if(fastLoad?.state&&!active){fastLoad.next=undefined;fastLoad.prev=false}if(sharedAutoplayPending){sharedAutoplayPending=false;void playAt(selected>=0?selected:0);return}if(stationRestore)return;if(stationPending){stationPending=false;stopPlayback()}failed.clear();if(!active){void playAt(selected>=0?selected:0);return}paused=!paused;if(ay)ay.setPaused(paused);else if(paused)audio.pause();else if(audio.getAttribute('src'))void audio.play().catch(e=>{if(!paused)onFailure(String(e))});status(paused?'Пауза':'Воспроизведение');updateMini()}
+btn('play').onclick=togglePlay;btn('stop').onclick=()=>{if(fastLoad){fastLoad.next=undefined;fastLoad.prev=false}const t=queue[current],seconds=stationPosition();stationPending=false;stopPlayback();if(activeSmart&&t)stationOffset={id:t.id,seconds};updateNow();scheduleQueueSave()};btn('next').onclick=()=>{failed.clear();advance()};btn('prev').onclick=()=>{if(stationRestore)return;if(fastLoad?.state&&fastLoad.state===activeSmart){fastLoad.prev=true;fastLoad.next=undefined;return}if(stationPending){stationPending=false;stopPlayback()}failed.clear();const p=history.pop();void playAt(p??(current<0?queue.length-1:(current-1+queue.length)%queue.length),false)};
 btn('remove').onclick=remove;btn('up').onclick=()=>move(-1);btn('down').onclick=()=>move(1);btn('clear').onclick=()=>{leaveStation();queueChanged=true;stopPlayback();queue=[];current=selected=-1;bag=[];history=[];failed.clear();renderQueue();updateNow()};
+input('autoFollow').onchange=()=>{autoFollow=input('autoFollow').checked;pref();followCurrent()};
 input('volume').oninput=()=>{volume=Number(input('volume').value)/100;changeVolume();pref()};input('shuffle').onchange=()=>{shuffle=input('shuffle').checked;bag=[];if(!activeSmart)history=[];pref();scheduleQueueSave()};select('repeat').onchange=()=>{repeat=select('repeat').value;pref();scheduleQueueSave()};select('shuffleProfile').onchange=()=>{shuffleProfile=normalizeShuffleProfile(select('shuffleProfile').value);pref();scheduleQueueSave()};
 audio.onended=()=>{if(active&&!ay){recordListening(true);failed.clear();advance(true)}};audio.onerror=()=>{if(active&&!ay&&audio.getAttribute('src'))onFailure('Не удалось воспроизвести аудио'+(audio.error?' (код '+audio.error.code+(audio.error.message?': '+audio.error.message:'')+')':''))};input('seek').onchange=()=>{if(ay instanceof TrackerMusic){ay.seek(Number(input('seek').value)/1000*ay.duration);return}if(!ay&&Number.isFinite(audio.duration)&&audio.seekable.length)audio.currentTime=Number(input('seek').value)/1000*audio.duration};
-btn('save').onclick=async()=>{if(identity.role==='guest')return;const name=input('playlistName').value.trim();if(!name){message('Введите название');return}if(queue.some(t=>t.file)){message('Локальные файлы нельзя сохранить на сервере без загрузки.');return}const scope=identity.role==='admin'&&select('saveScope').value==='public'?'public':'personal';if(saved.some(p=>p.scope===scope&&p.name===name)&&!confirm('Заменить плейлист «'+name+'»?'))return;try{await api(scope==='public'?'playlists':'personal-playlists','PUT',JSON.stringify({name,ids:queue.map(t=>t.id)}));await fetchSaved();message((scope==='public'?'Публичный':'Личный')+' плейлист сохранён. Откройте каталог плейлистов.')}catch(e){message(String(e))}};
+btn('save').onclick=async()=>{if(identity.role==='guest')return;if(fastLoad?.state){message('Дождитесь загрузки очереди');return}const name=input('playlistName').value.trim();if(!name){message('Введите название');return}if(queue.some(t=>t.file)){message('Локальные файлы нельзя сохранить на сервере без загрузки.');return}const scope=identity.role==='admin'&&select('saveScope').value==='public'?'public':'personal';if(saved.some(p=>p.scope===scope&&p.name===name)&&!confirm('Заменить плейлист «'+name+'»?'))return;try{await api(scope==='public'?'playlists':'personal-playlists','PUT',JSON.stringify({name,ids:queue.map(t=>t.id)}));await fetchSaved();message((scope==='public'?'Публичный':'Личный')+' плейлист сохранён. Откройте каталог плейлистов.')}catch(e){message(String(e))}};
 
 setInterval(()=>{ay?.tick(true,volume);syncChipPanel();const seconds=ay?.seconds??(active?audio.currentTime:0),duration=ay instanceof TrackerMusic?ay.duration:ay?NaN:audio.duration;el('time').textContent=fmt(seconds);el('miniTime').textContent=fmt(seconds);updateMini();el('duration').textContent=' / '+fmt(duration);input('seek').disabled=ay instanceof TrackerMusic?!ay.seekable:!!ay||!Number.isFinite(duration)||!audio.seekable.length||fallback||!!(queue[current]&&!queue[current].file&&queue[current].mode!=='native');if(!input('seek').matches(':active'))input('seek').value=String(Number.isFinite(duration)&&duration>0?seconds/duration*1000:0);el('visualTrack').textContent=queue[current]?.name??'RuneAmp Visualizer';btn('visualPlay').textContent=active&&!paused?'Ⅱ':'▶';},100);
 
@@ -420,8 +425,8 @@ const win=el('playerWindow'),mobile=matchMedia('(max-width:760px)');
 let opener:HTMLElement|null=null,drag:{x:number,y:number,left:number,top:number,pointer:number,side?:string}|undefined;
 function clampWindow(){if(win.hidden||mobile.matches){positionChip();positionVisual();return}const b=win.getBoundingClientRect();win.style.left=Math.max(0,Math.min(innerWidth-b.width,b.left))+'px';win.style.top=Math.max(0,Math.min(innerHeight-b.height,b.top))+'px';win.style.right='auto';win.style.bottom='auto';positionChip();positionVisual()}
 function syncWindow(){const full=!win.hidden&&mobile.matches;document.body.classList.toggle('player-mobile',full);el('service').inert=full||document.body.classList.contains('visual-overlay');if(full){win.setAttribute('role','dialog');win.setAttribute('aria-modal','true')}else{win.removeAttribute('role');win.removeAttribute('aria-modal');clampWindow()}}
-function showPlayer(open:boolean){if(open){if(!win.hidden)return;void refreshAndFollowDefault();opener=document.activeElement as HTMLElement;win.hidden=false;win.scrollTop=0;el('playerTop').scrollTop=0;el('playerBottom').scrollTop=0;updatePlayerViewport();try{const p=JSON.parse(localStorage.getItem('runeamp-window')??'null');if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)){win.style.left=p.x+'px';win.style.top=p.y+'px';win.style.right='auto';win.style.bottom='auto'}}catch{}syncWindow();requestAnimationFrame(()=>{fitQueue();queueRows.refresh()});btn(win.classList.contains('imported-skin')?'wszMin':'minimize').focus({preventScroll:true})}else{if(visDialog.open)visDialog.close();win.hidden=true;syncWindow();(opener?.isConnected?opener:btn('miniOpen')).focus({preventScroll:true})}}
-btn('openPlayer').onclick=()=>showPlayer(win.hidden);btn('miniOpen').onclick=()=>showPlayer(true);btn('minimize').onclick=()=>showPlayer(false);btn('adminPlayer').onclick=()=>openEditor(undefined,queue.filter(t=>!t.file).map(t=>t.id));
+function showPlayer(open:boolean){if(open){if(!win.hidden)return;void refreshAndFollowDefault();opener=document.activeElement as HTMLElement;win.hidden=false;win.scrollTop=0;el('playerTop').scrollTop=0;el('playerBottom').scrollTop=0;updatePlayerViewport();try{const p=JSON.parse(localStorage.getItem('runeamp-window')??'null');if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)){win.style.left=p.x+'px';win.style.top=p.y+'px';win.style.right='auto';win.style.bottom='auto'}}catch{}syncWindow();requestAnimationFrame(()=>{fitQueue();queueRows.refresh();followCurrent()});btn(win.classList.contains('imported-skin')?'wszMin':'minimize').focus({preventScroll:true})}else{if(visDialog.open)visDialog.close();win.hidden=true;syncWindow();(opener?.isConnected?opener:btn('miniOpen')).focus({preventScroll:true})}}
+btn('openPlayer').onclick=()=>showPlayer(win.hidden);btn('miniOpen').onclick=()=>showPlayer(true);btn('minimize').onclick=()=>showPlayer(false);btn('adminPlayer').onclick=()=>{if(fastLoad?.state){message('Дождитесь загрузки очереди');return}openEditor(undefined,queue.filter(t=>!t.file).map(t=>t.id))};
 function updatePlayerViewport(){const vv=window.visualViewport;win.style.setProperty('--player-viewport-height',Math.floor(vv?.height??innerHeight)+'px');win.style.setProperty('--player-viewport-top',Math.max(0,vv?.offsetTop??0)+'px');if(mobile.matches)win.scrollTop=0}
 mobile.addEventListener('change',()=>{updatePlayerViewport();syncWindow();fitQueue()});window.addEventListener('resize',()=>{updatePlayerViewport();clampWindow()});window.visualViewport?.addEventListener('resize',updatePlayerViewport);window.visualViewport?.addEventListener('scroll',updatePlayerViewport);updatePlayerViewport();
 function bindDrag(handle:HTMLElement){handle.onpointerdown=e=>{if(mobile.matches||drag||e.button!==0||(e.target as HTMLElement).closest('button,input,select'))return;const b=win.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,left:b.left,top:b.top,pointer:e.pointerId,side:el('chipPanel').hidden?undefined:el('chipPanel').dataset.side};handle.setPointerCapture(e.pointerId);e.preventDefault()};
@@ -764,7 +769,7 @@ input('wszVolume').oninput=()=>{input('volume').value=input('wszVolume').value;i
 input('wszSeek').onchange=()=>{if(input('seek').disabled)return;input('seek').value=input('wszSeek').value;input('seek').dispatchEvent(new Event('change'));renderWSZ()};
 btn('wszShuffle').onclick=()=>{input('shuffle').checked=!shuffle;input('shuffle').dispatchEvent(new Event('change'));renderWSZ()};
 btn('wszRepeat').onclick=()=>{select('repeat').value=repeat==='off'?'all':repeat==='all'?'one':'off';select('repeat').dispatchEvent(new Event('change'));renderWSZ()};
-function toggleWSZPlaylist(){el('playlistBody').hidden=!el('playlistBody').hidden;renderWSZ();fitQueue();clampWindow()}
+function toggleWSZPlaylist(){el('playlistBody').hidden=!el('playlistBody').hidden;renderWSZ();fitQueue();clampWindow();if(!el('playlistBody').hidden)followCurrent()}
 btn('wszPlaylist').onclick=btn('wszPlaylistClose').onclick=btn('wszShade').onclick=toggleWSZPlaylist;
 btn('wszVisual').onclick=()=>btn('visualOpen').click();
 setInterval(renderWSZ,100);
@@ -797,7 +802,7 @@ for(const id of ['now','wszLocateTrack','wszTrackName','miniNow']){
  title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();locateCurrentTrack()}};
 }
 btn('wszSel').onclick=()=>queueMenu([['Текущий трек',locateCurrentTrack],['Снять выделение',()=>{selected=-1;renderQueue()}]]);
-function sortQueue(){const playing=queue[current],sel=queue[selected];queue.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));current=playing?queue.indexOf(playing):-1;selected=sel?queue.indexOf(sel):-1;bag=[];history=[];failed.clear();renderQueue();updateNow()}
+function sortQueue(){if(fastLoad?.state){message('Дождитесь загрузки очереди');return}const playing=queue[current],sel=queue[selected];queue.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));current=playing?queue.indexOf(playing):-1;selected=sel?queue.indexOf(sel):-1;bag=[];history=[];failed.clear();renderQueue();updateNow()}
 btn('wszMisc').onclick=()=>queueMenu([['Выше',()=>btn('up').click()],['Ниже',()=>btn('down').click()],['По названию',sortQueue]]);
 btn('wszList').onclick=()=>{const entries:[string,()=>void][]=[['Каталог плейлистов',()=>btn('playerLists').click()]];if(identity.role!=='guest')entries.push(['Сохранить очередь',()=>{if(identity.role==='guest')return;el('playlistActions').hidden=false;el('saveTools').scrollIntoView({block:'nearest'});input('playlistName').focus();fitQueue();clampWindow()}]);queueMenu(entries)};
 let resizeStart:{y:number,h:number}|undefined;
@@ -905,7 +910,7 @@ function resetEQ(){eq={...flat(),enabled:eq.enabled,balance:eq.balance};eqChange
 btn('eqReset').onclick=btn('eqSkinReset').onclick=resetEQ;
 btn('eqNativePresets').onclick=btn('eqSkinPresets').onclick=()=>{el('eqPresetTools').hidden=!el('eqPresetTools').hidden;fitQueue();clampWindow()};btn('eqApplyPreset').onclick=()=>{const presets:Record<string,number[]>={flat:Array(10).fill(0),rock:[5,3,-1,-3,0,3,5,5,3,2],pop:[-1,2,4,4,1,-1,-2,0,2,3],bass:[6,5,3,1,0,-1,-2,-2,-2,-2],voice:[-4,-2,1,3,4,4,2,0,-2,-3],treble:[-2,-1,0,0,1,2,4,5,6,6]};eq.bands=[...(presets[select('eqPreset').value]??presets.flat)];eq.preamp=-Math.max(0,...eq.bands);eq.enabled=true;eqChange()};
 for(const id of ['balance','wszBalance']){input(id).oninput=()=>{eq.balance=Number(input(id).value)/100;eqChange()};input(id).ondblclick=()=>{eq.balance=0;eqChange()}}
-btn('queueActionsToggle').onclick=()=>{if(el('playlistBody').hidden)el('playlistBody').hidden=false;el('playlistActions').hidden=!el('playlistActions').hidden;el('playerSettings').hidden=true;el('wszActionMenu').hidden=true;fitQueue();clampWindow()};
+btn('queueActionsToggle').onclick=()=>{if(el('playlistBody').hidden){el('playlistBody').hidden=false;followCurrent()}el('playlistActions').hidden=!el('playlistActions').hidden;el('playerSettings').hidden=true;el('wszActionMenu').hidden=true;fitQueue();clampWindow()};
 // CHIP is an attached drawer; never move the queue or resize the player on desktop.
 let renderedChipCount=0,renderedChipKind='',chipWanted=false;
 function positionChip(){
@@ -1283,7 +1288,7 @@ btn('auditStart').onclick=async()=>{
 function paintStationProgress(){
  const s=activeSmart;
  el('stationCycleCount').hidden=!s;
- if(s)el('stationCycleCount').textContent='Выбрано за цикл: '+s.cycle.seen.size.toLocaleString('ru-RU')+' / '+queue.length.toLocaleString('ru-RU');
+ if(s)el('stationCycleCount').textContent=fastLoad?.state===s?'Загрузка очереди · '+fastLoad.total.toLocaleString('ru-RU')+' треков':'Выбрано за цикл: '+s.cycle.seen.size.toLocaleString('ru-RU')+' / '+queue.length.toLocaleString('ru-RU');
  el('queuecount').title=s?'Радио: '+s.station.name+' · '+s.cycle.seen.size+' / '+queue.length:'';
 }
 function paintStation(){paintStationProgress();
@@ -1291,11 +1296,12 @@ function paintStation(){paintStationProgress();
  btn('miniStationExit').hidden=btn('playerStationExit').hidden=!(activeSmart||stationRestore);
  el('activeStation').textContent=activeSmart?'Радио: '+activeSmart.station.name+(activeSmart.preview?' · предпросмотр':''):stationRestore?'Восстановление радио…':'';
 }
-function leaveStation(){
+function leaveStation(keepStart=false){
+ if(!keepStart){radioRequest++;fastLoad?.controller.abort();fastLoad=undefined}
  activeSmart=undefined;stationRestore=undefined;stationPending=false;stationOffset=undefined;paintStation();
  if(queueRestored)scheduleQueueSave();
 }
-function exitStation(){const pending=stationPending;leaveStation();if(pending)stopPlayback();updateNow()}
+function exitStation(){if(fastLoad?.state&&fastLoad.state===activeSmart){fastLoad.exit=true;fastLoad.next=undefined;fastLoad.prev=false;message('Загрузка полной очереди для выхода из радио…');return}const pending=stationPending;leaveStation();if(pending)stopPlayback();updateNow()}
 btn('stationExit').onclick=btn('miniStationExit').onclick=btn('playerStationExit').onclick=exitStation;
 async function restoreSmartStation(){
  const state=stationRestore;
@@ -1321,21 +1327,60 @@ async function restoreSmartStation(){
   if(state.full){shuffle=state.shuffle??shuffle;repeat=state.repeat??repeat;shuffleProfile=state.profile??shuffleProfile}
   else {shuffle=true;shuffleProfile=station.profile}
   syncStationModes();
-  bag=[];history=[];failed.clear();paintStation();renderQueue();updateNow();message('Радиостанция восстановлена. Нажмите Play для продолжения.');
+  bag=[];history=[];failed.clear();paintStation();renderQueue();updateNow();followCurrent();message('Радиостанция восстановлена. Нажмите Play для продолжения.');
  }catch(e){if(stationRestore===state){leaveStation();message('Не удалось восстановить радио: '+String(e))}}
  finally{stationRestoreBusy=false;paintStation();updateNow()}
 }
 function stationTracks(station:Station){const dislikes=new Set(taste.dislikes);return stationPool(library,station).filter(t=>!dislikes.has(t.id))}
 async function fetchStationTracks(station:Station){const dislikes=new Set(taste.dislikes);return (await api<Track[]>('stations/'+encodeURIComponent(station.id)+'/tracks')).filter(t=>!dislikes.has(t.id))}
 function syncStationModes(){input('shuffle').checked=shuffle;select('repeat').value=repeat;select('shuffleProfile').value=shuffleProfile}
+function beginStation(station:Station,pool:Track[],preview:boolean,first?:Track){
+ leaveStation(!!first);stopPlayback();queueChanged=true;queue=pool;current=-1;selected=0;bag=[];history=[];failed.clear();
+ shuffle=true;shuffleProfile=station.profile;syncStationModes();pref();
+ const cycle=new StationCycle(queue),state={station,cycle,refreshed:Date.now(),preview};
+ activeSmart=state;if(first&&fastLoad)fastLoad.state=state;
+ paintStation();renderQueue();updateNow();void playAt(first?0:cycle.next(-1,shuffle,taste,shuffleProfile));
+ return state
+}
 function startSmartStation(station:Station,preview=false){
- void loadRadio(()=>preview?api<Track[]>('admin/stations/preview?tracks=1','POST',JSON.stringify(station)).then(ts=>ts.filter(t=>!taste.dislikes.includes(t.id))):fetchStationTracks(station),pool=>{
-  if(!pool.length){message('Нет подходящих композиций (с учётом дизлайков)');return}
-  leaveStation();stopPlayback();queueChanged=true;queue=pool;current=-1;selected=0;bag=[];history=[];failed.clear();
-  shuffle=true;shuffleProfile=station.profile;syncStationModes();pref();
-  const cycle=new StationCycle(queue);activeSmart={station,cycle,refreshed:Date.now(),preview};paintStation();
-  renderQueue();updateNow();void playAt(cycle.next(-1,shuffle,taste,shuffleProfile));
- })
+ if(preview){void loadRadio(()=>api<Track[]>('admin/stations/preview?tracks=1','POST',JSON.stringify(station)).then(ts=>ts.filter(t=>!taste.dislikes.includes(t.id))),pool=>{if(pool.length)beginStation(station,pool,true);else message('Нет подходящих композиций (с учётом дизлайков)')});return}
+ void startFastStation(station)
+}
+async function startFastStation(station:Station){
+ if(fastLoad){if(fastLoad.state===activeSmart&&fastLoad.state)leaveStation();else{fastLoad.controller.abort();fastLoad=undefined}}
+ const request=++radioRequest,owner=identity,load:FastLoad={controller:new AbortController(),total:0};
+ fastLoad=load;message('Загрузка радиостанции…');
+ // Activate Web Audio during the user's gesture, rather than after network IO.
+ // Do not change the currently playing track until a new first track arrives.
+ const gestureContext=ayContext??=new AudioContext();void resumeAudio(gestureContext).catch(()=>{});
+ try{
+  const response=await fetch('/api/stations/'+encodeURIComponent(station.id)+'/start',{method:'POST',headers:{'X-RuneAmp-Request':'1','Content-Type':'application/json'},body:JSON.stringify({likes:taste.likes,dislikes:taste.dislikes,recent:taste.recent,plays:taste.plays}),signal:load.controller.signal});
+  const pool=await readStationStream<Track>(response,header=>{
+   if(fastLoad!==load||request!==radioRequest||owner!==identity){load.controller.abort();throw Error('Запрос отменён')}
+   if(!header.first){message('Нет подходящих композиций (с учётом дизлайков)');return}
+   load.total=header.count;beginStation({...station,profile:normalizeShuffleProfile(header.profile)},[header.first],false,header.first);
+   message('Загрузка очереди · '+header.count.toLocaleString('ru-RU')+' треков')
+  });
+  const state=load.state;if(fastLoad!==load||!state||activeSmart!==state)return;
+  // Do not restart the decoder or reset the playhead. Rebind indices to
+  // the complete sorted queue; the first track is already marked visited.
+  const playing=queue[current],sel=queue[selected],bad=new Set([...failed].map(i=>queue[i]?.id)),visited=[...state.cycle.seen];
+  queue=pool;current=playing?queue.findIndex(t=>t.id===playing.id):-1;selected=sel?queue.findIndex(t=>t.id===sel.id):current;
+  state.cycle=new StationCycle(queue,visited);failed=new Set(queue.flatMap((t,i)=>bad.has(t.id)?[i]:[]));history=[];bag=[];
+  fastLoad=undefined;
+  if(load.exit)leaveStation();
+  paintStation();renderQueue();updateNow();followCurrent();message('Радиостанция загружена · '+queue.length.toLocaleString('ru-RU')+' треков');
+  if(!load.exit&&load.prev){const p=history.pop();void playAt(p??(current<0?queue.length-1:(current-1+queue.length)%queue.length),false)}
+  else if(!load.exit&&load.next)void advanceStation(load.next.skip)
+ }catch(e){
+  if(fastLoad===load&&!load.controller.signal.aborted){
+   const state=load.state;fastLoad=undefined;
+   // If the remainder failed, do not pretend a one-track cycle is complete.
+   // Preserve the currently playing song and let the user restart the station.
+   if(state&&activeSmart===state){if(load.next)stopPlayback();leaveStation();paintStation();updateNow()}
+   message('Не удалось загрузить очередь радиостанции: '+String(e))
+  }
+ }finally{if(fastLoad===load)fastLoad=undefined}
 }
 async function advanceStation(skip=false){
  const state=activeSmart;if(!state||stationPending)return;

@@ -554,6 +554,7 @@ func main() {
 	mux.HandleFunc("GET /api/admin/stations/counts", accounts.require("admin", a.stationCounts))
 	mux.HandleFunc("GET /api/admin/stations/groups", accounts.require("admin", a.stationGroups))
 	mux.HandleFunc("GET /api/stations/{id}/tracks", a.stationTracks)
+	mux.HandleFunc("POST /api/stations/{id}/start", a.stationStart)
 	mux.HandleFunc("GET /api/formats", formatCatalog)
 	mux.HandleFunc("PUT /api/admin/stations/order", accounts.require("admin", a.stationOrder))
 	mux.HandleFunc("GET /api/stations", a.stationList(false))
