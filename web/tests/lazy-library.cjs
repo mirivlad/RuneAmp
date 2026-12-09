@@ -1,0 +1,37 @@
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=require('node:net');
+const {spawn}=require('node:child_process'),{randomUUID}=require('node:crypto');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-lazy-e2e-')),delay=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{let server,browser,logs='';try{
+ const port=await new Promise(r=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>r(p))})});
+ const url='http://127.0.0.1:'+port,dirs=Object.fromEntries(['music','uploads','data'].map(d=>[d,path.join(root,d)]));for(const d of Object.values(dirs))fs.mkdirSync(d);
+ for(const dir of ['ZX','Other'])fs.mkdirSync(path.join(dirs.music,dir));
+ for(let i=0;i<2000;i++)fs.writeFileSync(path.join(dirs.music,'Other','track-'+i+'.pt3'),Buffer.alloc(200,32));
+ for(let i=0;i<3;i++)fs.writeFileSync(path.join(dirs.music,'ZX','track-'+i+'.pt3'),Buffer.alloc(200,32));
+ fs.writeFileSync(path.join(dirs.music,'root.mp3'),Buffer.alloc(500,1));
+ const password=randomUUID();
+ server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC_WRITABLE:'1',RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port,RUNEAMP_SECURE_COOKIE:'0'}});server.stderr.on('data',x=>logs+=x);
+ for(let i=0;i<120;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null||i===119)throw Error(logs);await delay(100)}
+ browser=await chromium.launch({args:['--no-sandbox']});const p=await browser.newPage({viewport:{width:1280,height:800}}),errors=[],requests=[];
+ p.on('pageerror',e=>errors.push(String(e)));p.on('request',r=>{if(r.url().includes('/api/'))requests.push(new URL(r.url()).pathname)});
+ const headers={'X-RuneAmp-Request':'1'},r=await p.request.post(url+'/api/login',{headers,data:{name:'admin',password}});assert(r.ok(),await r.text());
+ const station={name:'ZX only',id:'',public:true,description:'',query:'',folder:'ZX',formats:['pt3'],author:'',platform:'',chip:'',group:'',year:'',profile:'random'};
+ const st=await p.request.put(url+'/api/admin/stations',{headers,data:station}).then(r=>r.json());assert(st.id);
+ const empty=await p.request.put(url+'/api/admin/stations',{headers,data:{...station,name:'Empty but published',folder:'Missing'}}).then(r=>r.json());assert(empty.id);
+ await p.goto(url);await p.locator('#customStations button').filter({hasText:'ZX only'}).waitFor();await p.locator('#customStations button').filter({hasText:'Empty but published'}).waitFor();
+ assert(!requests.some(s=>s.startsWith('/api/library')),'home must not fetch library');
+ assert(await p.locator('#customStationsEmpty').isHidden());
+ await p.locator('#customStations button').filter({hasText:'ZX only'}).click();await p.waitForFunction(()=>document.querySelector('#queuecount').textContent==='3 треков');
+ assert(requests.includes('/api/stations/'+st.id+'/tracks'));assert(!requests.includes('/api/library'));
+ await p.locator('#libraryNav').click();await p.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 '));
+ assert(requests.includes('/api/library/tree')&&requests.includes('/api/library/query'));assert(!requests.includes('/api/library'));
+ await p.locator('#folderGrid button[title="ZX"]').click();await p.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('3 '));
+ await p.locator('#libraryGlobal').check();await p.locator('#search').fill('track-1999');await p.waitForFunction(()=>document.querySelector('#folderSummary').textContent.startsWith('1 ')&&document.querySelector('#library').textContent.includes('track-1999'));
+ assert(!requests.includes('/api/library'));
+ const found=await p.request.post(url+'/api/library/query',{headers,data:{folder:'ZX',recursive:false}}).then(r=>r.json());assert.equal(found.length,3);
+ const saved=await p.request.put(url+'/api/playlists',{headers,data:{name:'Tiny list',ids:[found[1].id,found[0].id]}});assert(saved.ok());
+ await p.locator('#listsNav').click();await p.getByRole('button',{name:'Открыть Tiny list'}).click();await p.waitForFunction(()=>document.querySelector('#detailCount')?.textContent==='2 треков');
+ assert(requests.includes('/api/library/resolve'));assert(!requests.includes('/api/library'));
+ assert.deepEqual(errors,[]);
+ console.log('PASS actual server: 2004 tracks; home has no library traffic, published empty station visible, station subset, root/folder/search queries, playlist resolve');
+}finally{await browser?.close();if(server){server.kill();await Promise.race([new Promise(r=>server.once('exit',r)),delay(1000)])}fs.rmSync(root,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exitCode=1});

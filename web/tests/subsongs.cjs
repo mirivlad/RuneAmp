@@ -1,3 +1,4 @@
+const {selectiveLibrary}=require('./library-query-fixture.cjs');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),{execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../dist'),id='a'.repeat(32);
@@ -6,6 +7,7 @@ const requests=[];
 const server=http.createServer((req,res)=>{
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; media-src 'self' blob:; img-src 'self' data:; worker-src 'self' blob:; frame-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
  const u=new URL(req.url,'http://localhost'),json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
+ if(selectiveLibrary(req,res,u,[track],json))return;
  if(u.pathname==='/api/library')return json([track]);if(u.pathname==='/api/me')return json({role:'guest',name:''});
  if(u.pathname.startsWith('/api/media/')){requests.push(u.pathname);res.setHeader('content-type','application/octet-stream');return res.end(sid)}
  if(u.pathname.startsWith('/api/stream/')){requests.push(u.pathname);res.statusCode=500;return res.end()}

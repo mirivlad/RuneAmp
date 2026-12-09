@@ -166,11 +166,29 @@ func metadataField(m *Metadata, key string) *string {
 	return nil
 }
 func (a *App) applyMetadata(ts []Track) error {
+	if len(ts) == 0 {
+		return nil
+	}
 	byID := make(map[string]int, len(ts))
 	for i, t := range ts {
 		byID[t.ID] = i
 	}
-	rows, e := a.db.Query("SELECT z.id,z.field,z.value,z.source_id,z.url,z.updated,z.method FROM zxart_metadata z WHERE NOT EXISTS (SELECT 1 FROM track_metadata m WHERE m.id=z.id AND m.field=z.field) UNION ALL SELECT id,field,value,0,'',0,'' FROM track_metadata")
+	const automatic = "SELECT z.id,z.field,z.value,z.source_id,z.url,z.updated,z.method FROM zxart_metadata z WHERE NOT EXISTS (SELECT 1 FROM track_metadata m WHERE m.id=z.id AND m.field=z.field)"
+	const manual = "SELECT id,field,value,0,'',0,'' FROM track_metadata"
+	query := automatic + " UNION ALL " + manual
+	args := []any{}
+	// For a small station, folder or playlist, use the existing primary key
+	// indexes. Large snapshots still use the original single sequential query.
+	if len(ts) <= 800 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(ts)), ",")
+		query = automatic + " AND z.id IN (" + marks + ") UNION ALL " + manual + " WHERE id IN (" + marks + ")"
+		for i := 0; i < 2; i++ {
+			for _, t := range ts {
+				args = append(args, t.ID)
+			}
+		}
+	}
+	rows, e := a.db.Query(query, args...)
 	if e != nil {
 		return e
 	}

@@ -1,3 +1,4 @@
+const {selectiveLibrary}=require('./library-query-fixture.cjs');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../dist');
@@ -8,7 +9,9 @@ const wav=Buffer.alloc(320044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,
 let useLarge=false;
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://localhost'),json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
- if(u.pathname==='/api/library')return json(useLarge?large:tracks);
+ if(selectiveLibrary(req,res,u,useLarge?large:tracks,json))return;
+ if(u.pathname==='/api/library'){res.statusCode=500;return json({error:'Full catalog must not be requested by radio'})}
+ if(u.pathname==='/api/stations/station/tracks')return json(useLarge?large:tracks);
  if(u.pathname==='/api/me')return json({role:'guest',name:''});
  if(u.pathname==='/api/stations')return json([{...station,formats:useLarge?['sid']:['wav']}]);
  if(u.pathname==='/api/formats')return json([{format:'sid',mode:'sid',family:'chiptune',platform:'Commodore 64'},{format:'wav',mode:'native',family:'audio'}]);

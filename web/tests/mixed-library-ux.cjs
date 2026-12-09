@@ -1,3 +1,4 @@
+const {selectiveLibrary}=require('./library-query-fixture.cjs');
 // Read-only production catalog snapshot, isolated browser and mock write endpoints.
 const {chromium,firefox}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
@@ -14,7 +15,8 @@ const root=path.resolve(__dirname,'../dist');
  const playlists=[{name:'ZX',ids:tracks.filter(t=>t.path.startsWith('ZX/')).map(t=>t.id),scope:'public'},{name:'MODS',ids:tracks.filter(t=>t.format==='mod').map(t=>t.id),scope:'public'}];
  const server=http.createServer((req,res)=>{
   const u=new URL(req.url,'http://localhost');const json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
-  if(u.pathname==='/api/library')return json(tracks);
+  if(selectiveLibrary(req,res,u,tracks,json))return;
+ if(u.pathname==='/api/library')return json(tracks);
   if(u.pathname==='/api/me')return json({role:'admin',name:'test'});
   if(u.pathname==='/api/playlists')return json(playlists);
   if(u.pathname==='/api/admin/folder')return json({entries:[],tracks:0,folders:0,writable:false});

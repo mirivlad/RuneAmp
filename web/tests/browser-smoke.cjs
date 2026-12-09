@@ -1,3 +1,4 @@
+const {selectiveLibrary}=require('./library-query-fixture.cjs');
 // Run with PLAYWRIGHT_MODULE pointing to a local Playwright installation.
 const {chromium,firefox}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
@@ -8,6 +9,7 @@ let stations=[],duplicateMockState='idle',lists=[{name:'Test',ids:[]}],uploads=[
 const json=(res,x)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
 const server=http.createServer((req,res)=>{
  const u=new URL(req.url,'http://localhost');
+ if(selectiveLibrary(req,res,u,tracks,x=>json(res,x)))return;
  if(u.pathname==='/api/library'||u.pathname==='/api/rescan')return json(res,tracks);
  if(u.pathname==='/api/upload'||u.pathname==='/api/import-zip'){let chunks=[];req.on('data',x=>chunks.push(x));req.on('end',()=>{uploads.push({path:u.pathname,dir:u.searchParams.get('dir'),source:u.searchParams.get('source'),body:Buffer.concat(chunks).toString()});json(res,u.pathname.endsWith('zip')?{tracks:2,archives:1,duplicates:0,skipped:0}:tracks[0])});return}
  if(u.pathname==='/api/admin/metadata'&&req.method==='PATCH'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{const {ids,fields}=JSON.parse(body),chosen=new Set(ids);for(const t of tracks)if(chosen.has(t.id))for(const [k,v] of Object.entries(fields))if(v===null)delete t[k];else t[k]=v;json(res,{updated:ids.length})});return}
@@ -18,6 +20,7 @@ const server=http.createServer((req,res)=>{
   return json(res,{state:duplicateMockState,started:'2026-12-01T00:00:00Z',total:100000,candidates:2,checked:duplicateMockState==='done'?2:0,skipped:0,exact:duplicateMockState==='done'?[{label:'example-sha256',ids:[tracks[0].id,tracks[1].id],size:300}]:[],possible:duplicateMockState==='done'?[{label:'Demo author — Demo song',ids:[tracks[2].id,tracks[3].id]}]:[]})
  }
  if(u.pathname==='/api/stations')return json(res,stations.filter(s=>s.public));
+ if(u.pathname.startsWith('/api/stations/')&&u.pathname.endsWith('/tracks')){const st=stations.find(s=>s.id===u.pathname.split('/')[3]);return json(res,st?tracks.filter(t=>!st.formats.length||st.formats.includes(t.format)):[])}
  if(u.pathname==='/api/admin/stations'){
   if(req.method==='PUT'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{const s=JSON.parse(body);s.id=s.id||'test-station';stations=stations.filter(t=>t.id!==s.id).concat(s);json(res,s)});return}
   return json(res,stations)
