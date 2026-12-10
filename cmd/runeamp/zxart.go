@@ -27,6 +27,7 @@ var errZXMissing = errors.New("Оригинал недоступен")
 var errZXTooLarge = errors.New("ZX-Art: превышен размер ответа")
 
 type zxRecord struct {
+	License       json.RawMessage `json:"license,omitempty"`
 	ID            int64           `json:"id"`
 	Title         string          `json:"title"`
 	InternalTitle string          `json:"internalTitle"`
@@ -266,6 +267,7 @@ func (a *App) initZX() error {
  CREATE TABLE IF NOT EXISTS zxart_job (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS zxart_authors(id INTEGER PRIMARY KEY,title TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS zxart_catalog(id INTEGER PRIMARY KEY,record TEXT NOT NULL,hash TEXT NOT NULL DEFAULT '');
+ CREATE INDEX IF NOT EXISTS zxart_catalog_hash ON zxart_catalog(hash);
  CREATE TABLE IF NOT EXISTS zxart_cache(id INTEGER PRIMARY KEY CHECK(id=1),updated INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS zxart_seen(id INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS zxart_queue(id TEXT PRIMARY KEY,done INTEGER NOT NULL DEFAULT 0);

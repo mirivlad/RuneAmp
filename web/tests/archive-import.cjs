@@ -8,7 +8,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-archive-e2e-')),delay=m
  const url='http://127.0.0.1:'+port,dirs=Object.fromEntries(['music','uploads','data'].map(d=>[d,path.join(root,d)]));for(const d of Object.values(dirs))fs.mkdirSync(d);
  const file=path.join(root,'Synthetic HVSC.7z');execFileSync('runeamp-archive-fixture',[file,'2000']);
  const password=randomUUID();assert(process.env.RUNEAMP_TEST_BIN);
- server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC_WRITABLE:'1',RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port,RUNEAMP_SECURE_COOKIE:'0'}});server.stderr.on('data',x=>logs+=x);
+ server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_INITIAL_PUBLICATION_POLICY:'unverified',RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC_WRITABLE:'1',RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port,RUNEAMP_SECURE_COOKIE:'0'}});server.stderr.on('data',x=>logs+=x);
  for(let i=0;i<80;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null||i===79)throw Error(logs);await delay(100)}
  browser=await chromium.launch({args:['--no-sandbox']});const p=await browser.newPage({viewport:{width:1280,height:800}}),errors=[];p.on('pageerror',e=>errors.push(String(e)));
  const r=await p.request.post(url+'/api/login',{headers:{'X-RuneAmp-Request':'1'},data:{name:'admin',password}});assert(r.ok(),await r.text());
