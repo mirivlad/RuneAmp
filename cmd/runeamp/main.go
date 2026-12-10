@@ -31,6 +31,9 @@ type MetadataOrigin struct {
 	Method  string `json:"method"`
 }
 type Track struct {
+	LicenseCredit   string                    `json:"licenseCredit,omitempty"`
+	License         string                    `json:"license,omitempty"`
+	PublicAllowed   bool                      `json:"publicAllowed"`
 	MetadataOrigins map[string]MetadataOrigin `json:"metadataOrigins,omitempty"`
 	Metadata
 	ID          string `json:"id"`
@@ -50,6 +53,8 @@ type Playlist struct {
 	IDs  []string `json:"ids"`
 }
 type App struct {
+	accounts      *Accounts
+	rightsEnabled bool
 	roots         map[string]*os.Root
 	mu            sync.RWMutex
 	scanMu        sync.Mutex
@@ -159,6 +164,10 @@ func (a *App) library(w http.ResponseWriter, r *http.Request) {
 		ts = append(ts, t)
 	}
 	a.mu.RUnlock()
+	ts, ok := a.filterRequestRights(w, r, ts)
+	if !ok {
+		return
+	}
 	if err := a.applyMetadata(ts); err != nil {
 		log.Print(err)
 		fail(w, 500, "Ошибка метаданных")
@@ -209,6 +218,10 @@ func (a *App) media(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	if !a.mayServe(r, t, f) {
+		http.NotFound(w, r)
+		return
+	}
 	st, err := f.Stat()
 	if err != nil {
 		http.NotFound(w, r)
@@ -241,6 +254,10 @@ func (a *App) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	if !a.mayServe(r, t, f) {
+		http.NotFound(w, r)
+		return
+	}
 	if t.Mode == "ay" || t.Mode == "sid" {
 		fail(w, 400, "Этот формат воспроизводится в браузере")
 		return
@@ -418,6 +435,23 @@ func (a *App) playlists(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Database error")
 		return
 	}
+	rows.Close()
+	if a.rightsEnabled && !a.isRightsAdmin(r) {
+		c, e := a.publicationCatalog()
+		if e != nil {
+			fail(w, 500, "Ошибка политики публикации")
+			return
+		}
+		for i := range out {
+			ids := []string{}
+			for _, id := range out[i].IDs {
+				if c.allowed(id) {
+					ids = append(ids, id)
+				}
+			}
+			out[i].IDs = ids
+		}
+	}
 	respond(w, out)
 }
 func (a *App) savePlaylist(w http.ResponseWriter, r *http.Request) {
@@ -521,6 +555,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	a.accounts = accounts
+	if e = a.initRights(); e != nil {
+		log.Fatal(e)
+	}
+	if e = a.initClaims(); e != nil {
+		log.Fatal(e)
+	}
 	if e = a.initIDs(); e != nil {
 		log.Fatal(e)
 	}
@@ -543,6 +584,14 @@ func main() {
 		log.Fatal(e)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
+	mux.HandleFunc("PUT /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
+	mux.HandleFunc("PATCH /api/admin/rights", accounts.require("admin", a.rightsEdit))
+	mux.HandleFunc("POST /api/admin/rights/details", accounts.require("admin", a.rightsDetails))
+	mux.HandleFunc("POST /api/admin/rights/candidates", accounts.require("admin", a.rightsCandidates))
+	mux.HandleFunc("POST /api/rights/claims", a.submitClaim)
+	mux.HandleFunc("GET /api/admin/rights/claims", accounts.require("admin", a.rightsClaims))
+	mux.HandleFunc("PATCH /api/admin/rights/claims", accounts.require("admin", a.resolveClaim))
 	mux.HandleFunc("GET /api/library", a.library)
 	mux.HandleFunc("POST /api/library/resolve", a.resolveTracks)
 	mux.HandleFunc("POST /api/library/query", a.queryLibrary)

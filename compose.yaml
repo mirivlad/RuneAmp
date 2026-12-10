@@ -16,6 +16,7 @@ services:
       RUNEAMP_ARCHIVE_ENTRIES: "${RUNEAMP_ARCHIVE_ENTRIES:-500000}"
       RUNEAMP_ARCHIVE_DEPTH: "${RUNEAMP_ARCHIVE_DEPTH:-12}"
       RUNEAMP_PUBLIC_URL: "${RUNEAMP_PUBLIC_URL:-}"
+      RUNEAMP_INITIAL_PUBLICATION_POLICY: "${RUNEAMP_INITIAL_PUBLICATION_POLICY:-private}"
     volumes:
       - "${MUSIC_PATH:-/srv/music}:/music:${MUSIC_MODE:-rw}"
       - runeamp_uploads:/uploads

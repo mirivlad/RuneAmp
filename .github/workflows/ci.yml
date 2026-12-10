@@ -47,6 +47,8 @@ jobs:
           "$RUNNER_TEMP/runeamp-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Build isolated server for sharing regression
         run: go build -o "$RUNNER_TEMP/runeamp-sharing-test" ./cmd/runeamp
+      - name: Publication rights and takedown regression
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/publication-rights.cjs
       - name: Music sharing and playlist interaction regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/share-playback.cjs
       - name: Playlist card and row layout regression
