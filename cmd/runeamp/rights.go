@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -19,12 +20,21 @@ type publicationRight struct {
 type publicationCatalog struct {
 	policy  string
 	records map[string]publicationRight
+	blocked map[int64]map[string]bool
+	targets map[string]bool
 }
 
 func validLicense(s string) bool {
 	switch s {
-	case "unknown", "reserved", "public-domain", "CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "permission":
+	case "unknown", "reserved", "public-domain", "CC0-1.0", "permission":
 		return true
+	}
+	for _, prefix := range []string{"CC-BY-", "CC-BY-SA-", "CC-BY-NC-", "CC-BY-NC-SA-"} {
+		for _, version := range []string{"1.0", "2.0", "2.5", "3.0", "4.0"} {
+			if s == prefix+version {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -37,7 +47,8 @@ func (a *App) initRights() error {
 		initial = "private"
 	}
 	_, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS publication_policy(id INTEGER PRIMARY KEY CHECK(id=1), policy TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS publication_rights(track_id TEXT PRIMARY KEY,license TEXT NOT NULL,evidence TEXT NOT NULL,visibility TEXT NOT NULL,sha256 TEXT NOT NULL,credit TEXT NOT NULL DEFAULT '');`)
+ CREATE TABLE IF NOT EXISTS publication_rights(track_id TEXT PRIMARY KEY,license TEXT NOT NULL,evidence TEXT NOT NULL,visibility TEXT NOT NULL,sha256 TEXT NOT NULL,credit TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS rights_archive_cache(hash TEXT PRIMARY KEY,result TEXT NOT NULL,updated INTEGER NOT NULL);`)
 	if err == nil {
 		_, err = a.db.Exec("INSERT OR IGNORE INTO publication_policy VALUES(1,?)", initial)
 	}
@@ -68,7 +79,51 @@ func (a *App) publicationCatalog() (publicationCatalog, error) {
 			c.records[id] = v
 		}
 	}
-	return c, rows.Err()
+	if e = rows.Err(); e != nil {
+		return c, e
+	}
+	rows.Close()
+	c.blocked = map[int64]map[string]bool{}
+	if a.claimsEnabled {
+		b, e := a.db.Query("SELECT size,sha256 FROM rights_blocked_hashes")
+		if e != nil {
+			return c, e
+		}
+		defer b.Close()
+		for b.Next() {
+			var size int64
+			var h string
+			if e = b.Scan(&size, &h); e != nil {
+				return c, e
+			}
+			if c.blocked[size] == nil {
+				c.blocked[size] = map[string]bool{}
+			}
+			c.blocked[size][h] = true
+		}
+		if e = b.Err(); e != nil {
+			return c, e
+		}
+		b.Close()
+		c.targets = map[string]bool{}
+		tr, e := a.db.Query("SELECT DISTINCT t.track_id FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide'")
+		if e != nil {
+			return c, e
+		}
+		defer tr.Close()
+		for tr.Next() {
+			var id string
+			if e = tr.Scan(&id); e != nil {
+				return c, e
+			}
+			c.targets[id] = true
+		}
+		if e = tr.Err(); e != nil {
+			return c, e
+		}
+
+	}
+	return c, nil
 }
 func (c publicationCatalog) right(id string) publicationRight {
 	base, _, ok := splitSongID(id)
@@ -83,6 +138,10 @@ func (c publicationCatalog) right(id string) publicationRight {
 func (c publicationCatalog) allowed(id string) bool {
 	if c.policy == "legacy" {
 		return true
+	}
+	base, _, ok := splitSongID(id)
+	if ok && c.targets[base] {
+		return false
 	}
 	r := c.right(id)
 	if c.policy == "private" || r.Visibility == "private" {
@@ -100,12 +159,16 @@ func (c publicationCatalog) allowed(id string) bool {
 	if c.policy == "manual" && r.Visibility != "public" {
 		return false
 	}
-	switch r.License {
-	case "public-domain", "CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0":
+	if r.License == "public-domain" || r.License == "CC0-1.0" {
 		return validPolicy(c.policy)
-	case "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0":
-		return c.policy == "noncommercial"
-	case "permission":
+	}
+	if strings.HasPrefix(r.License, "CC-BY-") && validLicense(r.License) {
+		if strings.HasPrefix(r.License, "CC-BY-NC-") {
+			return c.policy == "noncommercial"
+		}
+		return validPolicy(c.policy)
+	}
+	if r.License == "permission" {
 		return r.Visibility == "public" && validPolicy(c.policy)
 	}
 	return false
@@ -122,11 +185,19 @@ func (a *App) filterRights(ts []Track, private bool) ([]Track, error) {
 		return ts, nil
 	}
 	out := ts[:0]
+	var buf []byte
 	for _, t := range ts {
 		v := c.right(t.ID)
 		t.License = v.License
 		t.LicenseCredit = v.Credit
 		t.PublicAllowed = c.allowed(t.ID)
+		if t.PublicAllowed && len(c.blocked[t.Size]) > 0 {
+			if buf == nil {
+				buf = make([]byte, 128<<10)
+			}
+			h, e := a.hashDuplicate(context.Background(), t, buf)
+			t.PublicAllowed = e == nil && !c.blocked[t.Size][h]
+		}
 		if private || t.PublicAllowed {
 			out = append(out, t)
 		}
@@ -169,11 +240,35 @@ func (a *App) mayServe(r *http.Request, t Track, f *os.File) bool {
 	if !c.allowed(id) {
 		return false
 	}
-	if c.policy == "unverified" && v.License == "unknown" {
+	var count int
+	if a.claimsEnabled {
+		var target int
+		if e := a.db.QueryRow("SELECT count(*) FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide' AND t.track_id=?", id).Scan(&target); e != nil || target > 0 {
+			return false
+		}
+		st, e := f.Stat()
+		if e != nil {
+			return false
+		}
+		if e = a.db.QueryRow("SELECT count(*) FROM rights_blocked_hashes WHERE size=?", st.Size()).Scan(&count); e != nil {
+			return false
+		}
+	}
+	unknown := c.policy == "unverified" && v.License == "unknown"
+	if unknown && count == 0 {
 		return true
 	}
 	h, e := hashOpenFile(f)
-	return e == nil && h == v.Hash
+	if e != nil {
+		return false
+	}
+	if count > 0 {
+		var blocked int
+		if e = a.db.QueryRow("SELECT count(*) FROM rights_blocked_hashes WHERE sha256=?", h).Scan(&blocked); e != nil || blocked > 0 {
+			return false
+		}
+	}
+	return unknown || h == v.Hash
 }
 func (a *App) rightsPolicy(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "PUT" {
@@ -251,6 +346,17 @@ func (a *App) rightsEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	for id, h := range records {
+		if a.claimsEnabled && p.Visibility != "private" {
+			var n int
+			if e = tx.QueryRow("SELECT (SELECT count(*) FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide' AND t.track_id=?)+(SELECT count(*) FROM rights_blocked_hashes WHERE sha256=?)", id, h).Scan(&n); e != nil {
+				fail(w, 500, "Ошибка БД")
+				return
+			}
+			if n > 0 {
+				fail(w, 409, "Действует ограничение по жалобе; сначала рассмотрите снятие ограничения")
+				return
+			}
+		}
 		if _, e = tx.Exec("INSERT INTO publication_rights(track_id,license,evidence,visibility,sha256,credit) VALUES(?,?,?,?,?,?) ON CONFLICT(track_id) DO UPDATE SET license=excluded.license,evidence=excluded.evidence,visibility=excluded.visibility,sha256=excluded.sha256,credit=excluded.credit", id, p.License, p.Evidence, p.Visibility, h, p.Credit); e != nil {
 			fail(w, 500, "Ошибка БД")
 			return

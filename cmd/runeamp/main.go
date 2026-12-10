@@ -53,24 +53,28 @@ type Playlist struct {
 	IDs  []string `json:"ids"`
 }
 type App struct {
-	accounts      *Accounts
-	rightsEnabled bool
-	roots         map[string]*os.Root
-	mu            sync.RWMutex
-	scanMu        sync.Mutex
-	zxMu          sync.Mutex
-	zxCancel      context.CancelFunc
-	zxStop        string
-	archiveMu     sync.Mutex
-	archiveJob    *archiveJob
-	duplicateMu   sync.Mutex
-	duplicateJob  *duplicateJob
-	tracks        map[string]Track
-	db            *sql.DB
-	slots         chan struct{}
-	uploadSlots   chan struct{}
-	musicWritable bool
-	pathIDs       map[string]string
+	claimsEnabled  bool
+	rightsMailWake chan struct{}
+	rightsLookupMu sync.Mutex
+	rightsCopyMu   sync.Mutex
+	accounts       *Accounts
+	rightsEnabled  bool
+	roots          map[string]*os.Root
+	mu             sync.RWMutex
+	scanMu         sync.Mutex
+	zxMu           sync.Mutex
+	zxCancel       context.CancelFunc
+	zxStop         string
+	archiveMu      sync.Mutex
+	archiveJob     *archiveJob
+	duplicateMu    sync.Mutex
+	duplicateJob   *duplicateJob
+	tracks         map[string]Track
+	db             *sql.DB
+	slots          chan struct{}
+	uploadSlots    chan struct{}
+	musicWritable  bool
+	pathIDs        map[string]string
 }
 
 const maxUpload = 256 << 20
@@ -437,19 +441,41 @@ func (a *App) playlists(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	if a.rightsEnabled && !a.isRightsAdmin(r) {
-		c, e := a.publicationCatalog()
+		// Resolve only the IDs actually referenced by public playlists, preserving
+		// ordering and virtual subsongs. New exact copies blocked by hash are hidden.
+		candidates := []Track{}
+		seen := map[string]bool{}
+		a.mu.RLock()
+		for _, p := range out {
+			for _, id := range p.IDs {
+				base, _, ok := splitSongID(id)
+				if ok && !seen[base] {
+					if t, exists := a.tracks[base]; exists {
+						candidates = append(candidates, t)
+						seen[base] = true
+					}
+				}
+			}
+		}
+		a.mu.RUnlock()
+		allowed, e := a.filterRights(candidates, false)
 		if e != nil {
 			fail(w, 500, "Ошибка политики публикации")
 			return
 		}
+		ids := map[string]bool{}
+		for _, t := range allowed {
+			ids[t.ID] = true
+		}
 		for i := range out {
-			ids := []string{}
+			visible := []string{}
 			for _, id := range out[i].IDs {
-				if c.allowed(id) {
-					ids = append(ids, id)
+				base, _, ok := splitSongID(id)
+				if ok && ids[base] {
+					visible = append(visible, id)
 				}
 			}
-			out[i].IDs = ids
+			out[i].IDs = visible
 		}
 	}
 	respond(w, out)
@@ -589,9 +615,13 @@ func main() {
 	mux.HandleFunc("PATCH /api/admin/rights", accounts.require("admin", a.rightsEdit))
 	mux.HandleFunc("POST /api/admin/rights/details", accounts.require("admin", a.rightsDetails))
 	mux.HandleFunc("POST /api/admin/rights/candidates", accounts.require("admin", a.rightsCandidates))
+	mux.HandleFunc("POST /api/admin/rights/external", accounts.require("admin", a.rightsExternal))
 	mux.HandleFunc("POST /api/rights/claims", a.submitClaim)
 	mux.HandleFunc("GET /api/admin/rights/claims", accounts.require("admin", a.rightsClaims))
+	mux.HandleFunc("GET /api/admin/rights/summary", accounts.require("admin", a.rightsSummary))
 	mux.HandleFunc("PATCH /api/admin/rights/claims", accounts.require("admin", a.resolveClaim))
+	mux.HandleFunc("POST /api/admin/rights/claims/copies", accounts.require("admin", a.claimCopies))
+	mux.HandleFunc("POST /api/admin/rights/claims/release", accounts.require("admin", a.releaseClaim))
 	mux.HandleFunc("GET /api/library", a.library)
 	mux.HandleFunc("POST /api/library/resolve", a.resolveTracks)
 	mux.HandleFunc("POST /api/library/query", a.queryLibrary)
@@ -675,6 +705,7 @@ func main() {
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, filepath.Join(web, "index.html")) })
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	server := &http.Server{Addr: env("RUNEAMP_LISTEN", ":8080"), Handler: guard(mux, "", ""), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
+	a.startRightsMail()
 	log.Printf("RuneAmp listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

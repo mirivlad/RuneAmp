@@ -1,0 +1,340 @@
+package main
+
+import (
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// External evidence is always a suggestion, never a grant. Only explicit
+// per-work license fields/sections are read, never footer or site terms.
+type archiveHint struct {
+	Provider string `json:"provider"`
+	Source   string `json:"source,omitempty"`
+	License  string `json:"license,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Status   string `json:"status"`
+}
+
+var licenseSection = regexp.MustCompile("(?is)<h[23]\\b[^>]*>[^<]*(?:<img\\b[^>]*>\\s*)?(?:&nbsp;|\\s)*(?:License|Licence|Лицензия)\\s*</h[23]>\\s*<ul\\b[^>]*>(.*?)</ul>")
+var htmlTag = regexp.MustCompile("(?s)<[^>]*>")
+var licenseAnchor = regexp.MustCompile("(?is)href\\s*=\\s*[\"'](https?://creativecommons\\.org/[^\"' <>]+)[\"']")
+
+func archiveLicense(raw string) string {
+	raw = strings.TrimSpace(html.UnescapeString(raw))
+	if strings.Contains(strings.ToLower(raw), "by-nd") || strings.Contains(strings.ToLower(raw), "by-nc-nd") {
+		return ""
+	}
+	if strings.EqualFold(raw, "Public Domain") || strings.EqualFold(raw, "Licensed under the Public Domain license") || strings.Contains(strings.ToLower(raw), "creativecommons.org/publicdomain/mark/1.0") || strings.Contains(strings.ToLower(raw), "creativecommons.org/licenses/publicdomain/") {
+		return "public-domain"
+	}
+	return detectLicense(raw)
+}
+func modArchiveHint(page, source string) archiveHint {
+	h := archiveHint{Provider: "Mod Archive", Source: source, Status: "no-license"}
+	m := licenseSection.FindStringSubmatch(page)
+	if len(m) < 2 {
+		return h
+	}
+	h.Text = strings.Join(strings.Fields(html.UnescapeString(htmlTag.ReplaceAllString(m[1], " "))), " ")
+	// Preserve older CC versions as evidence, never silently upgrade them.
+	if link := licenseAnchor.FindStringSubmatch(m[1]); len(link) > 1 {
+		h.Text += " " + html.UnescapeString(link[1])
+	}
+	if len([]rune(h.Text)) > 1000 {
+		h.Text = string([]rune(h.Text)[:1000])
+	}
+	h.License = archiveLicense(h.Text)
+	if strings.Contains(strings.ToLower(h.Text), "mod archive distribution") {
+		h.License = ""
+		h.Status = "archive-only"
+		return h
+	}
+	if h.License != "" {
+		h.Status = "candidate"
+	} else {
+		h.Status = "review"
+	}
+	return h
+}
+
+type archiveModule struct {
+	ID  int64  `xml:"id"`
+	MD5 string `xml:"md5"`
+}
+type archiveXML struct {
+	Modules []archiveModule `xml:"module"`
+	Error   string          `xml:"error"`
+}
+
+func archiveGet(ctx context.Context, c *http.Client, raw string, limit int64) ([]byte, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("User-Agent", "RuneAmp rights lookup (+https://github.com/mirivlad/RuneAmp)")
+	resp, e := c.Do(req)
+	if e != nil {
+		return nil, errors.New("Архив недоступен")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("Архив HTTP %d", resp.StatusCode)
+	}
+	b, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if e != nil || int64(len(b)) > limit {
+		return nil, errors.New("Некорректный ответ архива")
+	}
+	return b, nil
+}
+func archiveClient() *http.Client {
+	return &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+}
+func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) []archiveHint {
+	status := func(s string) []archiveHint { return []archiveHint{{Provider: "Mod Archive", Status: s}} }
+	if key == "" {
+		return status("not-configured")
+	}
+	q := url.Values{"key": {key}, "request": {"search"}, "type": {"hash"}, "query": {md5sum}}
+	b, e := archiveGet(ctx, c, "https://api.modarchive.org/xml-tools.php?"+q.Encode(), 2<<20)
+	if e != nil {
+		return status("error")
+	}
+	var x archiveXML
+	if xml.Unmarshal(b, &x) != nil || x.Error != "" {
+		return status("error")
+	}
+	out := []archiveHint{}
+	seen := map[int64]bool{}
+	for _, m := range x.Modules {
+		if m.ID <= 0 || seen[m.ID] || (m.MD5 != "" && !strings.EqualFold(m.MD5, md5sum)) {
+			continue
+		}
+		seen[m.ID] = true
+		if len(out) >= 5 {
+			break
+		}
+		source := "https://modarchive.org/index.php?request=view_by_moduleid&query=" + strconv.FormatInt(m.ID, 10)
+		b, e := archiveGet(ctx, c, source, 2<<20)
+		if e != nil {
+			out = append(out, archiveHint{Provider: "Mod Archive", Source: source, Status: "error"})
+			continue
+		}
+		out = append(out, modArchiveHint(string(b), source))
+	}
+	if len(out) == 0 {
+		return status("not-found")
+	}
+	return out
+}
+
+// Reuse exact original hash from existing ZX-Art catalog; no extra scraping of
+// the whole archive. A metadata-only match is not proof of file identity.
+func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) []archiveHint {
+	rows, e := a.db.Query("SELECT record FROM zxart_catalog WHERE hash=? LIMIT 5", sha)
+	if e != nil {
+		return []archiveHint{{Provider: "ZX-Art", Status: "error"}}
+	}
+	records := []zxRecord{}
+	for rows.Next() {
+		var raw string
+		var v zxRecord
+		if rows.Scan(&raw) == nil && json.Unmarshal([]byte(raw), &v) == nil && zxURL(v.URL, false) {
+			records = append(records, v)
+		}
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return []archiveHint{{Provider: "ZX-Art", Status: "error"}}
+	}
+	if len(records) == 0 {
+		return []archiveHint{{Provider: "ZX-Art", Status: "not-found"}}
+	}
+	out := []archiveHint{}
+	for _, v := range records {
+		h := archiveHint{Provider: "ZX-Art", Source: v.URL, Status: "no-license"}
+		var license string
+		_ = json.Unmarshal(v.License, &license)
+		if license != "" {
+			h.Text = license
+			h.License = archiveLicense(license)
+			h.Status = "review"
+			if h.License != "" {
+				h.Status = "candidate"
+			}
+		}
+
+		if h.Status == "no-license" {
+			if page, e := archiveGet(ctx, c, v.URL, 2<<20); e == nil {
+				candidate := modArchiveHint(string(page), v.URL)
+				candidate.Provider = "ZX-Art"
+				h = candidate
+			} else {
+				h.Status = "error"
+			}
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+// If ZX-Art already has metadata candidates but their originals have not
+// been hashed yet, verify a small selection against the actual local bytes.
+// Reuse the catalog and its original download restrictions; never accept a
+// filename/title match as a license. No full catalog fetch here.
+func (a *App) verifyZXRightsCandidates(ctx context.Context, t Track, sha string, c *zxClient) {
+	a.zxMu.Lock()
+	running := a.zxCancel != nil
+	a.zxMu.Unlock()
+	if running {
+		return
+	}
+	ids := map[int64]bool{}
+	var raw string
+	var m zxMatch
+	if a.db.QueryRow("SELECT record FROM zxart_matches WHERE id=?", t.ID).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &m) == nil {
+		for _, v := range m.Records {
+			if v.ID > 0 && len(ids) < 5 {
+				ids[v.ID] = true
+			}
+		}
+	}
+	rows, e := a.db.Query("SELECT DISTINCT source_id FROM zxart_metadata WHERE id=? LIMIT 5", t.ID)
+	if e == nil {
+		for rows.Next() {
+			var id int64
+			if rows.Scan(&id) == nil && id > 0 && len(ids) < 5 {
+				ids[id] = true
+			}
+		}
+		rows.Close()
+	}
+	// Exact catalog name/title search is bounded. Prefer existing candidates.
+	rows, e = a.db.Query(`SELECT id FROM zxart_catalog WHERE hash='' AND lower(json_extract(record,'$.type'))=? AND (lower(json_extract(record,'$.originalFileName'))=lower(?) OR (?<>'' AND lower(json_extract(record,'$.title'))=lower(?))) LIMIT 5`, t.Format, t.Name, t.Title, t.Title)
+	if e == nil {
+		for rows.Next() {
+			var id int64
+			if rows.Scan(&id) == nil && id > 0 && len(ids) < 5 {
+				ids[id] = true
+			}
+		}
+		rows.Close()
+	}
+	for id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		var stored, oldHash string
+		var rec zxRecord
+		if a.db.QueryRow("SELECT record,hash FROM zxart_catalog WHERE id=?", id).Scan(&stored, &oldHash) != nil || oldHash != "" || json.Unmarshal([]byte(stored), &rec) != nil {
+			continue
+		}
+		h, e := c.hash(ctx, rec)
+		if e != nil {
+			continue
+		}
+		// Avoid caching against a changed catalog row.
+		_, _ = a.db.Exec("UPDATE zxart_catalog SET hash=? WHERE id=? AND record=?", h, id, stored)
+		if h == sha {
+			return
+		}
+	}
+}
+func (a *App) rightsArchiveCached(key string, lookup func() []archiveHint) []archiveHint {
+	var raw string
+	var hints []archiveHint
+	if a.db.QueryRow("SELECT result FROM rights_archive_cache WHERE hash=? AND updated>?", key, time.Now().Add(-24*time.Hour).Unix()).Scan(&raw) == nil && json.Unmarshal([]byte(raw), &hints) == nil {
+		return hints
+	}
+	hints = lookup()
+	good := len(hints) > 0
+	for _, h := range hints {
+		if h.Status == "error" || (h.Provider == "ZX-Art" && h.Status == "not-found") {
+			good = false
+		}
+	}
+	if good {
+		if b, e := json.Marshal(hints); e == nil {
+			_, _ = a.db.Exec("INSERT INTO rights_archive_cache VALUES(?,?,?) ON CONFLICT(hash) DO UPDATE SET result=excluded.result,updated=excluded.updated", key, string(b), time.Now().Unix())
+		}
+	}
+	return hints
+}
+func (a *App) rightsExternal(w http.ResponseWriter, r *http.Request) {
+	var ids []string
+	if !readQuery(w, r, &ids, 8192) {
+		return
+	}
+	if len(ids) == 0 || len(ids) > 10 {
+		fail(w, 400, "Максимум 10 треков для внешнего поиска")
+		return
+	}
+	if !a.rightsLookupMu.TryLock() {
+		fail(w, 429, "Внешний поиск уже выполняется")
+		return
+	}
+	defer a.rightsLookupMu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	c := archiveClient()
+	zc := newZXClient()
+	_, _ = a.db.Exec("DELETE FROM rights_archive_cache WHERE updated<?", time.Now().Add(-24*time.Hour).Unix())
+	out := map[string][]archiveHint{}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			out[id] = []archiveHint{{Provider: "Поиск", Status: "error"}}
+			continue
+		}
+		t, f, e := a.get(id)
+		if e != nil {
+			continue
+		}
+		sha, md := sha256.New(), md5.New()
+		n, e := io.Copy(io.MultiWriter(sha, md), io.LimitReader(f, t.Size+1))
+		f.Close()
+		if e != nil || n != t.Size {
+			continue
+		}
+		sum := hex.EncodeToString(sha.Sum(nil))
+		key := os.Getenv("RUNEAMP_MODARCHIVE_API_KEY")
+		hints := a.rightsArchiveCached("zx:"+sum, func() []archiveHint {
+			h := a.zxArchiveLookup(ctx, c, sum)
+			if len(h) == 1 && h[0].Status == "not-found" {
+				a.verifyZXRightsCandidates(ctx, t, sum, zc)
+				h = a.zxArchiveLookup(ctx, c, sum)
+			}
+			return h
+		})
+		if formatInfo(t.Format).Family == "tracker" {
+			mh := a.rightsArchiveCached("mod:"+sum+":"+strconv.FormatBool(key != ""), func() []archiveHint {
+				v := modArchiveLookup(ctx, c, key, hex.EncodeToString(md.Sum(nil)))
+				if key != "" {
+					select {
+					case <-ctx.Done():
+					case <-time.After(time.Second):
+					}
+				}
+				return v
+			})
+			hints = append(hints, mh...)
+		}
+		out[id] = hints
+
+	}
+	respond(w, out)
+}

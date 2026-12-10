@@ -42,7 +42,9 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await guest.locator('#rightsReportDialog').waitFor({state:'hidden'});
  await admin.locator('#rightsRefreshClaims').click();
  await admin.locator('#rightsClaims').getByRole('button',{name:'Снять с публикации'}).click();
- await admin.locator('#rightsClaims').getByText(/hide/).waitFor();
+ await admin.locator('#rightsClaimNote').fill('Test complaint accepted');
+ await admin.locator('#rightsClaimAccept').click();
+ await admin.locator('#rightsClaims').getByText(/Снято с публикации/).waitFor();
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
  assert.equal((await admin.request.get(url+'/api/media/'+id)).status(),200);
  assert.deepEqual(errors,[]);

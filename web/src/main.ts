@@ -446,9 +446,9 @@ function applyRole(){
 }
 async function setIdentity(id:Identity){
  const changed=identity.name!==id.name||identity.role!==id.role,first=!identityReady,oldRole=identity.role;
- if(changed){rightsGeneration++;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
+ if(changed){rightsGeneration++;claimReviewEpoch++;claimReview=undefined;if(el<HTMLDialogElement>('rightsClaimDialog').open)el<HTMLDialogElement>('rightsClaimDialog').close();el('rightsClaimPossible').replaceChildren();el('rightsClaimExact').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsExternalResults').replaceChildren();el('rightsMailStatus').textContent='';btn('tabRights').textContent='Публикация и права';btn('adminNav').title='Управление';delete btn('adminNav').dataset.rightsPending;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
  if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationGenerator').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('zxartDialog').open)el<HTMLDialogElement>('zxartDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
- identityReady=true;void restoreSmartStation();
+ identityReady=true;if(identity.role==='admin')void refreshRightsSummary();void restoreSmartStation();
  if(first||changed){void loadPublicStations();applyRole();renderLibrary();renderQueue();if(oldRole==='admin'&&id.role!=='admin'&&location.pathname==='/admin')window.history.replaceState(null,'','/');routePage();await fetchSaved()}
 }
 async function initIdentity(){if(identityCheck||authBusy)return;identityCheck=true;const epoch=authEpoch;try{const id=await api<Identity>('me');if(epoch===authEpoch&&!authBusy)await setIdentity(id)}catch(e){if(!identityReady){identityReady=true;void restoreSmartStation();applyRole();routePage();void fetchSaved()}message(String(e))}finally{identityCheck=false}}
@@ -1614,11 +1614,13 @@ async function loadSharedQueue(){
 
 
 // Publication rights: use the existing server library, selection and account API.
-const rightsLicenses=['unknown','reserved','public-domain','CC0-1.0','CC-BY-4.0','CC-BY-SA-4.0','CC-BY-NC-4.0','CC-BY-NC-SA-4.0','permission'];
+const rightsLicenses=['unknown','reserved','public-domain','CC0-1.0',...['CC-BY-','CC-BY-SA-','CC-BY-NC-','CC-BY-NC-SA-'].flatMap(p=>['4.0','3.0','2.5','2.0','1.0'].map(v=>p+v)),'permission'];
 const rightsLabel=(v:string)=>({unknown:'Неизвестно',reserved:'Все права защищены','public-domain':'Общественное достояние',permission:'Разрешение правообладателя'} as Record<string,string>)[v]??v;
 for(const id of ['rightsLicense','rightsFilter','stationLicense'])select(id).append(...rightsLicenses.map(v=>new Option(rightsLabel(v),v)));
 type RightInfo={license:string,evidence:string,visibility:string,credit:string};
-type RightClaim={id:number,trackId:string,contact:string,reason:string,state:string,created:number};
+type RightClaim={id:number,trackId:string,contact:string,reason:string,state:string,created:number,decision?:string,hidden?:number};
+type RightsSummary={pending:number,queued:number,failed:number,smtpEnabled:boolean};
+type RightsCopies={original?:Track,exact:Track[],possible:Track[],skipped:number};
 let rightsTracks:Track[]=[],rightsChosen=new Set<string>(),rightsPage=0,rightsGeneration=0,rightsEditing:Track[]=[];
 async function loadRightsPage(){
  if(identity.role!=='admin')return;
@@ -1649,17 +1651,53 @@ btn('rightsEditSelected').onclick=()=>void openRights(rightsTracks.filter(t=>rig
 btn('adminEditRights').onclick=()=>void withAdminTracks([...adminSelected.values()],ts=>void openRights(ts));
 async function openRights(ts:Track[]){
  if(!ts.length||ts.length>1000){message('Выберите от 1 до 1000 треков');return}
- try{const details=await api<Record<string,RightInfo>>('admin/rights/details','POST',JSON.stringify(ts.map(t=>t.id)));if(identity.role!=='admin')return;rightsEditing=ts;el('rightsSelection').textContent=ts.length===1?ts[0].name:ts.length+' треков — новые значения заменят прежние';const v=ts.length===1?details[ts[0].id]:undefined;select('rightsLicense').value=v?.license??'unknown';select('rightsVisibility').value=v?.visibility??'inherit';el<HTMLTextAreaElement>('rightsEvidence').value=v?.evidence??'';el<HTMLTextAreaElement>('rightsCredit').value=v?.credit??'';el('rightsEditStatus').textContent='';el('rightsCandidates').replaceChildren();btn('rightsScan').disabled=ts.length>100;el<HTMLDialogElement>('rightsDialog').showModal()}catch(e){message(String(e))}
+ try{const details=await api<Record<string,RightInfo>>('admin/rights/details','POST',JSON.stringify(ts.map(t=>t.id)));if(identity.role!=='admin')return;rightsEditing=ts;el('rightsSelection').textContent=ts.length===1?ts[0].name:ts.length+' треков — новые значения заменят прежние';const v=ts.length===1?details[ts[0].id]:undefined;select('rightsLicense').value=v?.license??'unknown';select('rightsVisibility').value=v?.visibility??'inherit';el<HTMLTextAreaElement>('rightsEvidence').value=v?.evidence??'';el<HTMLTextAreaElement>('rightsCredit').value=v?.credit??'';el('rightsEditStatus').textContent='';el('rightsCandidates').replaceChildren();btn('rightsScan').disabled=ts.length>100;btn('rightsExternal').disabled=ts.length>10;el('rightsExternalResults').replaceChildren();el<HTMLDialogElement>('rightsDialog').showModal()}catch(e){message(String(e))}
 }
 btn('rightsCancel').onclick=()=>el<HTMLDialogElement>('rightsDialog').close();
 el<HTMLFormElement>('rightsForm').onsubmit=async e=>{
  e.preventDefault();if(rightsEditing.length>1&&!confirm('Заменить лицензию и публичность всех выбранных треков?'))return;
  btn('rightsApply').disabled=true;try{await api('admin/rights','PATCH',JSON.stringify({ids:rightsEditing.map(t=>t.id),license:select('rightsLicense').value,visibility:select('rightsVisibility').value,evidence:el<HTMLTextAreaElement>('rightsEvidence').value,credit:el<HTMLTextAreaElement>('rightsCredit').value}));el<HTMLDialogElement>('rightsDialog').close();await fetchLibrary();if(adminTab==='rights')await findRights()}catch(e){el('rightsEditStatus').textContent=String(e)}finally{btn('rightsApply').disabled=false}
 };
-async function loadRightsClaims(){
- const container=el('rightsClaims');
- try{const claims=await api<RightClaim[]>('admin/rights/claims');if(identity.role!=='admin')return;container.replaceChildren();if(!claims.length){container.textContent='Обращений нет';return}for(const c of claims){const row=document.createElement('div');row.className='service-panel';const h=document.createElement('strong');h.textContent='#'+c.id+' · '+c.state+' · '+c.trackId;const p=document.createElement('p');p.textContent=c.contact+' — '+c.reason;row.append(h,p);if(c.state==='pending')for(const [label,act] of [['Снять с публикации','hide'],['Отклонить','dismiss']])row.append(action(label,async()=>{if(!confirm(label+'?'))return;try{await api('admin/rights/claims','PATCH',JSON.stringify({id:c.id,action:act}));await loadRightsClaims();await fetchLibrary()}catch(e){message(String(e))}}));container.append(row)}}catch(e){container.textContent=String(e)}
+const claimState:Record<string,string>={pending:'Ожидает рассмотрения',hide:'Снято с публикации',dismiss:'Отклонено',released:'Ограничение снято'};
+async function refreshRightsSummary(){
+ if(identity.role!=='admin')return;
+ const owner=identity;try{const v=await api<RightsSummary>('admin/rights/summary');if(owner!==identity)return;btn('tabRights').textContent='Публикация и права'+(v.pending?' ('+v.pending+')':'');if(v.pending)btn('adminNav').dataset.rightsPending=String(v.pending);else delete btn('adminNav').dataset.rightsPending;btn('adminNav').title=v.pending?'Новых обращений правообладателей: '+v.pending:'Управление';el('rightsMailStatus').textContent='Ожидают: '+v.pending+' · '+(v.smtpEnabled?'SMTP: в очереди '+v.queued+', ошибки отправки '+v.failed:'SMTP не настроен; проверяйте обращения в админке')}catch{if(owner===identity)el('rightsMailStatus').textContent='Не удалось обновить состояние обращений'}
 }
+async function loadRightsClaims(){
+ const container=el('rightsClaims'),owner=identity;
+ try{
+  const claims=await api<RightClaim[]>('admin/rights/claims');if(identity!==owner||identity.role!=='admin')return;
+  container.replaceChildren();if(!claims.length){container.textContent='Обращений нет';return}
+  for(const c of claims){
+   const row=document.createElement('div');row.className='service-panel';const h=document.createElement('strong');h.textContent='#'+c.id+' · '+(claimState[c.state]??c.state)+' · '+new Date(c.created*1000).toLocaleString('ru-RU');const p=document.createElement('p');p.textContent=c.contact+' — '+c.reason;const meta=document.createElement('p');meta.textContent='ID '+c.trackId+(c.hidden?' · скрыто: '+c.hidden:'')+(c.decision?' · решение: '+c.decision:'');row.append(h,p,meta);
+   if(c.state==='pending')row.append(action('Снять с публикации',()=>void openClaimReview(c)),action('Отклонить',async()=>{const note=prompt('Основание отклонения обращения');if(!note?.trim())return;try{await api('admin/rights/claims','PATCH',JSON.stringify({id:c.id,action:'dismiss',note}));await loadRightsClaims()}catch(e){message(String(e))}}));
+   if(c.state==='hide')row.append(action('Снять ограничение по жалобе',async()=>{const note=prompt('Основание снятия ограничения. Треки останутся приватными до повторной публикации.');if(!note||note.trim().length<5)return;try{await api('admin/rights/claims/release','POST',JSON.stringify({id:c.id,note}));await loadRightsClaims();await fetchLibrary();await findRights()}catch(e){message(String(e))}}));
+   container.append(row)
+  }
+ }catch(e){if(owner===identity)container.textContent=String(e)}finally{void refreshRightsSummary()}
+}
+let claimReview:RightClaim|undefined,claimReviewEpoch=0;
+async function openClaimReview(c:RightClaim){
+ claimReview=c;const epoch=++claimReviewEpoch;el('rightsClaimCopyStatus').textContent='Поиск точных и возможных копий…';el('rightsClaimExact').replaceChildren();el('rightsClaimPossible').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsClaimError').textContent='';btn('rightsClaimAccept').disabled=true;el<HTMLDialogElement>('rightsClaimDialog').showModal();
+ try{
+  const copies=await api<RightsCopies>('admin/rights/claims/copies','POST',JSON.stringify({id:c.id}));
+  if(epoch!==claimReviewEpoch||identity.role!=='admin')return;
+  el('rightsClaimCopyStatus').textContent=(copies.original?'Исходный трек: '+copies.original.path:'Исходный файл отсутствует; будет скрыт его ID')+' · точных копий: '+copies.exact.length+' · возможных: '+copies.possible.length+(copies.skipped?' · не прочитано: '+copies.skipped:'');
+  const ex=el('rightsClaimExact'),pos=el('rightsClaimPossible');
+  const title=document.createElement('strong');title.textContent='Точные копии (скрываются автоматически)';ex.append(title);
+  for(const t of copies.exact){const p=document.createElement('p');p.textContent=t.source+'/'+t.path;ex.append(p)}
+  const caption=document.createElement('strong');caption.textContent='Возможные совпадения — отметьте после проверки';pos.append(caption);
+  for(const t of copies.possible){const l=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.value=t.id;l.append(check,' '+t.source+'/'+t.path+' · '+(t.author??'')+' — '+(t.title??t.name));pos.append(l,document.createElement('div'))}
+  btn('rightsClaimAccept').disabled=false
+ }catch(e){if(epoch===claimReviewEpoch)el('rightsClaimError').textContent=String(e)}
+}
+btn('rightsClaimCancel').onclick=()=>{claimReviewEpoch++;claimReview=undefined;el<HTMLDialogElement>('rightsClaimDialog').close()};
+el<HTMLFormElement>('rightsClaimForm').onsubmit=async e=>{
+ e.preventDefault();const c=claimReview;if(!c)return;
+ const selected=Array.from(el('rightsClaimPossible').querySelectorAll<HTMLInputElement>('input:checked')).map(x=>x.value);
+ btn('rightsClaimAccept').disabled=true;
+ try{const r=await api<{hidden:number,skipped:number}>('admin/rights/claims','PATCH',JSON.stringify({id:c.id,action:'hide',selected,note:el<HTMLTextAreaElement>('rightsClaimNote').value}));el<HTMLDialogElement>('rightsClaimDialog').close();claimReview=undefined;await loadRightsClaims();await fetchLibrary();await findRights();message('Снято с публикации: '+r.hidden+(r.skipped?' · не прочитано: '+r.skipped:''))}catch(e){el('rightsClaimError').textContent=String(e);btn('rightsClaimAccept').disabled=false}
+};
 btn('rightsRefreshClaims').onclick=()=>void loadRightsClaims();
 function openRightsReport(id=''){
  input('rightsReportID').value=id;input('rightsReportContact').value='';el<HTMLTextAreaElement>('rightsReportReason').value='';el('rightsReportStatus').textContent='';el<HTMLDialogElement>('rightsReportDialog').showModal()
@@ -1677,7 +1715,18 @@ btn('rightsScan').onclick=async()=>{
 
 function showRightsInfo(t:Track){
  const lic=t.license??'unknown';el('rightsInfoTitle').textContent=rightsLabel(lic);el('rightsInfoCredit').textContent=t.licenseCredit||t.author||'Атрибуция не указана';
- const link=el<HTMLAnchorElement>('rightsInfoLink');const cc=lic==='CC0-1.0'?'https://creativecommons.org/publicdomain/zero/1.0/':lic.startsWith('CC-BY-')?'https://creativecommons.org/licenses/'+lic.slice(3,-4).toLowerCase()+'/4.0/':'';link.hidden=!cc;if(cc)link.href=cc;else link.removeAttribute('href');
+ const link=el<HTMLAnchorElement>('rightsInfoLink');const cc=lic==='CC0-1.0'?'https://creativecommons.org/publicdomain/zero/1.0/':lic.startsWith('CC-BY-')?'https://creativecommons.org/licenses/'+lic.slice(3,-4).toLowerCase()+'/'+lic.slice(-3)+'/':'';link.hidden=!cc;if(cc)link.href=cc;else link.removeAttribute('href');
  el<HTMLDialogElement>('rightsInfoDialog').showModal()
 }
 btn('rightsInfoClose').onclick=()=>el<HTMLDialogElement>('rightsInfoDialog').close();
+
+setInterval(()=>{if(identity.role==='admin'&&!document.hidden)void refreshRightsSummary()},30000);
+const rightsArchiveStatus:Record<string,string>={candidate:'Найдена явная лицензия — проверьте',review:'Нестандартное разрешение — ручная проверка','archive-only':'Разрешение только архиву; не переносится на RuneAmp','no-license':'Явная лицензия не обнаружена','not-found':'Совпадение не найдено','not-configured':'Нужен собственный API-ключ Mod Archive',error:'Ошибка доступа к архиву'};
+btn('rightsExternal').onclick=async()=>{
+ const selected=rightsEditing,box=el('rightsExternalResults');box.textContent='Поиск в архивах…';btn('rightsExternal').disabled=true;
+ try{
+  const data=await api<Record<string,{provider:string,source?:string,license?:string,text?:string,status:string}[]>>('admin/rights/external','POST',JSON.stringify(selected.map(t=>t.id)));
+  if(identity.role!=='admin'||selected!==rightsEditing)return;box.replaceChildren();
+  for(const t of selected){const heading=document.createElement('strong');heading.textContent=t.name;box.append(heading);for(const h of data[t.id]??[]){const p=document.createElement('p');p.textContent=h.provider+' · '+(rightsArchiveStatus[h.status]??h.status)+(h.text?' · '+h.text:'');box.append(p);if(h.source&&(h.source.startsWith('https://zxart.ee/')||h.source.startsWith('https://modarchive.org/'))){const a=document.createElement('a');a.textContent='Первоисточник';a.href=h.source;a.target='_blank';a.rel='noopener noreferrer';box.append(a)}if(h.license&&h.status==='candidate'&&selected.length===1){const use=action('Использовать после проверки',()=>{select('rightsLicense').value=h.license!;el<HTMLTextAreaElement>('rightsEvidence').value=(h.source??h.provider)+' — '+(h.text??'')});use.type='button';box.append(use)}}}
+ }catch(e){box.textContent=String(e)}finally{btn('rightsExternal').disabled=rightsEditing.length>10}
+};

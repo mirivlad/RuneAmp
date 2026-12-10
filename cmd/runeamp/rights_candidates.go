@@ -3,7 +3,9 @@ package main
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -15,18 +17,46 @@ type licenseCandidate struct {
 	Text    string `json:"text"`
 }
 
+var ccURLPattern = regexp.MustCompile(`(?i)https?://creativecommons\.org/[^\s<>"']+`)
+var ccIDPattern = regexp.MustCompile(`(?i)\b(?:CC0-1\.0|CC-BY(?:-NC-SA|-NC|-SA)?-(?:1\.0|2\.0|2\.5|3\.0|4\.0))\b`)
+
 func detectLicense(text string) string {
-	s := strings.ToLower(text)
-	// Longest identifiers first, to avoid misclassifying BY-NC-SA as BY.
-	for _, v := range []struct{ id, url string }{
-		{"CC-BY-NC-SA-4.0", "by-nc-sa"}, {"CC-BY-NC-4.0", "by-nc"}, {"CC-BY-SA-4.0", "by-sa"}, {"CC-BY-4.0", "by"},
-	} {
-		if strings.Contains(s, strings.ToLower(v.id)) || strings.Contains(s, "creativecommons.org/licenses/"+v.url+"/4.0") {
-			return v.id
+	// Only generic license URLs; jurisdiction ports require explicit review.
+	licenses := map[string]bool{}
+	for _, raw := range ccURLPattern.FindAllString(text, -1) {
+		u, e := url.Parse(strings.TrimRight(raw, ".,);]"))
+		if e != nil || !strings.EqualFold(u.Host, "creativecommons.org") {
+			continue
+		}
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(parts) == 3 && parts[0] == "publicdomain" && parts[1] == "zero" && parts[2] == "1.0" {
+			licenses["CC0-1.0"] = true
+			continue
+		}
+		if len(parts) < 3 || parts[0] != "licenses" {
+			continue
+		}
+		if len(parts) > 3 && parts[3] != "legalcode" && parts[3] != "deed.en" && parts[3] != "deed.ru" {
+			return ""
+		}
+		if len(parts) > 4 {
+			return ""
+		}
+		v := "CC-" + strings.ToUpper(parts[1]) + "-" + parts[2]
+		if validLicense(v) {
+			licenses[v] = true
 		}
 	}
-	if strings.Contains(s, "cc0-1.0") || strings.Contains(s, "creativecommons.org/publicdomain/zero/1.0") {
-		return "CC0-1.0"
+	for _, at := range ccIDPattern.FindAllStringIndex(text, -1) {
+		if at[1] < len(text) && (text[at[1]] == '-' || text[at[1]] == '.' && at[1]+1 < len(text) && text[at[1]+1] >= '0' && text[at[1]+1] <= '9') {
+			continue
+		}
+		licenses[strings.ToUpper(text[at[0]:at[1]])] = true
+	}
+	if len(licenses) == 1 {
+		for v := range licenses {
+			return v
+		}
 	}
 	return ""
 }
