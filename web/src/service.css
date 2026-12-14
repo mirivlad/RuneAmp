@@ -491,3 +491,6 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
  #service .rights-result-actions { grid-column:2; }
  #service .rights-modal { padding:14px; }
 }
+
+#service .rights-claim-card { overflow-wrap:anywhere; }
+#service .rights-claim-card button { margin:4px 8px 0 0; max-width:100%; white-space:normal; }
