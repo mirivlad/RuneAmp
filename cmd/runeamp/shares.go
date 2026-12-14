@@ -95,6 +95,14 @@ func (a *App) resolveShare(s shareRecord) (shareView, error) {
 		}
 	}
 	a.mu.RUnlock()
+	var e error
+	v.Tracks, e = a.filterRights(v.Tracks, false)
+	if e != nil {
+		return v, e
+	}
+	if a.rightsEnabled && len(v.Tracks) == 0 {
+		return v, sql.ErrNoRows
+	}
 	if s.Kind == "track" {
 		if len(v.Tracks) == 0 {
 			return v, sql.ErrNoRows

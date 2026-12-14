@@ -14,6 +14,7 @@ import (
 )
 
 type Station struct {
+	License     string   `json:"license,omitempty"`
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
@@ -41,6 +42,9 @@ func (a *App) initStations() error {
 	return e
 }
 func stationValid(s *Station) bool {
+	if s.License != "" && !validLicense(s.License) {
+		return false
+	}
 	for _, p := range []*string{&s.Name, &s.Description, &s.Query, &s.Folder, &s.Author, &s.Platform, &s.Chip, &s.Group, &s.Year, &s.Art, &s.Color, &s.Family, &s.ThemeSlot} {
 		*p = strings.TrimSpace(*p)
 		if len(*p) > 512 || strings.IndexFunc(*p, unicode.IsControl) >= 0 {

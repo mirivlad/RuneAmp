@@ -9,7 +9,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-zxart-e2e-')),delay=ms=
  for(const [folder,bytes] of [['exact',original],['review',different]]){fs.mkdirSync(path.join(dirs.music,folder));fs.writeFileSync(path.join(dirs.music,folder,'Example.pt3'),bytes)}
  for(let i=0;i<135;i++)fs.writeFileSync(path.join(dirs.music,'bulk-'+i+'.pt3'),different);
  const password=randomUUID();assert(process.env.RUNEAMP_TEST_BIN);
- server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC_WRITABLE:'1',RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port,RUNEAMP_SECURE_COOKIE:'0'}});server.stderr.on('data',x=>logs+=x);
+ server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_INITIAL_PUBLICATION_POLICY:'unverified',RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC_WRITABLE:'1',RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port,RUNEAMP_SECURE_COOKIE:'0'}});server.stderr.on('data',x=>logs+=x);
  for(let i=0;i<80;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null||i===79)throw Error(logs);await delay(100)}
  // A preloaded catalog and cached original SHA avoid any external traffic in CI.
  const record={id:1,title:'Example',internalTitle:'Example',url:'https://zxart.ee/music/1',originalUrl:'https://zxart.ee/file/id:1/filename:Example.pt3',originalFileName:'Example.pt3',type:'PT3',year:1998,authorIds:[7]};

@@ -64,6 +64,10 @@ func (a *App) resolveTracks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.RUnlock()
+	ts, ok := a.filterRequestRights(w, r, ts)
+	if !ok {
+		return
+	}
 	if e := a.applyMetadata(ts); e != nil {
 		fail(w, 500, "Ошибка метаданных")
 		return
@@ -80,6 +84,8 @@ func trackParent(t Track) string {
 func queryNorm(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 func trackField(t Track, k string) string {
 	switch k {
+	case "license":
+		return t.License
 	case "author":
 		return t.Author
 	case "format":
@@ -97,7 +103,7 @@ func trackField(t Track, k string) string {
 }
 func validGroup(k string) bool {
 	switch k {
-	case "author", "format", "platform", "chip", "group", "year":
+	case "author", "format", "platform", "chip", "group", "year", "license":
 		return true
 	}
 	return false
@@ -109,6 +115,7 @@ type libraryQuery struct {
 	Folder     string    `json:"folder"`
 	Recursive  bool      `json:"recursive"`
 	Format     string    `json:"format"`
+	License    string    `json:"license"`
 	GroupField string    `json:"groupField"`
 	GroupKey   *string   `json:"groupKey"`
 	IDs        *[]string `json:"ids"`
@@ -117,6 +124,10 @@ type libraryQuery struct {
 func (a *App) queryLibrary(w http.ResponseWriter, r *http.Request) {
 	var q libraryQuery
 	if !readQuery(w, r, &q, 4<<20) {
+		return
+	}
+	if q.License != "" && !validLicense(q.License) {
+		fail(w, 400, "Неизвестная лицензия")
 		return
 	}
 	if len(q.Query) > 4096 || len(q.Folder) > 4096 || q.GroupKey != nil && !validGroup(q.GroupField) || q.IDs != nil && len(*q.IDs) > 100000 {
@@ -146,6 +157,10 @@ func (a *App) queryLibrary(w http.ResponseWriter, r *http.Request) {
 		ts = append(ts, t)
 	}
 	a.mu.RUnlock()
+	ts, ok := a.filterRequestRights(w, r, ts)
+	if !ok {
+		return
+	}
 	if e := a.applyMetadata(ts); e != nil {
 		fail(w, 500, "Ошибка метаданных")
 		return
@@ -153,6 +168,9 @@ func (a *App) queryLibrary(w http.ResponseWriter, r *http.Request) {
 	query := queryNorm(q.Query)
 	out := ts[:0]
 	for _, t := range ts {
+		if q.License != "" && t.License != q.License {
+			continue
+		}
 		if q.GroupKey != nil && queryNorm(trackField(t, q.GroupField)) != *q.GroupKey {
 			continue
 		}
@@ -185,8 +203,11 @@ func (a *App) libraryTree(w http.ResponseWriter, r *http.Request) {
 	}
 	root := node("", "Корень", "")
 	fmts := map[string]bool{}
-	a.mu.RLock()
-	for _, t := range a.tracks {
+	ts, ok := a.filterRequestRights(w, r, a.trackSnapshot())
+	if !ok {
+		return
+	}
+	for _, t := range ts {
 		fmts[t.Format] = true
 		root.Counts["all"]++
 		root.Counts[t.Source]++
@@ -206,7 +227,6 @@ func (a *App) libraryTree(w http.ResponseWriter, r *http.Request) {
 		leaf.Direct["all"]++
 		leaf.Direct[t.Source]++
 	}
-	a.mu.RUnlock()
 	out := make([]*folderSummary, 0, len(nodes)-1)
 	for p, n := range nodes {
 		if p != "" {
@@ -234,7 +254,10 @@ func (a *App) libraryGroups(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Неизвестная группа")
 		return
 	}
-	ts := a.trackSnapshot()
+	ts, ok := a.filterRequestRights(w, r, a.trackSnapshot())
+	if !ok {
+		return
+	}
 	if e := a.applyMetadata(ts); e != nil {
 		fail(w, 500, "Ошибка метаданных")
 		return
@@ -296,6 +319,9 @@ func stationStaticMatch(t Track, s Station) bool {
 	return true
 }
 func stationMatches(t Track, s Station) bool {
+	if s.License != "" && s.License != t.License {
+		return false
+	}
 	if !stationStaticMatch(t, s) {
 		return false
 	}
@@ -386,7 +412,10 @@ func (a *App) personalRadio(w http.ResponseWriter, r *http.Request) {
 		t     Track
 		score float64
 	}
-	ts := a.trackSnapshot()
+	ts, ok := a.filterRequestRights(w, r, a.trackSnapshot())
+	if !ok {
+		return
+	}
 	ranked := []rankedTrack{}
 	unseen := []Track{}
 	for _, t := range ts {
@@ -497,6 +526,11 @@ func (a *App) libraryPaths(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.RUnlock()
+	ts, e := a.filterRights(ts, true)
+	if e != nil {
+		fail(w, 500, "Ошибка политики публикации")
+		return
+	}
 	if e := a.applyMetadata(ts); e != nil {
 		fail(w, 500, "Ошибка метаданных")
 		return
@@ -505,7 +539,10 @@ func (a *App) libraryPaths(w http.ResponseWriter, r *http.Request) {
 	respond(w, ts)
 }
 func (a *App) selectStation(s Station) ([]Track, error) {
-	ts := a.trackSnapshot()
+	ts, e := a.filterRights(a.trackSnapshot(), !s.Public)
+	if e != nil {
+		return nil, e
+	}
 	out := ts[:0]
 	for _, t := range ts {
 		if stationStaticMatch(t, s) {
@@ -570,7 +607,11 @@ func (a *App) stationCounts(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка БД")
 		return
 	}
-	ts := a.trackSnapshot()
+	ts, e := a.filterRights(a.trackSnapshot(), true)
+	if e != nil {
+		fail(w, 500, "Ошибка политики публикации")
+		return
+	}
 	if e = a.applyMetadata(ts); e != nil {
 		fail(w, 500, "Ошибка метаданных")
 		return
@@ -579,7 +620,7 @@ func (a *App) stationCounts(w http.ResponseWriter, r *http.Request) {
 	for _, s := range stations {
 		n := 0
 		for _, t := range ts {
-			if stationMatches(t, s) {
+			if (!a.rightsEnabled || !s.Public || t.PublicAllowed) && stationMatches(t, s) {
 				n++
 			}
 		}

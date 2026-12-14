@@ -1,4 +1,4 @@
-export type LibraryTrack={id:string;name:string;path:string;source:string;format:string;mode:string;size:number;title?:string;author?:string;group?:string;year?:string;platform?:string;chip?:string};
+export type LibraryTrack={license?:string;publicAllowed?:boolean;id:string;name:string;path:string;source:string;format:string;mode:string;size:number;title?:string;author?:string;group?:string;year?:string;platform?:string;chip?:string};
 export type LibraryFilter={query:string;source:string;folder:string;recursive:boolean;format:string;sort:string;ids?:readonly string[]};
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 export function filterLibrary<T extends LibraryTrack>(tracks:readonly T[],f:LibraryFilter):T[]{

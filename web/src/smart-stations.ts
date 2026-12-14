@@ -1,6 +1,6 @@
 import type {LibraryTrack} from './library-view.ts';
 import {chooseShuffleSlot,type ShuffleProfile} from './smart-shuffle.ts';
-export type Station={id:string;name:string;description:string;public:boolean;query:string;folder:string;formats:string[];author:string;platform:string;chip:string;group:string;year:string;profile:ShuffleProfile;family?:string;art?:string;color?:string;homeHidden?:boolean;showEmpty?:boolean;order?:number;themeSlot?:string};
+export type Station={license?:string;id:string;name:string;description:string;public:boolean;query:string;folder:string;formats:string[];author:string;platform:string;chip:string;group:string;year:string;profile:ShuffleProfile;family?:string;art?:string;color?:string;homeHidden?:boolean;showEmpty?:boolean;order?:number;themeSlot?:string};
 type Taste={likes:string[];dislikes:string[];recent:string[];plays:Record<string,number>};
 const norm=(s:string|undefined)=>(s??'').trim().normalize('NFC').toLocaleLowerCase();
 export type FormatInfo={format:string;mode:string;family:string;platform?:string;chip?:string};
@@ -30,7 +30,7 @@ export function stationCandidatesFromCounts(counts:readonly {value:string;count:
  const results=counts.map(g=>({...g,name:group==='family'?(familyNames[g.value]??g.value):group==='format'?g.value.toUpperCase():g.value})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
  return results.map((g,i)=>{
   const station:Station={id:'',name:g.name,description:'',public:true,query:'',folder:'',formats:group==='format'?[g.value]:[],author:'',platform:group==='platform'?g.value:'',chip:group==='chip'?g.value:'',group:'',year:'',family:group==='family'?g.value:'',profile:'balanced',art:group==='format'?g.name.slice(0,12):'♫',color:stationColors[i%stationColors.length]};
-  const duplicate=existing.some(s=>!s.query&&!s.folder&&!s.author&&!s.group&&!s.year&&norm(s.platform)===norm(station.platform)&&norm(s.chip)===norm(station.chip)&&norm(s.family)===norm(station.family)&&s.formats.length===station.formats.length&&s.formats.every(f=>station.formats.includes(f)));
+  const duplicate=existing.some(s=>!s.license&&!s.query&&!s.folder&&!s.author&&!s.group&&!s.year&&norm(s.platform)===norm(station.platform)&&norm(s.chip)===norm(station.chip)&&norm(s.family)===norm(station.family)&&s.formats.length===station.formats.length&&s.formats.every(f=>station.formats.includes(f)));
   return {station,count:g.count,duplicate};
  });
 }
@@ -40,7 +40,7 @@ export function stationVisible(s:Station,tracks:readonly LibraryTrack[],home:boo
 export function stationPool<T extends LibraryTrack>(tracks:readonly T[],s:Station):T[]{
  const formats=new Set(s.formats),q=norm(s.query),fields=['author','platform','chip','group','year'] as const;
  const filters=fields.flatMap(k=>s[k].trim()?[[k,norm(s[k])] as const]:[]);
- return tracks.filter(t=>(!formats.size||formats.has(t.format))&&(!s.family||family(t)===s.family)&&(!s.folder||t.path.startsWith(s.folder+'/'))&&filters.every(([k,v])=>norm(k==='platform'||k==='chip'?tag(t,k):t[k])===v)&&(!q||norm([t.name,t.path,t.title,t.author,t.group,t.platform,t.chip,t.year].join(' ')).includes(q)));
+ return tracks.filter(t=>(!s.license||s.license===(t.license??'unknown'))&&(!formats.size||formats.has(t.format))&&(!s.family||family(t)===s.family)&&(!s.folder||t.path.startsWith(s.folder+'/'))&&filters.every(([k,v])=>norm(k==='platform'||k==='chip'?tag(t,k):t[k])===v)&&(!q||norm([t.name,t.path,t.title,t.author,t.group,t.platform,t.chip,t.year].join(' ')).includes(q)));
 }
 // A cycle spans the complete matching queue. An O(1) removal bag avoids
 // rescanning tens of thousands of songs for each random next track.

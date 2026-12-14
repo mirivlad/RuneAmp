@@ -445,3 +445,15 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 
 #zxartMatches .info>label{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
 #zxartMatches .info>label input{flex-shrink:0;margin-top:3px}
+
+#adminNav[data-rights-pending]::after {
+ content: attr(data-rights-pending);
+ display: inline-block;
+ margin-inline-start: .4em;
+ padding: .05em .4em;
+ border: 1px solid currentColor;
+ border-radius: .65em;
+ font-size: .85em;
+}
+#rightsClaimDialog, #rightsDialog { max-height: 85dvh; overflow-y: auto; }
+#rightsClaimExact, #rightsClaimPossible, #rightsExternalResults { overflow-wrap: anywhere; }
