@@ -32,6 +32,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
   assert(rows.every(row=>row.display==='grid'&&!row.overflow&&row.right<=width));
   assert(Math.abs(rows[0].x-rows[1].x)<1,'checkbox column alignment');
   await admin.locator('#rightsResults .rights-result-row').filter({hasText:'Alpha.mp3'}).getByRole('button',{name:'Изменить'}).click();
+  await admin.locator('#rightsDialog[open]').waitFor({state:'visible'});
   const layout=await admin.locator('#rightsDialog').evaluate(d=>{
    const r=d.getBoundingClientRect(),field=d.querySelector('label'),input=field.querySelector('select');
    return {width:r.width,left:r.left,right:r.right,radius:getComputedStyle(d).borderRadius,vertical:input.getBoundingClientRect().top>field.getBoundingClientRect().top,overflow:d.scrollWidth>d.clientWidth+1};
