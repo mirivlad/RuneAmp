@@ -501,3 +501,12 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service .rights-search-job summary { cursor:pointer; padding:8px 0; color:var(--app-accent); }
 #service .rights-review-row { padding:12px 0; border-top:1px solid var(--app-line); overflow-wrap:anywhere; }
 #service .rights-review-row p { margin:5px 0; }
+
+#service .rights-matrix-wrap { max-width:100%; overflow:auto; margin:12px 0; }
+#service .rights-matrix { border-collapse:collapse; width:100%; text-align:left; }
+#service .rights-matrix th,#service .rights-matrix td { padding:9px 8px; border-bottom:1px solid var(--app-line); overflow-wrap:anywhere; }
+#service .rights-matrix td,#service .rights-matrix thead th:not(:first-child) { text-align:center; }
+#service .rights-matrix input[type=checkbox],#service .rights-checkbox-label input { accent-color:var(--app-accent); }
+#service .rights-modal form > .rights-checkbox-label { display:flex; align-items:center; gap:8px; }
+#service .rights-modal form > .rights-checkbox-label input { flex:none; }
+#service #folderRightsPreview { padding:10px; border:1px solid var(--app-line); border-radius:8px; }

@@ -371,7 +371,11 @@ func (a *App) stationTracks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ts, e := a.selectStation(s)
+	role := a.rightsRole(r)
+	if role == "admin" {
+		role = "guest"
+	}
+	ts, e := a.selectStationRole(s, role)
 	if e != nil {
 		fail(w, 500, "Ошибка метаданных")
 		return
@@ -539,7 +543,14 @@ func (a *App) libraryPaths(w http.ResponseWriter, r *http.Request) {
 	respond(w, ts)
 }
 func (a *App) selectStation(s Station) ([]Track, error) {
-	ts, e := a.filterRights(a.trackSnapshot(), !s.Public)
+	role := "guest"
+	if !s.Public {
+		role = "admin"
+	}
+	return a.selectStationRole(s, role)
+}
+func (a *App) selectStationRole(s Station, role string) ([]Track, error) {
+	ts, e := a.filterRightsRole(a.trackSnapshot(), role)
 	if e != nil {
 		return nil, e
 	}

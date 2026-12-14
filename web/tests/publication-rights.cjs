@@ -95,6 +95,56 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await admin.locator('#rightsJobStatus').getByText(/Завершён.*0 \/ 0/).waitFor({timeout:20000});
  await admin.reload();
  await admin.locator('#rightsJobStatus').getByText(/Завершён.*0 \/ 0/).waitFor();
+ // Independent role policies and folder rules. Preserve the takedown of Alpha.
+ const listener=await browser.newPage();
+ assert((await listener.request.post(url+'/api/register',{headers,data:{name:'listener',password:randomUUID()}})).ok());
+ assert((await admin.request.patch(url+'/api/admin/rights',{headers,data:{ids:[beta],license:'CC0-1.0',evidence:'Verified test fixture',credit:'',visibility:'inherit'}})).ok());
+ await admin.locator('[id="rightsMatrix-guest-CC0-1.0"]').uncheck();
+ await admin.locator('[id="rightsMatrix-listener-CC0-1.0"]').check();
+ await admin.locator('#saveRightsPolicy').click();
+ await admin.locator('#rightsStatus').getByText('Политика сохранена').waitFor();
+ assert.equal((await guest.request.get(url+'/api/media/'+beta)).status(),404);
+ assert.equal((await listener.request.get(url+'/api/media/'+beta)).status(),200);
+ assert.equal((await listener.request.get(url+'/api/media/'+id)).status(),404);
+ const getIDs=async(client,endpoint,data)=>{const response=data===undefined?await client.request.get(url+endpoint):await client.request.post(url+endpoint,{headers,data});assert(response.ok());return JSON.stringify(await response.json())};
+ for(const [endpoint,data] of [['/api/library',undefined],['/api/library/query',{}],['/api/library/resolve',[beta]],['/api/library/personal-radio',{}]]){
+  assert(!(await getIDs(guest,endpoint,data)).includes(beta),endpoint);
+  assert((await getIDs(listener,endpoint,data)).includes(beta),endpoint);
+ }
+ const playlist=await admin.request.put(url+'/api/playlists',{headers,data:{name:'Role fixture',ids:[beta,id]}});assert(playlist.ok());
+ assert(!(await getIDs(guest,'/api/playlists')).includes(beta));
+ assert((await getIDs(listener,'/api/playlists')).includes(beta));
+ const stationResponse=await admin.request.put(url+'/api/admin/stations',{headers,data:{name:'Role fixture',public:true,profile:'random',formats:[]}});
+ assert(stationResponse.ok(),await stationResponse.text());
+ const station=(await stationResponse.json()).id;assert(station);
+ assert(!(await getIDs(guest,'/api/stations/'+station+'/tracks')).includes(beta));
+ assert((await getIDs(listener,'/api/stations/'+station+'/tracks')).includes(beta));
+ for(const client of [guest,listener]){
+  const r=await client.request.post(url+'/api/stations/'+station+'/start',{headers,data:{}});assert(r.ok());
+  assert.equal((await r.text()).includes(beta),client===listener);
+ }
+ assert.equal((await listener.request.get(url+'/api/admin/rights/folder?source=music&path=.')).status(),403);
+ const share=await listener.request.post(url+'/api/shares',{headers,data:{kind:'track',target:beta,skin:'default',ttl:0}});
+ assert(share.ok(),await share.text());const token=(await share.json()).token;
+ assert.equal((await guest.request.get(url+'/api/shares/'+token)).status(),404);
+ assert.equal((await listener.request.get(url+'/api/shares/'+token)).status(),200);
+ assert.equal((await guest.request.get(url+'/s/'+token+'/preview.png')).status(),404);
+ const landing=await guest.request.get(url+'/s/'+token);assert(landing.ok());assert(!(await landing.text()).includes('og:title'));
+ await admin.locator('#tabLibrary').click();
+ await admin.locator('#adminFolderRights').click();
+ await admin.locator('#folderRightsDialog[open]').waitFor({state:'visible'});
+ await admin.locator('#folderRightsVisibility').selectOption('private');
+ await admin.locator('#folderRightsSave').click();
+ await admin.locator('#folderRightsStatus').getByText('Правило сохранено').waitFor();
+ assert.equal((await listener.request.get(url+'/api/media/'+beta)).status(),404);
+ assert.equal((await listener.request.get(url+'/api/shares/'+token)).status(),404);
+ assert.equal((await admin.request.get(url+'/api/media/'+beta)).status(),200);
+ await admin.locator('#folderRightsVisibility').selectOption('registered');
+ await admin.locator('#folderRightsSave').click();
+ await admin.locator('#folderRightsPreview').getByText(/Слушателям доступно: 1/).waitFor();
+ assert.equal((await listener.request.get(url+'/api/media/'+beta)).status(),200);
+ assert.equal((await guest.request.get(url+'/api/media/'+beta)).status(),404);
+ await admin.locator('#folderRightsClose').click();
  assert.deepEqual(errors,[]);
  console.log('PASS publication rights: default private, discovery, edit, policy, guest complaint, takedown, administrator playback');
  }finally{await browser?.close();if(server){server.kill();await Promise.race([new Promise(r=>server.once('exit',r)),delay(1000)])}fs.rmSync(root,{recursive:true,force:true})}

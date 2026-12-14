@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -18,10 +19,12 @@ type publicationRight struct {
 	Hash       string `json:"-"`
 }
 type publicationCatalog struct {
-	policy  string
-	records map[string]publicationRight
-	blocked map[int64]map[string]bool
-	targets map[string]bool
+	policy    string
+	records   map[string]publicationRight
+	blocked   map[int64]map[string]bool
+	targets   map[string]bool
+	audiences map[string]audiencePolicy
+	folders   map[string]folderRight
 }
 
 func validLicense(s string) bool {
@@ -53,6 +56,9 @@ func (a *App) initRights() error {
 		_, err = a.db.Exec("INSERT OR IGNORE INTO publication_policy VALUES(1,?)", initial)
 	}
 	if err == nil {
+		err = a.initAudienceRights()
+	}
+	if err == nil {
 		a.rightsEnabled = true
 	}
 	return err
@@ -63,8 +69,15 @@ func (a *App) publicationCatalog() (publicationCatalog, error) {
 		c.policy = "legacy"
 		return c, nil
 	}
-	// A single query gives a consistent policy/records snapshot, even during edits.
-	rows, e := a.db.Query(`SELECT p.policy,coalesce(r.track_id,''),coalesce(r.license,''),coalesce(r.evidence,''),coalesce(r.visibility,''),coalesce(r.sha256,''),coalesce(r.credit,'') FROM publication_policy p LEFT JOIN publication_rights r ON 1=1 WHERE p.id=1`)
+	tx, e := a.db.Begin()
+	if e != nil {
+		return c, e
+	}
+	defer tx.Rollback()
+	if e = loadAudienceRights(tx, &c, nil); e != nil {
+		return c, e
+	}
+	rows, e := tx.Query(`SELECT p.policy,coalesce(r.track_id,''),coalesce(r.license,''),coalesce(r.evidence,''),coalesce(r.visibility,''),coalesce(r.sha256,''),coalesce(r.credit,'') FROM publication_policy p LEFT JOIN publication_rights r ON 1=1 WHERE p.id=1`)
 	if e != nil {
 		return c, e
 	}
@@ -85,7 +98,7 @@ func (a *App) publicationCatalog() (publicationCatalog, error) {
 	rows.Close()
 	c.blocked = map[int64]map[string]bool{}
 	if a.claimsEnabled {
-		b, e := a.db.Query("SELECT size,sha256 FROM rights_blocked_hashes")
+		b, e := tx.Query("SELECT size,sha256 FROM rights_blocked_hashes")
 		if e != nil {
 			return c, e
 		}
@@ -106,7 +119,7 @@ func (a *App) publicationCatalog() (publicationCatalog, error) {
 		}
 		b.Close()
 		c.targets = map[string]bool{}
-		tr, e := a.db.Query("SELECT DISTINCT t.track_id FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide'")
+		tr, e := tx.Query("SELECT DISTINCT t.track_id FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide'")
 		if e != nil {
 			return c, e
 		}
@@ -121,9 +134,10 @@ func (a *App) publicationCatalog() (publicationCatalog, error) {
 		if e = tr.Err(); e != nil {
 			return c, e
 		}
+		tr.Close()
 
 	}
-	return c, nil
+	return c, tx.Commit()
 }
 func (c publicationCatalog) right(id string) publicationRight {
 	base, _, ok := splitSongID(id)
@@ -136,53 +150,42 @@ func (c publicationCatalog) right(id string) publicationRight {
 	return publicationRight{License: "unknown", Visibility: "inherit"}
 }
 func (c publicationCatalog) allowed(id string) bool {
-	if c.policy == "legacy" {
-		return true
-	}
-	base, _, ok := splitSongID(id)
-	if ok && c.targets[base] {
-		return false
-	}
-	r := c.right(id)
-	if c.policy == "private" || r.Visibility == "private" {
-		return false
-	}
-	if c.policy == "unverified" && r.License == "unknown" {
-		return true
-	}
-	if r.Evidence == "" || r.Hash == "" {
-		return false
-	}
-	if strings.HasPrefix(r.License, "CC-BY-") && strings.TrimSpace(r.Credit) == "" {
-		return false
-	}
-	if c.policy == "manual" && r.Visibility != "public" {
-		return false
-	}
-	if r.License == "public-domain" || r.License == "CC0-1.0" {
-		return validPolicy(c.policy)
-	}
-	if strings.HasPrefix(r.License, "CC-BY-") && validLicense(r.License) {
-		if strings.HasPrefix(r.License, "CC-BY-NC-") {
-			return c.policy == "noncommercial"
-		}
-		return validPolicy(c.policy)
-	}
-	if r.License == "permission" {
-		return r.Visibility == "public" && validPolicy(c.policy)
-	}
-	return false
+	return c.allowedTrack(Track{ID: id, Path: "."}, "guest")
 }
-func (a *App) isRightsAdmin(r *http.Request) bool {
-	return a.accounts != nil && a.accounts.who(r).Role == "admin"
+func (a *App) rightsRole(r *http.Request) string {
+	if a.accounts == nil {
+		return "guest"
+	}
+	return a.accounts.who(r).Role
+}
+func (a *App) isRightsAdmin(r *http.Request) bool { return a.rightsRole(r) == "admin" }
+func (a *App) trackAudienceFlags(c publicationCatalog, t Track, buf *[]byte) (bool, bool) {
+	guest, listener := c.allowedTrack(t, "guest"), c.allowedTrack(t, "listener")
+	if (guest || listener) && len(c.blocked[t.Size]) > 0 {
+		if *buf == nil {
+			*buf = make([]byte, 128<<10)
+		}
+		h, e := a.hashDuplicate(context.Background(), t, *buf)
+		if e != nil || c.blocked[t.Size][h] {
+			return false, false
+		}
+	}
+	return guest, listener
 }
 func (a *App) filterRights(ts []Track, private bool) ([]Track, error) {
+	role := "guest"
+	if private {
+		role = "admin"
+	}
+	return a.filterRightsRole(ts, role)
+}
+func (a *App) filterRightsRole(ts []Track, role string) ([]Track, error) {
+	if !a.rightsEnabled {
+		return ts, nil
+	}
 	c, e := a.publicationCatalog()
 	if e != nil {
 		return nil, e
-	}
-	if !a.rightsEnabled {
-		return ts, nil
 	}
 	out := ts[:0]
 	var buf []byte
@@ -190,22 +193,15 @@ func (a *App) filterRights(ts []Track, private bool) ([]Track, error) {
 		v := c.right(t.ID)
 		t.License = v.License
 		t.LicenseCredit = v.Credit
-		t.PublicAllowed = c.allowed(t.ID)
-		if t.PublicAllowed && len(c.blocked[t.Size]) > 0 {
-			if buf == nil {
-				buf = make([]byte, 128<<10)
-			}
-			h, e := a.hashDuplicate(context.Background(), t, buf)
-			t.PublicAllowed = e == nil && !c.blocked[t.Size][h]
-		}
-		if private || t.PublicAllowed {
+		t.PublicAllowed, t.ListenerAllowed = a.trackAudienceFlags(c, t, &buf)
+		if role == "admin" || role == "listener" && t.ListenerAllowed || role == "guest" && t.PublicAllowed {
 			out = append(out, t)
 		}
 	}
 	return out, nil
 }
 func (a *App) filterRequestRights(w http.ResponseWriter, r *http.Request, ts []Track) ([]Track, bool) {
-	ts, e := a.filterRights(ts, a.isRightsAdmin(r))
+	ts, e := a.filterRightsRole(ts, a.rightsRole(r))
 	if e != nil {
 		fail(w, 500, "Ошибка политики публикации")
 		return nil, false
@@ -223,64 +219,121 @@ func hashOpenFile(f *os.File) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 func (a *App) mayServe(r *http.Request, t Track, f *os.File) bool {
-	if !a.rightsEnabled || a.isRightsAdmin(r) {
+	role := a.rightsRole(r)
+	if !a.rightsEnabled || role == "admin" {
 		return true
 	}
 	id, _, ok := splitSongID(t.ID)
 	if !ok {
 		return false
 	}
-	c := publicationCatalog{records: map[string]publicationRight{}}
+	c := publicationCatalog{records: map[string]publicationRight{}, blocked: map[int64]map[string]bool{}, targets: map[string]bool{}}
+	tx, e := a.db.Begin()
+	if e != nil {
+		return false
+	}
+	defer tx.Rollback()
+	if e = loadAudienceRights(tx, &c, &t); e != nil {
+		return false
+	}
 	var v publicationRight
-	e := a.db.QueryRow(`SELECT p.policy,coalesce(r.license,'unknown'),coalesce(r.evidence,''),coalesce(r.visibility,'inherit'),coalesce(r.sha256,''),coalesce(r.credit,'') FROM publication_policy p LEFT JOIN publication_rights r ON r.track_id=? WHERE p.id=1`, id).Scan(&c.policy, &v.License, &v.Evidence, &v.Visibility, &v.Hash, &v.Credit)
+	e = tx.QueryRow(`SELECT p.policy,coalesce(r.license,'unknown'),coalesce(r.evidence,''),coalesce(r.visibility,'inherit'),coalesce(r.sha256,''),coalesce(r.credit,'') FROM publication_policy p LEFT JOIN publication_rights r ON r.track_id=? WHERE p.id=1`, id).Scan(&c.policy, &v.License, &v.Evidence, &v.Visibility, &v.Hash, &v.Credit)
 	if e != nil {
 		return false
 	}
 	c.records[id] = v
-	if !c.allowed(id) {
+	if !c.allowedTrack(t, role) {
 		return false
 	}
-	var count int
+	blocked := map[string]bool{}
 	if a.claimsEnabled {
 		var target int
-		if e := a.db.QueryRow("SELECT count(*) FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide' AND t.track_id=?", id).Scan(&target); e != nil || target > 0 {
+		if e = tx.QueryRow("SELECT count(*) FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide' AND t.track_id=?", id).Scan(&target); e != nil || target > 0 {
 			return false
 		}
 		st, e := f.Stat()
 		if e != nil {
 			return false
 		}
-		if e = a.db.QueryRow("SELECT count(*) FROM rights_blocked_hashes WHERE size=?", st.Size()).Scan(&count); e != nil {
+		rows, e := tx.Query("SELECT sha256 FROM rights_blocked_hashes WHERE size=?", st.Size())
+		if e != nil {
+			return false
+		}
+		for rows.Next() {
+			var h string
+			if rows.Scan(&h) != nil {
+				rows.Close()
+				return false
+			}
+			blocked[h] = true
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
 			return false
 		}
 	}
-	unknown := c.policy == "unverified" && v.License == "unknown"
-	if unknown && count == 0 {
+	if e = tx.Commit(); e != nil {
+		return false
+	}
+	unknown := v.License == "unknown"
+	if unknown && len(blocked) == 0 {
 		return true
 	}
 	h, e := hashOpenFile(f)
-	if e != nil {
+	if e != nil || blocked[h] {
 		return false
-	}
-	if count > 0 {
-		var blocked int
-		if e = a.db.QueryRow("SELECT count(*) FROM rights_blocked_hashes WHERE sha256=?", h).Scan(&blocked); e != nil || blocked > 0 {
-			return false
-		}
 	}
 	return unknown || h == v.Hash
 }
 func (a *App) rightsPolicy(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "PUT" {
-		var p struct{ Policy string }
-		if !readQuery(w, r, &p, 4096) {
+		var p struct {
+			Policy          string
+			Guest, Listener *audiencePolicy
+		}
+		if !readQuery(w, r, &p, 8192) {
 			return
 		}
-		if !validPolicy(p.Policy) {
-			fail(w, 400, "Неизвестная политика")
+		if p.Policy != "" {
+			if !validPolicy(p.Policy) || p.Guest != nil || p.Listener != nil {
+				fail(w, 400, "Неизвестная политика")
+				return
+			}
+			v := presetAudience(p.Policy)
+			p.Guest = &v
+			p.Listener = &v
+		} else if p.Guest == nil || p.Listener == nil || !validAudience(*p.Guest) || !validAudience(*p.Listener) {
+			fail(w, 400, "Некорректная матрица")
 			return
 		}
-		if _, e := a.db.Exec("UPDATE publication_policy SET policy=? WHERE id=1", p.Policy); e != nil {
+		tx, e := a.db.Begin()
+		if e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		defer tx.Rollback()
+		// Keep the legacy policy column conservative for custom matrices.
+		legacy := p.Policy
+		if legacy == "" {
+			legacy = "private"
+		}
+		if _, e = tx.Exec("UPDATE publication_policy SET policy=? WHERE id=1", legacy); e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		for role, v := range map[string]*audiencePolicy{"guest": p.Guest, "listener": p.Listener} {
+			raw, e := json.Marshal(v)
+			if e != nil {
+				fail(w, 500, "Ошибка БД")
+				return
+			}
+			if _, e = tx.Exec("UPDATE publication_audiences SET config=? WHERE role=?", string(raw), role); e != nil {
+				fail(w, 500, "Ошибка БД")
+				return
+			}
+		}
+		if e = tx.Commit(); e != nil {
 			fail(w, 500, "Ошибка БД")
 			return
 		}
@@ -290,7 +343,7 @@ func (a *App) rightsPolicy(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка БД")
 		return
 	}
-	respond(w, map[string]string{"policy": c.policy})
+	respond(w, map[string]any{"policy": c.policy, "guest": c.audience("guest"), "listener": c.audience("listener")})
 }
 func (a *App) rightsEdit(w http.ResponseWriter, r *http.Request) {
 	var p struct {
@@ -306,11 +359,11 @@ func (a *App) rightsEdit(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Слишком длинная атрибуция")
 		return
 	}
-	if p.Visibility == "public" && strings.HasPrefix(p.License, "CC-BY-") && p.Credit == "" {
+	if (p.Visibility == "public" || p.Visibility == "registered") && strings.HasPrefix(p.License, "CC-BY-") && p.Credit == "" {
 		fail(w, 400, "Укажите публичную атрибуцию автора")
 		return
 	}
-	if len(p.IDs) == 0 || len(p.IDs) > 1000 || !validLicense(p.License) || len(p.Evidence) > 4096 || (p.Visibility != "inherit" && p.Visibility != "private" && p.Visibility != "public") || p.Visibility == "public" && (p.Evidence == "" || p.License == "unknown" || p.License == "reserved") {
+	if len(p.IDs) == 0 || len(p.IDs) > 1000 || !validLicense(p.License) || len(p.Evidence) > 4096 || !validVisibility(p.Visibility) || (p.Visibility == "public" || p.Visibility == "registered") && (p.Evidence == "" || p.License == "unknown" || p.License == "reserved") {
 		fail(w, 400, "Некорректные данные о правах")
 		return
 	}

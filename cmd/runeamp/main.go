@@ -33,6 +33,7 @@ type MetadataOrigin struct {
 type Track struct {
 	LicenseCredit   string                    `json:"licenseCredit,omitempty"`
 	License         string                    `json:"license,omitempty"`
+	ListenerAllowed bool                      `json:"listenerAllowed"`
 	PublicAllowed   bool                      `json:"publicAllowed"`
 	MetadataOrigins map[string]MetadataOrigin `json:"metadataOrigins,omitempty"`
 	Metadata
@@ -460,7 +461,7 @@ func (a *App) playlists(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.mu.RUnlock()
-		allowed, e := a.filterRights(candidates, false)
+		allowed, e := a.filterRightsRole(candidates, a.rightsRole(r))
 		if e != nil {
 			fail(w, 500, "Ошибка политики публикации")
 			return
@@ -618,6 +619,8 @@ func main() {
 	mux.HandleFunc("GET /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
 	mux.HandleFunc("POST /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
 	mux.HandleFunc("GET /api/admin/rights/search/review", accounts.require("admin", a.rightsSearchReview))
+	mux.HandleFunc("GET /api/admin/rights/folder", accounts.require("admin", a.folderRights))
+	mux.HandleFunc("PUT /api/admin/rights/folder", accounts.require("admin", a.folderRights))
 	mux.HandleFunc("GET /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
 	mux.HandleFunc("PUT /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
 	mux.HandleFunc("PATCH /api/admin/rights", accounts.require("admin", a.rightsEdit))

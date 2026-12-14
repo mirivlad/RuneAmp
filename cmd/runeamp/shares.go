@@ -50,6 +50,7 @@ type shareView struct {
 	Kind        string  `json:"kind"`
 	Skin        string  `json:"skin"`
 	Tracks      []Track `json:"tracks"`
+	complete    bool
 }
 
 func (a *App) initShares() error {
@@ -69,7 +70,8 @@ func (a *App) readShare(token string) (shareRecord, error) {
 	e := a.db.QueryRow("SELECT token,owner,kind,scope,target,skin,created,expires,preview FROM shares WHERE token=? AND (expires=0 OR expires>?)", token, time.Now().Unix()).Scan(&s.Token, &s.Owner, &s.Kind, &s.Scope, &s.Target, &s.Skin, &s.Created, &s.Expires, &s.Preview)
 	return s, e
 }
-func (a *App) resolveShare(s shareRecord) (shareView, error) {
+func (a *App) resolveShare(s shareRecord) (shareView, error) { return a.resolveShareRole(s, "guest") }
+func (a *App) resolveShareRole(s shareRecord, role string) (shareView, error) {
 	v := shareView{Kind: s.Kind, Skin: s.Skin, Tracks: []Track{}}
 	ids := []string{s.Target}
 	if s.Kind == "playlist" {
@@ -96,7 +98,8 @@ func (a *App) resolveShare(s shareRecord) (shareView, error) {
 	}
 	a.mu.RUnlock()
 	var e error
-	v.Tracks, e = a.filterRights(v.Tracks, false)
+	v.Tracks, e = a.filterRightsRole(v.Tracks, role)
+	v.complete = len(v.Tracks) == len(ids)
 	if e != nil {
 		return v, e
 	}
@@ -194,7 +197,14 @@ func (a *App) shareCreate(ac *Accounts) http.HandlerFunc {
 		if p.TTL > 0 {
 			s.Expires = now + p.TTL
 		}
-		v, e := a.resolveShare(s)
+		role := id.Role
+		if role == "admin" {
+			role = "guest"
+		}
+		v, e := a.resolveShareRole(s, role)
+		if e != nil && id.Role == "admin" {
+			v, e = a.resolveShareRole(s, "listener")
+		}
 		if e != nil || len(v.Tracks) == 0 {
 			fail(w, 404, "Музыка недоступна")
 			return
@@ -306,7 +316,14 @@ func (a *App) shareGet(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "Ссылка недоступна")
 		return
 	}
-	v, e := a.resolveShare(s)
+	role := a.rightsRole(r)
+	if role == "admin" {
+		role = "listener"
+	}
+	v, e := a.resolveShareRole(s, role)
+	if e != nil && a.isRightsAdmin(r) {
+		v, e = a.resolveShare(s)
+	}
 	if e != nil {
 		fail(w, 404, "Музыка недоступна")
 		return
@@ -385,9 +402,14 @@ func (a *App) sharePage(web string) http.HandlerFunc {
 			return
 		}
 		v, e := a.resolveShare(s)
-		if e != nil {
-			http.Error(w, "Музыка недоступна", 404)
-			return
+		public := e == nil
+		if !public {
+			// Allow a generic login landing only if a listener can actually access
+			// the link. No title, track list or preview is exposed to guests.
+			if _, err := a.resolveShareRole(s, "listener"); err != nil {
+				http.Error(w, "Музыка недоступна", 404)
+				return
+			}
 		}
 		raw, e := os.ReadFile(filepath.Join(web, "index.html"))
 		if e != nil {
@@ -396,7 +418,14 @@ func (a *App) sharePage(web string) http.HandlerFunc {
 		}
 		base := shareOrigin(r) + "/s/" + s.Token
 		// Keep links unlisted, but allow crawlers to fetch the preview.
-		body := shareSocialHTML(string(raw), v, base, s.Preview)
+		body := string(raw)
+		if public {
+			preview := s.Preview
+			if !v.complete {
+				preview = nil
+			}
+			body = shareSocialHTML(body, v, base, preview)
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(body))
 	}
@@ -409,12 +438,13 @@ func (a *App) shareImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, e = a.resolveShare(s); e != nil {
+	v, e := a.resolveShare(s)
+	if e != nil {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	if len(s.Preview) > 0 {
+	if len(s.Preview) > 0 && v.complete {
 		_, _ = w.Write(s.Preview)
 		return
 	}

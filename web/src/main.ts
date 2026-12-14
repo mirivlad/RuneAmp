@@ -23,7 +23,7 @@ import {decodeSkin,disposeSkin,drawSkin,drawPlaylistFrame,hasPlaylistFrame,reada
 import {chipSide,defaultChipSettings,normalizeChipSettings} from './chip-control.ts';
 import {PT3Music} from './pt3.ts';
 import {formatOf,maxAYSize} from './ay-format.ts';
-type Track={licenseCredit?:string,license?:string,publicAllowed?:boolean,id:string,name:string,path:string,source:string,format:string,size:number,mode:string,author?:string,title?:string,group?:string,year?:string,platform?:string,chip?:string,songs?:number,defaultSong?:number,song?:number,sidSeconds?:number,metadataOrigins?:Record<string,{id:number,url:string,updated:number,method:string}>,file?:File};
+type Track={licenseCredit?:string,license?:string,publicAllowed?:boolean,listenerAllowed?:boolean,id:string,name:string,path:string,source:string,format:string,size:number,mode:string,author?:string,title?:string,group?:string,year?:string,platform?:string,chip?:string,songs?:number,defaultSong?:number,song?:number,sidSeconds?:number,metadataOrigins?:Record<string,{id:number,url:string,updated:number,method:string}>,file?:File};
 // Resolve virtual subsong IDs from the physical library, without duplicating files.
 function songTrack(t:Track,n:number):Track{
  const base=t.id.split('~')[0],name=t.name.replace(/ · \d+\/\d+$/,'');
@@ -446,9 +446,9 @@ function applyRole(){
 }
 async function setIdentity(id:Identity){
  const changed=identity.name!==id.name||identity.role!==id.role,first=!identityReady,oldRole=identity.role;
- if(changed){rightsGeneration++;rightsJobEpoch++;rightsJobCursor='';rightsJobLastState='';el('rightsJobReviewList').replaceChildren();el('rightsJobStatus').textContent='';claimReviewEpoch++;claimReview=undefined;if(el<HTMLDialogElement>('rightsClaimDialog').open)el<HTMLDialogElement>('rightsClaimDialog').close();el('rightsClaimPossible').replaceChildren();el('rightsClaimExact').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsExternalResults').replaceChildren();el('rightsMailStatus').textContent='';btn('tabClaims').textContent='Обращения';btn('adminNav').title='Управление';delete btn('adminNav').dataset.rightsPending;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
+ if(changed){rightsGeneration++;folderRightEpoch++;folderRightTarget=undefined;if(el<HTMLDialogElement>('folderRightsDialog').open)el<HTMLDialogElement>('folderRightsDialog').close();rightsJobEpoch++;rightsJobCursor='';rightsJobLastState='';el('rightsJobReviewList').replaceChildren();el('rightsJobStatus').textContent='';claimReviewEpoch++;claimReview=undefined;if(el<HTMLDialogElement>('rightsClaimDialog').open)el<HTMLDialogElement>('rightsClaimDialog').close();el('rightsClaimPossible').replaceChildren();el('rightsClaimExact').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsExternalResults').replaceChildren();el('rightsMailStatus').textContent='';btn('tabClaims').textContent='Обращения';btn('adminNav').title='Управление';delete btn('adminNav').dataset.rightsPending;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
  if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationGenerator').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('zxartDialog').open)el<HTMLDialogElement>('zxartDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
- identityReady=true;if(identity.role==='admin')void refreshRightsSummary();void restoreSmartStation();
+ identityReady=true;if(changed&&!first&&sharedToken)void loadSharedQueue();if(identity.role==='admin')void refreshRightsSummary();void restoreSmartStation();
  if(first||changed){void loadPublicStations();applyRole();renderLibrary();renderQueue();if(oldRole==='admin'&&id.role!=='admin'&&location.pathname==='/admin')window.history.replaceState(null,'','/');routePage();await fetchSaved()}
 }
 async function initIdentity(){if(identityCheck||authBusy)return;identityCheck=true;const epoch=authEpoch;try{const id=await api<Identity>('me');if(epoch===authEpoch&&!authBusy)await setIdentity(id)}catch(e){if(!identityReady){identityReady=true;void restoreSmartStation();applyRole();routePage();void fetchSaved()}message(String(e))}finally{identityCheck=false}}
@@ -701,7 +701,7 @@ function renderAdminEntries(){
    {label:'В очередь',run:()=>void withAdminTracks([{source,entry:e}],add),disabled:fileBusy||(!e.directory&&!e.indexed)},
    {label:'В плейлист',run:()=>void withAdminTracks([{source,entry:e}],ts=>void openAppend(ts.map(x=>x.id))),disabled:fileBusy||(!e.directory&&!e.indexed)},
    ...(t?[{label:'Редактировать метаданные',run:()=>openMetadata([t.id]),disabled:fileBusy}]:[]),
-   {label:'Лицензии и публичность',run:()=>void withAdminTracks([{source,entry:e}],ts=>void openRights(ts)),disabled:fileBusy||(!e.directory&&!e.indexed)},
+   ...(e.directory?[{label:'Публикация и доступ папки',run:()=>void openFolderRights(source,e.path),disabled:fileBusy}]:[]),{label:'Лицензии и публичность',run:()=>void withAdminTracks([{source,entry:e}],ts=>void openRights(ts)),disabled:fileBusy||(!e.directory&&!e.indexed)},
    {label:'Переименовать',run:()=>void renameEntry(source,e),disabled:!can},
    {label:'Переместить',run:()=>{moveClipboard=[{source,entry:e}];updateFileTools();el('deleteStatus').textContent='Откройте папку назначения и нажмите «Переместить сюда»'},disabled:!can},
    {label:'Удалить',run:()=>void deleteMusic(source,e),disabled:!can,danger:true}
@@ -1622,13 +1622,56 @@ type RightClaim={id:number,trackId:string,contact:string,reason:string,state:str
 type RightsSummary={pending:number,queued:number,failed:number,smtpEnabled:boolean};
 type RightsCopies={original?:Track,exact:Track[],possible:Track[],skipped:number};
 let rightsTracks:Track[]=[],rightsChosen=new Set<string>(),rightsPage=0,rightsGeneration=0,rightsEditing:Track[]=[];
+type AudiencePolicy={licenses:string[],explicit:boolean};
+type AudiencePolicies={policy:string,guest:AudiencePolicy,listener:AudiencePolicy};
+const rightsGroups=[['public-domain','Общественное достояние'],['CC0-1.0','CC0'],['CC-BY','CC BY'],['CC-BY-SA','CC BY-SA'],['CC-BY-NC','CC BY-NC'],['CC-BY-NC-SA','CC BY-NC-SA'],['permission','Индивидуальное разрешение'],['unknown','Неизвестная лицензия (на свой риск)'],['explicit','Только явно опубликованные']];
+const audienceRoles=['guest','listener'] as const;
+for(const [group,label] of rightsGroups){
+ const row=document.createElement('tr'),heading=document.createElement('th');heading.scope='row';heading.textContent=label;row.append(heading);
+ for(const role of audienceRoles){const cell=document.createElement('td'),check=document.createElement('input');check.type='checkbox';check.id='rightsMatrix-'+role+'-'+group;check.setAttribute('aria-label',label+' — '+(role==='guest'?'Гости':'Слушатели'));check.onchange=()=>{select('rightsPolicy').value='';if(group==='explicit'&&check.checked)input('rightsMatrix-'+role+'-unknown').checked=false;if(group==='unknown'&&check.checked)input('rightsMatrix-'+role+'-explicit').checked=false};cell.append(check);row.append(cell)}
+ el('rightsMatrix').append(row)
+}
+function paintAudience(role:typeof audienceRoles[number],p:AudiencePolicy){for(const [g] of rightsGroups)input('rightsMatrix-'+role+'-'+g).checked=g==='explicit'?p.explicit:p.licenses.includes(g)}
+function readAudience(role:typeof audienceRoles[number]):AudiencePolicy{return {licenses:rightsGroups.filter(([g])=>g!=='explicit'&&input('rightsMatrix-'+role+'-'+g).checked).map(([g])=>g),explicit:input('rightsMatrix-'+role+'-explicit').checked}}
+function presetAudience(policy:string):AudiencePolicy{
+ const licenses=policy==='private'?[]:['public-domain','CC0-1.0','CC-BY','CC-BY-SA','permission'];
+ if(policy==='noncommercial')licenses.push('CC-BY-NC','CC-BY-NC-SA');if(policy==='unverified')licenses.push('unknown');
+ return {licenses,explicit:policy==='manual'}
+}
+function paintAudiencePolicies(p:AudiencePolicies){
+ for(const role of audienceRoles)paintAudience(role,p[role]);
+ const match=['private','licensed','noncommercial','manual','unverified'].find(key=>audienceRoles.every(role=>JSON.stringify([...p[role].licenses].sort())===JSON.stringify([...presetAudience(key).licenses].sort())&&p[role].explicit===presetAudience(key).explicit));
+ select('rightsPolicy').value=match??''
+}
+select('rightsPolicy').onchange=()=>{const v=select('rightsPolicy').value;if(v)for(const role of audienceRoles)paintAudience(role,presetAudience(v))};
 async function loadRightsPage(){
  if(identity.role!=='admin')return;
- try{const p=await api<{policy:string}>('admin/rights/policy');select('rightsPolicy').value=p.policy;await Promise.all([findRights(),refreshRightsJob()])}catch(e){el('rightsStatus').textContent=String(e)}
+ const owner=identity;
+ try{const p=await api<AudiencePolicies>('admin/rights/policy');if(owner!==identity)return;paintAudiencePolicies(p);await Promise.all([findRights(),refreshRightsJob()])}catch(e){if(owner===identity)el('rightsStatus').textContent=String(e)}
 }
 btn('saveRightsPolicy').onclick=async()=>{
- if(!confirm(select('rightsPolicy').value==='unverified'?'Неизвестная лицензия не даёт прав на распространение. Разрешить доступ к неподтверждённым трекам под ответственность администратора?':'Применить политику ко всей музыкальной библиотеке?'))return;
- try{await api('admin/rights/policy','PUT',JSON.stringify({policy:select('rightsPolicy').value}));el('rightsStatus').textContent='Политика сохранена';await fetchLibrary();await findRights()}catch(e){el('rightsStatus').textContent=String(e)}
+ const guest=readAudience('guest'),listener=readAudience('listener');
+ if(!confirm([guest,listener].some(p=>p.licenses.includes('unknown'))?'Неизвестная лицензия не даёт прав на распространение. Разрешить доступ к неподтверждённым трекам под ответственность администратора?':'Применить матрицу доступа ко всей музыкальной библиотеке?'))return;
+ const owner=identity;el('rightsStatus').textContent='Сохранение…';btn('saveRightsPolicy').disabled=true;
+ try{const p=await api<AudiencePolicies>('admin/rights/policy','PUT',JSON.stringify({guest,listener}));if(owner!==identity)return;paintAudiencePolicies(p);el('rightsStatus').textContent='Политика сохранена';await fetchLibrary();await findRights()}catch(e){if(owner===identity)el('rightsStatus').textContent=String(e)}finally{btn('saveRightsPolicy').disabled=false}
+};
+type FolderRight={source:string,path:string,visibility:string,recursive:boolean};
+type FolderRightView={rule:FolderRight,effective:string,total:number,guests:number,listeners:number};
+let folderRightTarget:FolderRight|undefined,folderRightEpoch=0;
+const folderVisibilityLabels:Record<string,string>={inherit:'По политике сервера',private:'Только администратор',registered:'Только слушатели',public:'Гости и слушатели'};
+function paintFolderRights(v:FolderRightView){
+ folderRightTarget=v.rule;select('folderRightsVisibility').value=v.rule.visibility;input('folderRightsRecursive').checked=v.rule.recursive;
+ el('folderRightsPreview').textContent='Текущее ограничение: '+(folderVisibilityLabels[v.effective]??v.effective)+' · Всего треков: '+v.total+' · Гостям доступно: '+v.guests+' · Слушателям доступно: '+v.listeners+' (по индексу)';
+}
+async function openFolderRights(source:string,path:string){
+ const owner=identity,epoch=++folderRightEpoch;if(owner.role!=='admin')return;
+ try{const v=await api<FolderRightView>('admin/rights/folder?source='+encodeURIComponent(source)+'&path='+encodeURIComponent(path));if(owner!==identity||epoch!==folderRightEpoch)return;paintFolderRights(v);el('folderRightsPath').textContent=source+' / '+path;el('folderRightsStatus').textContent='';el<HTMLDialogElement>('folderRightsDialog').showModal()}catch(e){if(owner===identity)message(String(e))}
+}
+btn('folderRightsClose').onclick=()=>{folderRightEpoch++;el<HTMLDialogElement>('folderRightsDialog').close()};
+el<HTMLFormElement>('folderRightsForm').onsubmit=async e=>{
+ e.preventDefault();const target=folderRightTarget,owner=identity,epoch=folderRightEpoch;if(!target||owner.role!=='admin')return;
+ btn('folderRightsSave').disabled=true;el('folderRightsStatus').textContent='Сохранение…';
+ try{const v=await api<FolderRightView>('admin/rights/folder','PUT',JSON.stringify({...target,visibility:select('folderRightsVisibility').value,recursive:input('folderRightsRecursive').checked}));if(owner!==identity||epoch!==folderRightEpoch)return;paintFolderRights(v);el('folderRightsStatus').textContent='Правило сохранено';await fetchLibrary()}catch(e){if(owner===identity)el('folderRightsStatus').textContent=String(e)}finally{btn('folderRightsSave').disabled=false}
 };
 async function findRights(){
  const epoch=++rightsGeneration;el('rightsResultsStatus').textContent='Поиск…';
@@ -1688,7 +1731,7 @@ const rightsPageSize=100;
 function renderRightsResults(){
  const start=rightsPage*rightsPageSize,end=Math.min(start+rightsPageSize,rightsTracks.length),container=el('rightsResults');container.replaceChildren();
  el('rightsResultsStatus').textContent=rightsTracks.length+' треков · '+rightsChosen.size+' выбрано · '+(rightsTracks.length?start+1:0)+'–'+end;
- for(const t of rightsTracks.slice(start,end)){const row=document.createElement('div');row.className='rights-result-row';const check=document.createElement('input');check.type='checkbox';check.checked=rightsChosen.has(t.id);check.setAttribute('aria-label','Выбрать '+t.name);check.onchange=()=>{if(check.checked)rightsChosen.add(t.id);else rightsChosen.delete(t.id);renderRightsResults()};const text=document.createElement('span');text.className='rights-result-info';text.textContent=(t.title||t.name)+' · '+(t.author||'Автор неизвестен')+' · '+rightsLabel(t.license||'unknown')+' · '+(t.publicAllowed?'Разрешено политикой':'Не опубликован');const lookup=document.createElement('a');lookup.textContent='Поиск разрешения';lookup.href='https://www.google.com/search?q='+encodeURIComponent([t.author,t.title||t.name,'license copyright permission'].filter(Boolean).join(' '));lookup.target='_blank';lookup.rel='noopener noreferrer';const actions=document.createElement('div');actions.className='rights-result-actions';actions.append(action('Изменить',()=>void openRights([t])),lookup);row.append(check,text,actions);const origin=Object.values(t.metadataOrigins??{}).find(o=>o.url.startsWith('https://zxart.ee/'));if(origin){const source=document.createElement('a');source.textContent='Источник ZX-Art';source.href=origin.url;source.target='_blank';source.rel='noopener noreferrer';actions.append(source)}container.append(row)}
+ for(const t of rightsTracks.slice(start,end)){const row=document.createElement('div');row.className='rights-result-row';const check=document.createElement('input');check.type='checkbox';check.checked=rightsChosen.has(t.id);check.setAttribute('aria-label','Выбрать '+t.name);check.onchange=()=>{if(check.checked)rightsChosen.add(t.id);else rightsChosen.delete(t.id);renderRightsResults()};const text=document.createElement('span');text.className='rights-result-info';text.textContent=(t.title||t.name)+' · '+(t.author||'Автор неизвестен')+' · '+rightsLabel(t.license||'unknown')+' · '+(t.publicAllowed&&t.listenerAllowed?'Гости и слушатели':t.publicAllowed?'Только гости':t.listenerAllowed?'Только слушатели':'Не опубликован');const lookup=document.createElement('a');lookup.textContent='Поиск разрешения';lookup.href='https://www.google.com/search?q='+encodeURIComponent([t.author,t.title||t.name,'license copyright permission'].filter(Boolean).join(' '));lookup.target='_blank';lookup.rel='noopener noreferrer';const actions=document.createElement('div');actions.className='rights-result-actions';actions.append(action('Изменить',()=>void openRights([t])),lookup);row.append(check,text,actions);const origin=Object.values(t.metadataOrigins??{}).find(o=>o.url.startsWith('https://zxart.ee/'));if(origin){const source=document.createElement('a');source.textContent='Источник ZX-Art';source.href=origin.url;source.target='_blank';source.rel='noopener noreferrer';actions.append(source)}container.append(row)}
  btn('rightsPrev').disabled=rightsPage===0;btn('rightsNext').disabled=end>=rightsTracks.length;btn('rightsEditSelected').disabled=rightsChosen.size===0||rightsChosen.size>1000;
 }
 btn('rightsFind').onclick=()=>void findRights();
@@ -1698,6 +1741,7 @@ btn('rightsPrev').onclick=()=>{rightsPage--;renderRightsResults()};
 btn('rightsNext').onclick=()=>{rightsPage++;renderRightsResults()};
 btn('rightsSelectAll').onclick=()=>{for(const t of rightsTracks.slice(rightsPage*rightsPageSize,(rightsPage+1)*rightsPageSize))rightsChosen.add(t.id);renderRightsResults()};
 btn('rightsEditSelected').onclick=()=>void openRights(rightsTracks.filter(t=>rightsChosen.has(t.id)));
+btn('adminFolderRights').onclick=()=>void openFolderRights(select('browseSource').value,adminDir);
 btn('adminEditRights').onclick=()=>void withAdminTracks([...adminSelected.values()],ts=>void openRights(ts));
 async function openRights(ts:Track[]){
  if(!ts.length||ts.length>1000){message('Выберите от 1 до 1000 треков');return}
