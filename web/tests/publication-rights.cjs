@@ -1,4 +1,5 @@
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const playwright=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const browserName=process.env.RIGHTS_TEST_BROWSER||'chromium';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=require('node:net');
 const {spawn}=require('node:child_process'),{randomUUID}=require('node:crypto');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -9,7 +10,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const password=randomUUID();
  server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_INITIAL_PUBLICATION_POLICY:'private',RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port}});server.stderr.on('data',x=>logs+=x);
  for(let i=0;i<100;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null||i===99)throw Error(logs);await delay(100)}
- browser=await chromium.launch({executablePath:process.env.CHROME_BIN||undefined,args:['--no-sandbox']});
+ browser=await playwright[browserName].launch(browserName==='chromium'?{executablePath:process.env.CHROME_BIN||undefined,args:['--no-sandbox']}:{});
  const admin=await browser.newPage({viewport:{width:1280,height:800}}),guest=await browser.newPage(),errors=[];
  admin.on('pageerror',e=>errors.push(String(e)));guest.on('pageerror',e=>errors.push(String(e)));
  const headers={'X-RuneAmp-Request':'1'};
@@ -19,7 +20,28 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
  await admin.goto(url+'/admin?tab=rights');
  await admin.locator('#rightsResults').getByText(/Alpha.mp3/).waitFor();
- await admin.locator('#rightsResults').locator('div').filter({hasText:'Alpha.mp3'}).getByRole('button',{name:'Изменить'}).click();
+ // Verify rendered layout at desktop and mobile widths in both themes.
+ for(const width of [1280,390])for(const light of [true,false]){
+  await admin.setViewportSize({width,height:800});
+  await admin.evaluate(light=>document.body.classList.toggle('light',light),light);
+  const rows=await admin.locator('#rightsResults .rights-result-row').evaluateAll(rows=>rows.map(row=>{
+   const check=row.querySelector('input'),r=row.getBoundingClientRect();
+   return {x:check.getBoundingClientRect().x,overflow:row.scrollWidth>row.clientWidth+1,display:getComputedStyle(row).display,right:r.right};
+  }));
+  assert.equal(rows.length,2);
+  assert(rows.every(row=>row.display==='grid'&&!row.overflow&&row.right<=width));
+  assert(Math.abs(rows[0].x-rows[1].x)<1,'checkbox column alignment');
+  await admin.locator('#rightsResults .rights-result-row').filter({hasText:'Alpha.mp3'}).getByRole('button',{name:'Изменить'}).click();
+  const layout=await admin.locator('#rightsDialog').evaluate(d=>{
+   const r=d.getBoundingClientRect(),field=d.querySelector('label'),input=field.querySelector('select');
+   return {width:r.width,left:r.left,right:r.right,radius:getComputedStyle(d).borderRadius,vertical:input.getBoundingClientRect().top>field.getBoundingClientRect().top,overflow:d.scrollWidth>d.clientWidth+1};
+  });
+  assert(layout.width<=640&&layout.left>=0&&layout.right<=width&&layout.radius==='14px'&&layout.vertical&&!layout.overflow,JSON.stringify(layout));
+  await admin.locator('#rightsCancel').click();
+ }
+ await admin.setViewportSize({width:1280,height:800});
+
+ await admin.locator('#rightsResults .rights-result-row').filter({hasText:'Alpha.mp3'}).getByRole('button',{name:'Изменить'}).click();
  await admin.locator('#rightsScan').click();
  await admin.getByRole('button',{name:'Использовать как основание после проверки'}).click();
  assert.equal(await admin.locator('#rightsLicense').inputValue(),'CC-BY-4.0');

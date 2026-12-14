@@ -455,5 +455,39 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
  border-radius: .65em;
  font-size: .85em;
 }
-#rightsClaimDialog, #rightsDialog { max-height: 85dvh; overflow-y: auto; }
-#rightsClaimExact, #rightsClaimPossible, #rightsExternalResults { overflow-wrap: anywhere; }
+/* Rights management: aligned columns instead of the generic tools flex layout. */
+#service .rights-result-row {
+ display:grid; grid-template-columns:24px minmax(0,1fr) minmax(0,300px);
+ align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--app-line);
+}
+#service .rights-result-row > input[type=checkbox] { margin:0; justify-self:center; accent-color:var(--app-accent); }
+#service .rights-result-info { min-width:0; overflow-wrap:anywhere; }
+#service .rights-result-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
+#service .rights-result-actions a, #service .rights-modal a {
+ color:var(--app-accent); text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere;
+}
+#service .rights-modal {
+ box-sizing:border-box; width:min(640px,calc(100vw - 24px)); max-width:calc(100vw - 24px);
+ max-height:85dvh; overflow:auto; padding:20px; margin:auto;
+ border:1px solid var(--app-line); border-radius:14px; background:var(--app-panel);
+ color:var(--app-text); font:inherit; box-shadow:0 12px 40px #0005;
+}
+#service .rights-modal::backdrop { background:#0008; }
+#service .rights-modal h3 { margin:0 0 12px; overflow-wrap:anywhere; }
+#service .rights-modal form { display:grid; gap:12px; min-width:0; }
+#service .rights-modal form > label { display:grid; gap:6px; min-width:0; }
+#service .rights-modal input:not([type=checkbox]), #service .rights-modal textarea, #service .rights-modal select {
+ box-sizing:border-box; width:100%; min-width:0; padding:10px; font:inherit;
+ background:var(--app-bg); color:var(--app-text); border:1px solid var(--app-line); border-radius:8px;
+}
+#service .rights-modal textarea { resize:vertical; }
+#service .rights-modal p { margin:0; overflow-wrap:anywhere; }
+#service .rights-modal .tools { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:8px; margin:0; }
+#service .rights-modal button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+#service .rights-modal :focus-visible, #service .rights-result-row :focus-visible { outline:2px solid var(--app-accent); outline-offset:2px; }
+#rightsClaimExact, #rightsClaimPossible, #rightsExternalResults, #rightsCandidates { overflow-wrap:anywhere; min-width:0; }
+@media (max-width:760px) {
+ #service .rights-result-row { grid-template-columns:24px minmax(0,1fr); gap:8px; }
+ #service .rights-result-actions { grid-column:2; }
+ #service .rights-modal { padding:14px; }
+}
