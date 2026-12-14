@@ -79,47 +79,52 @@ func (a *App) rightsCandidates(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		out[id] = []licenseCandidate{}
-		dir := path.Dir(t.Path)
-		stem := strings.TrimSuffix(t.Path, path.Ext(t.Path))
-		paths := []string{t.Path + ".license", stem + ".license", stem + ".nfo", path.Join(dir, "LICENSE"), path.Join(dir, "LICENSE.txt"), path.Join(dir, "COPYING"), path.Join(dir, "COPYING.txt"), path.Join(dir, "license.txt")}
-		seen := map[string]bool{}
-		for _, p := range paths {
-			if seen[p] {
-				continue
-			}
-			seen[p] = true
-			key := t.Source + "\x00" + p
-			if _, exists := cache[key]; !exists {
-				cache[key] = nil
-				f, e := a.roots[t.Source].Open(p)
-				if e != nil {
-					continue
-				}
-				st, e := f.Stat()
-				if e != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
-					f.Close()
-					continue
-				}
-				b, e := io.ReadAll(io.LimitReader(f, 65536))
-				f.Close()
-				if e != nil {
-					continue
-				}
-				text := string(b)
-				license := detectLicense(text)
-				if license == "" {
-					continue
-				}
-				if len([]rune(text)) > 1000 {
-					text = string([]rune(text)[:1000])
-				}
-				cache[key] = &licenseCandidate{License: license, Source: t.Source + "/" + p, Text: text}
-			}
-			if c := cache[key]; c != nil {
-				out[id] = append(out[id], *c)
-			}
-		}
+		out[id] = a.localRightsCandidates(t, cache)
 	}
 	respond(w, out)
+}
+
+func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate) []licenseCandidate {
+	out := []licenseCandidate{}
+	dir := path.Dir(t.Path)
+	stem := strings.TrimSuffix(t.Path, path.Ext(t.Path))
+	paths := []string{t.Path + ".license", stem + ".license", stem + ".nfo", path.Join(dir, "LICENSE"), path.Join(dir, "LICENSE.txt"), path.Join(dir, "COPYING"), path.Join(dir, "COPYING.txt"), path.Join(dir, "license.txt")}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		key := t.Source + "\x00" + p
+		if _, exists := cache[key]; !exists {
+			cache[key] = nil
+			f, e := a.roots[t.Source].Open(p)
+			if e != nil {
+				continue
+			}
+			st, e := f.Stat()
+			if e != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
+				f.Close()
+				continue
+			}
+			b, e := io.ReadAll(io.LimitReader(f, 65536))
+			f.Close()
+			if e != nil {
+				continue
+			}
+			text := string(b)
+			license := detectLicense(text)
+			if license == "" {
+				continue
+			}
+			if len([]rune(text)) > 1000 {
+				text = string([]rune(text)[:1000])
+			}
+			cache[key] = &licenseCandidate{License: license, Source: t.Source + "/" + p, Text: text}
+		}
+		if c := cache[key]; c != nil {
+			out = append(out, *c)
+		}
+	}
+	return out
 }

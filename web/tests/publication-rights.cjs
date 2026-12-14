@@ -7,6 +7,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const port=await new Promise(r=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>r(p))})});
  const url='http://127.0.0.1:'+port,dirs=Object.fromEntries(['music','uploads','data'].map(d=>[d,path.join(root,d)]));for(const d of Object.values(dirs))fs.mkdirSync(d);
  fs.writeFileSync(path.join(dirs.music,'Alpha.mp3'),Buffer.alloc(500,1));fs.writeFileSync(path.join(dirs.music,'Beta.mp3'),Buffer.alloc(500,2));fs.writeFileSync(path.join(dirs.music,'Alpha.license'),'SPDX-License-Identifier: CC-BY-4.0');
+ fs.writeFileSync(path.join(dirs.music,'Beta.mp3.license'),'SPDX-License-Identifier: CC0-1.0');
  const password=randomUUID();
  server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_INITIAL_PUBLICATION_POLICY:'private',RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port}});server.stderr.on('data',x=>logs+=x);
  for(let i=0;i<100;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null||i===99)throw Error(logs);await delay(100)}
@@ -78,6 +79,22 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await admin.locator('#rightsClaims').getByText(/Снято с публикации/).waitFor();
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
  assert.equal((await admin.request.get(url+'/api/media/'+id)).status(),200);
+ await admin.locator('#tabRights').click();
+ await admin.locator('#rightsJobStart').click();
+ await admin.locator('#rightsJobStatus').getByText(/Завершён.*Присвоено: 1/).waitFor({timeout:20000});
+ const beta=tracks.find(t=>t.name==='Beta.mp3').id;
+ const details=await admin.request.post(url+'/api/admin/rights/details',{headers,data:[beta]}).then(r=>r.json());
+ assert.equal(details[beta].license,'CC0-1.0');
+ assert.equal(details[beta].visibility,'private');
+ assert.equal((await guest.request.get(url+'/api/media/'+beta)).status(),404);
+ assert.equal((await guest.request.get(url+'/api/admin/rights/search')).status(),401);
+ await admin.locator('#rightsJobReview summary').click();
+ await admin.locator('#rightsJobReviewFilter').selectOption('applied');
+ await admin.locator('#rightsJobReviewList strong').getByText(/Beta.mp3/).waitFor();
+ await admin.locator('#rightsJobStart').click();
+ await admin.locator('#rightsJobStatus').getByText(/Завершён.*0 \/ 0/).waitFor({timeout:20000});
+ await admin.reload();
+ await admin.locator('#rightsJobStatus').getByText(/Завершён.*0 \/ 0/).waitFor();
  assert.deepEqual(errors,[]);
  console.log('PASS publication rights: default private, discovery, edit, policy, guest complaint, takedown, administrator playback');
  }finally{await browser?.close();if(server){server.kill();await Promise.race([new Promise(r=>server.once('exit',r)),delay(1000)])}fs.rmSync(root,{recursive:true,force:true})}

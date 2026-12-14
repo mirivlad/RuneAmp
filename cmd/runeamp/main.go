@@ -53,28 +53,30 @@ type Playlist struct {
 	IDs  []string `json:"ids"`
 }
 type App struct {
-	claimsEnabled  bool
-	rightsMailWake chan struct{}
-	rightsLookupMu sync.Mutex
-	rightsCopyMu   sync.Mutex
-	accounts       *Accounts
-	rightsEnabled  bool
-	roots          map[string]*os.Root
-	mu             sync.RWMutex
-	scanMu         sync.Mutex
-	zxMu           sync.Mutex
-	zxCancel       context.CancelFunc
-	zxStop         string
-	archiveMu      sync.Mutex
-	archiveJob     *archiveJob
-	duplicateMu    sync.Mutex
-	duplicateJob   *duplicateJob
-	tracks         map[string]Track
-	db             *sql.DB
-	slots          chan struct{}
-	uploadSlots    chan struct{}
-	musicWritable  bool
-	pathIDs        map[string]string
+	claimsEnabled      bool
+	rightsMailWake     chan struct{}
+	rightsLookupMu     sync.Mutex
+	rightsSearchMu     sync.Mutex
+	rightsSearchCancel context.CancelFunc
+	rightsCopyMu       sync.Mutex
+	accounts           *Accounts
+	rightsEnabled      bool
+	roots              map[string]*os.Root
+	mu                 sync.RWMutex
+	scanMu             sync.Mutex
+	zxMu               sync.Mutex
+	zxCancel           context.CancelFunc
+	zxStop             string
+	archiveMu          sync.Mutex
+	archiveJob         *archiveJob
+	duplicateMu        sync.Mutex
+	duplicateJob       *duplicateJob
+	tracks             map[string]Track
+	db                 *sql.DB
+	slots              chan struct{}
+	uploadSlots        chan struct{}
+	musicWritable      bool
+	pathIDs            map[string]string
 }
 
 const maxUpload = 256 << 20
@@ -609,7 +611,13 @@ func main() {
 	if e = a.scan(); e != nil {
 		log.Fatal(e)
 	}
+	if e = a.initRightsSearch(); e != nil {
+		log.Fatal(e)
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
+	mux.HandleFunc("POST /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
+	mux.HandleFunc("GET /api/admin/rights/search/review", accounts.require("admin", a.rightsSearchReview))
 	mux.HandleFunc("GET /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
 	mux.HandleFunc("PUT /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
 	mux.HandleFunc("PATCH /api/admin/rights", accounts.require("admin", a.rightsEdit))
@@ -706,6 +714,7 @@ func main() {
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	server := &http.Server{Addr: env("RUNEAMP_LISTEN", ":8080"), Handler: guard(mux, "", ""), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	a.startRightsMail()
+	a.resumeRightsSearch()
 	log.Printf("RuneAmp listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

@@ -494,3 +494,10 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 
 #service .rights-claim-card { overflow-wrap:anywhere; }
 #service .rights-claim-card button { margin:4px 8px 0 0; max-width:100%; white-space:normal; }
+
+#service .rights-search-job { margin:18px 0; padding:16px; border:1px solid var(--app-line); border-radius:12px; background:var(--app-bg); min-width:0; }
+#service .rights-search-job .tools { justify-content:flex-start; flex-wrap:wrap; }
+#service #rightsJobProgress { width:100%; accent-color:var(--app-accent); margin:12px 0 0; }
+#service .rights-search-job summary { cursor:pointer; padding:8px 0; color:var(--app-accent); }
+#service .rights-review-row { padding:12px 0; border-top:1px solid var(--app-line); overflow-wrap:anywhere; }
+#service .rights-review-row p { margin:5px 0; }
