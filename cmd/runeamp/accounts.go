@@ -21,20 +21,28 @@ type Identity struct {
 	Role string `json:"role"`
 }
 type Accounts struct {
-	db              *sql.DB
-	admin, password string
-	secure          bool
-	mu              sync.Mutex
-	window          time.Time
-	attempts        int
-	slots           chan struct{}
+	db                   *sql.DB
+	admin, password      string
+	secure               bool
+	mu                   sync.Mutex
+	window               time.Time
+	attempts             int
+	slots                chan struct{}
+	registrationSlots    chan struct{}
+	registrationWindow   time.Time
+	registrationAttempts int
+	registrationPeers    map[string]registrationAttempt
 }
 
 func newAccounts(db *sql.DB, admin, pass string) (*Accounts, error) {
 	_, e := db.Exec(`CREATE TABLE IF NOT EXISTS listeners(name TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, hash BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS personal_playlists(owner TEXT NOT NULL,name TEXT NOT NULL,ids TEXT NOT NULL,PRIMARY KEY(owner,name));`)
-	return &Accounts{db: db, admin: admin, password: pass, secure: os.Getenv("RUNEAMP_SECURE_COOKIE") == "1", slots: make(chan struct{}, 2)}, e
+	a := &Accounts{db: db, admin: admin, password: pass, secure: os.Getenv("RUNEAMP_SECURE_COOKIE") == "1", slots: make(chan struct{}, 2), registrationSlots: make(chan struct{}, 1)}
+	if e == nil {
+		e = a.initRegistration()
+	}
+	return a, e
 }
 func hashToken(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 func (a *Accounts) who(r *http.Request) Identity {
@@ -43,7 +51,7 @@ func (a *Accounts) who(r *http.Request) Identity {
 		return Identity{"", "guest"}
 	}
 	var i Identity
-	e = a.db.QueryRow("SELECT name,role FROM sessions WHERE token=? AND expires>?", hashToken(c.Value), time.Now().Unix()).Scan(&i.Name, &i.Role)
+	e = a.db.QueryRow("SELECT s.name,s.role FROM sessions s LEFT JOIN listener_state l ON l.name=s.name WHERE s.token=? AND s.expires>? AND (s.role='admin' OR (s.role='listener' AND l.status='active'))", hashToken(c.Value), time.Now().Unix()).Scan(&i.Name, &i.Role)
 	if e != nil {
 		return Identity{"", "guest"}
 	}
@@ -77,19 +85,23 @@ func (a *Accounts) allowAttempt() bool {
 	return true
 }
 func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
-	if !a.allowAttempt() {
+	if (register && !a.allowRegistration(r)) || (!register && !a.allowAttempt()) {
 		fail(w, 429, "Слишком много попыток, попробуйте через минуту")
 		return
 	}
+	slots := a.slots
+	if register {
+		slots = a.registrationSlots
+	}
 	select {
-	case a.slots <- struct{}{}:
-		defer func() { <-a.slots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	default:
 		fail(w, 429, "Попробуйте чуть позже")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	var p struct{ Name, Password string }
+	var p registerInput
 	if json.NewDecoder(r.Body).Decode(&p) != nil || len(p.Password) < 1 || len(p.Password) > 256 || len(p.Name) > 32 {
 		fail(w, 400, "Некорректные данные")
 		return
@@ -97,17 +109,7 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 	p.Name = strings.TrimSpace(p.Name)
 	id := Identity{strings.ToLower(p.Name), "listener"}
 	if register {
-		if !validName.MatchString(p.Name) || len(p.Password) < 6 || strings.EqualFold(p.Name, a.admin) {
-			fail(w, 400, "Логин 3–32 символа (латиница, цифры, ._-), пароль от 6 символов")
-			return
-		}
-		salt := make([]byte, 16)
-		if _, e := rand.Read(salt); e != nil {
-			fail(w, 500, "Ошибка регистрации")
-			return
-		}
-		if _, e := a.db.Exec("INSERT INTO listeners(name,salt,hash) VALUES(?,?,?)", id.Name, salt, key(p.Password, salt)); e != nil {
-			fail(w, 409, "Логин занят или регистрация недоступна")
+		if !a.register(w, r, p, id) {
 			return
 		}
 	} else if strings.EqualFold(p.Name, a.admin) && a.password != "" {
@@ -120,10 +122,15 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 	} else {
 		salt := make([]byte, 16)
 		expected := make([]byte, 32)
-		e := a.db.QueryRow("SELECT salt,hash FROM listeners WHERE name=?", id.Name).Scan(&salt, &expected)
+		var status string
+		e := a.db.QueryRow("SELECT l.salt,l.hash,s.status FROM listeners l JOIN listener_state s ON s.name=l.name WHERE l.name=?", id.Name).Scan(&salt, &expected, &status)
 		got := key(p.Password, salt)
 		if subtle.ConstantTimeCompare(got, expected) != 1 || e != nil {
 			fail(w, 401, "Неверный логин или пароль")
+			return
+		}
+		if status != "active" {
+			fail(w, 403, "Аккаунт ожидает подтверждения или заблокирован")
 			return
 		}
 	}
@@ -139,8 +146,14 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 		age = 12 * 3600
 	}
 	a.db.Exec("DELETE FROM sessions WHERE expires<=?", time.Now().Unix())
-	if _, e := a.db.Exec("INSERT INTO sessions(token,name,role,expires) VALUES(?,?,?,?)", hashToken(token), id.Name, id.Role, time.Now().Unix()+int64(age)); e != nil {
+	res, e := a.db.Exec("INSERT INTO sessions(token,name,role,expires) SELECT ?,?,?,? WHERE ?='admin' OR EXISTS(SELECT 1 FROM listener_state WHERE name=? AND status='active')", hashToken(token), id.Name, id.Role, time.Now().Unix()+int64(age), id.Role, id.Name)
+	if e != nil {
 		fail(w, 500, "Ошибка входа")
+		return
+	}
+	n, e := res.RowsAffected()
+	if e != nil || n != 1 {
+		fail(w, 403, "Аккаунт недоступен")
 		return
 	}
 	a.cookie(w, r, token, age)

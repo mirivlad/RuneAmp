@@ -40,6 +40,9 @@ func (c rightsSMTP) validate() error {
 	return nil
 }
 func (c rightsSMTP) send(id int64) error {
+	return c.sendNotice(fmt.Sprintf("RuneAmp copyright claim #%d", id), fmt.Sprintf("A copyright claim is awaiting review. Open /admin?tab=claims (claim #%d).", id))
+}
+func (c rightsSMTP) sendNotice(subject, message string) error {
 	if e := c.validate(); e != nil {
 		return e
 	}
@@ -87,7 +90,7 @@ func (c rightsSMTP) send(id int64) error {
 		return e
 	}
 	// No claimant-supplied content, personal data or credentials in email.
-	body := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: RuneAmp copyright claim #%d\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nA copyright claim is awaiting review. Open your RuneAmp administration page /admin?tab=rights (claim #%d).\r\n", c.From, c.To, id, time.Now().Format(time.RFC1123Z), id)
+	body := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", c.From, c.To, subject, time.Now().Format(time.RFC1123Z), message)
 	if _, e = w.Write([]byte(body)); e != nil {
 		_ = w.Close()
 		return e

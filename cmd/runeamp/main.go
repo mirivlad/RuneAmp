@@ -691,6 +691,15 @@ func main() {
 	mux.HandleFunc("PATCH /api/playlists", accounts.require("admin", renamePlaylist(a.db, accounts, true)))
 	mux.HandleFunc("PATCH /api/personal-playlists", accounts.require("listener", renamePlaylist(a.db, accounts, false)))
 	mux.HandleFunc("DELETE /api/playlists", accounts.require("admin", a.deletePlaylist))
+	mux.HandleFunc("GET /api/registration", accounts.registrationInfo)
+	mux.HandleFunc("GET /api/admin/registration", accounts.require("admin", accounts.registrationConfig))
+	mux.HandleFunc("PUT /api/admin/registration", accounts.require("admin", accounts.registrationConfig))
+	mux.HandleFunc("GET /api/admin/users", accounts.require("admin", accounts.users))
+	mux.HandleFunc("PATCH /api/admin/users", accounts.require("admin", accounts.users))
+	mux.HandleFunc("GET /api/admin/users/summary", accounts.require("admin", accounts.registrationSummary))
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		mux.HandleFunc(method+" /api/admin/invites", accounts.require("admin", accounts.invites))
+	}
 	mux.HandleFunc("GET /api/me", accounts.me)
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) { accounts.auth(w, r, false) })
 	mux.HandleFunc("POST /api/register", func(w http.ResponseWriter, r *http.Request) { accounts.auth(w, r, true) })
@@ -717,6 +726,7 @@ func main() {
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	server := &http.Server{Addr: env("RUNEAMP_LISTEN", ":8080"), Handler: guard(mux, "", ""), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	a.startRightsMail()
+	accounts.startRegistrationMail()
 	a.resumeRightsSearch()
 	log.Printf("RuneAmp listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())

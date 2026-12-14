@@ -510,3 +510,10 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service .rights-modal form > .rights-checkbox-label { display:flex; align-items:center; gap:8px; }
 #service .rights-modal form > .rights-checkbox-label input { flex:none; }
 #service #folderRightsPreview { padding:10px; border:1px solid var(--app-line); border-radius:8px; }
+
+#service .account-admin-row { padding:12px 0; border-top:1px solid var(--app-line); overflow-wrap:anywhere; }
+#service .account-admin-row p { margin:5px 0; }
+#service .account-admin-row .tools { justify-content:flex-start; flex-wrap:wrap; }
+#service #inviteCode { width:min(100%,36rem); box-sizing:border-box; }
+#service #inviteCreated { padding:12px; border:1px solid var(--app-line); border-radius:8px; }
+#authDialog [hidden] { display:none !important; }

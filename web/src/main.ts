@@ -435,7 +435,7 @@ handle.onpointermove=e=>{if(!drag||drag.pointer!==e.pointerId)return;win.style.l
 const end=(e:PointerEvent)=>{if(!drag||drag.pointer!==e.pointerId)return;drag=undefined;const b=win.getBoundingClientRect();try{localStorage.setItem('runeamp-window',JSON.stringify({x:b.left,y:b.top}))}catch{}};handle.onpointerup=end;handle.onpointercancel=end;handle.onlostpointercapture=end}
 bindDrag(el('dragHandle'));bindDrag(el('wszDrag'));bindDrag(el('chipDrag'));
 win.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();if(!el('chipPanel').hidden)setChipOpen(false,true);else showPlayer(false)}if(e.key==='Tab'&&mobile.matches&&!document.body.classList.contains('visual-docked-mobile')){const nodes=Array.from(win.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(n=>!n.hasAttribute('disabled')&&n.getClientRects().length>0);if(!nodes.length)return;if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes.at(-1)?.focus()}else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0].focus()}}});
-const auth=el<HTMLDialogElement>('authDialog');function openAuth(){el('authError').textContent='';input('loginPassword').value='';if(!auth.open)auth.showModal()}
+const auth=el<HTMLDialogElement>('authDialog');function openAuth(){el('authError').textContent='';input('loginPassword').value='';input('registrationInvite').value='';if(!auth.open)auth.showModal();void refreshRegistrationInfo()}
 function applyRole(){
  const admin=identityReady&&identity.role==='admin',signed=identityReady&&identity.role!=='guest';
  btn('adminNav').hidden=!admin;btn('manageStations').hidden=btn('createStation').hidden=!admin;btn('playlistSelected').hidden=!signed;select('source').hidden=!admin;if(!admin)select('source').value='all';
@@ -446,13 +446,33 @@ function applyRole(){
 }
 async function setIdentity(id:Identity){
  const changed=identity.name!==id.name||identity.role!==id.role,first=!identityReady,oldRole=identity.role;
- if(changed){rightsGeneration++;folderRightEpoch++;folderRightTarget=undefined;if(el<HTMLDialogElement>('folderRightsDialog').open)el<HTMLDialogElement>('folderRightsDialog').close();rightsJobEpoch++;rightsJobCursor='';rightsJobLastState='';el('rightsJobReviewList').replaceChildren();el('rightsJobStatus').textContent='';claimReviewEpoch++;claimReview=undefined;if(el<HTMLDialogElement>('rightsClaimDialog').open)el<HTMLDialogElement>('rightsClaimDialog').close();el('rightsClaimPossible').replaceChildren();el('rightsClaimExact').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsExternalResults').replaceChildren();el('rightsMailStatus').textContent='';btn('tabClaims').textContent='Обращения';btn('adminNav').title='Управление';delete btn('adminNav').dataset.rightsPending;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
+ if(changed){rightsGeneration++;usersEpoch++;usersCursor='';el('usersList').replaceChildren();el('invitesList').replaceChildren();input('inviteCode').value='';el('inviteCreated').hidden=true;btn('tabUsers').textContent='Пользователи';folderRightEpoch++;folderRightTarget=undefined;if(el<HTMLDialogElement>('folderRightsDialog').open)el<HTMLDialogElement>('folderRightsDialog').close();rightsJobEpoch++;rightsJobCursor='';rightsJobLastState='';el('rightsJobReviewList').replaceChildren();el('rightsJobStatus').textContent='';claimReviewEpoch++;claimReview=undefined;if(el<HTMLDialogElement>('rightsClaimDialog').open)el<HTMLDialogElement>('rightsClaimDialog').close();el('rightsClaimPossible').replaceChildren();el('rightsClaimExact').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsExternalResults').replaceChildren();el('rightsMailStatus').textContent='';btn('tabClaims').textContent='Обращения';btn('adminNav').title='Управление';delete btn('adminNav').dataset.rightsPending;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
  if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationGenerator').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('zxartDialog').open)el<HTMLDialogElement>('zxartDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
- identityReady=true;if(changed&&!first&&sharedToken)void loadSharedQueue();if(identity.role==='admin')void refreshRightsSummary();void restoreSmartStation();
+ identityReady=true;if(changed&&!first&&sharedToken)void loadSharedQueue();if(identity.role==='admin'){void refreshRightsSummary();void refreshUsersSummary()}void restoreSmartStation();
  if(first||changed){void loadPublicStations();applyRole();renderLibrary();renderQueue();if(oldRole==='admin'&&id.role!=='admin'&&location.pathname==='/admin')window.history.replaceState(null,'','/');routePage();await fetchSaved()}
 }
 async function initIdentity(){if(identityCheck||authBusy)return;identityCheck=true;const epoch=authEpoch;try{const id=await api<Identity>('me');if(epoch===authEpoch&&!authBusy)await setIdentity(id)}catch(e){if(!identityReady){identityReady=true;void restoreSmartStation();applyRole();routePage();void fetchSaved()}message(String(e))}finally{identityCheck=false}}
-async function authenticate(register:boolean){if(authBusy||identity.role!=='guest')return;const name=input('loginName').value,password=input('loginPassword').value;authBusy=true;authEpoch++;btn('login').disabled=btn('register').disabled=true;try{const id=await api<Identity>(register?'register':'login','POST',JSON.stringify({name,password}));auth.close();input('loginPassword').value='';await setIdentity(id)}catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('login').disabled=btn('register').disabled=false}}
+type RegistrationMode='disabled'|'open'|'approval'|'invite';
+type RegistrationInfo={mode:RegistrationMode};
+let registrationMode:RegistrationMode='disabled';
+function paintRegistrationInfo(mode:RegistrationMode){
+ registrationMode=mode;btn('register').hidden=mode==='disabled';el('registrationInviteLabel').hidden=mode!=='invite';
+ el('registrationHint').textContent=({disabled:'Регистрация отключена.',open:'Можно создать аккаунт. Пароль от 8 символов.',approval:'Новый аккаунт должен подтвердить администратор.',invite:'Для создания аккаунта необходим одноразовый код приглашения.'})[mode]??'Регистрация недоступна.';
+}
+async function refreshRegistrationInfo(){
+ try{paintRegistrationInfo((await api<RegistrationInfo>('registration')).mode)}catch{paintRegistrationInfo('disabled')}
+}
+async function authenticate(register:boolean){
+ if(authBusy||identity.role!=='guest'||register&&registrationMode==='disabled')return;
+ const name=input('loginName').value,password=input('loginPassword').value;
+ authBusy=true;authEpoch++;btn('login').disabled=btn('register').disabled=true;
+ try{
+  const result=await api<Identity&{status?:string}>(register?'register':'login','POST',JSON.stringify({name,password,...(register?{invite:input('registrationInvite').value,website:input('registrationWebsite').value}:{})}));
+  input('loginPassword').value='';input('registrationInvite').value='';
+  if(result.status==='pending'){el('authError').textContent='Заявка отправлена. После подтверждения войдите с выбранным логином и паролем.';return}
+  auth.close();await setIdentity(result)
+ }catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('login').disabled=btn('register').disabled=false}
+}
 el<HTMLFormElement>('authForm').onsubmit=e=>{e.preventDefault();void authenticate(false)};btn('register').onclick=()=>void authenticate(true);btn('authClose').onclick=()=>auth.close();btn('account').onclick=async()=>{if(authBusy)return;if(identity.role==='guest'){openAuth();return}authBusy=true;authEpoch++;try{await setIdentity(await api<Identity>('logout','POST'))}catch(e){message(String(e))}finally{authBusy=false}};
 function routePage(){
  const wantsAdmin=location.pathname==='/admin';if(location.pathname!=='/playlists'&&!wantsAdmin)el('listEditor').hidden=true;
@@ -647,8 +667,8 @@ btn('userNewList').onclick=()=>openEditor();btn('newList').onclick=()=>openEdito
 btn('editorSave').onclick=async()=>{if(identity.role==='guest')return;const scope=editorOriginal?editorScope:select('editorScope').value==='public'?'public':'personal';if(scope==='public'&&identity.role!=='admin')return;const name=input('editorName').value.trim();if(!name){message('Введите название');return}if(!editorOriginal&&saved.some(p=>p.scope===scope&&p.name===name)&&!confirm('Заменить существующий плейлист?'))return;btn('editorSave').disabled=true;const owner=identity;try{await api(scope==='public'?'playlists':'personal-playlists','PUT',JSON.stringify({name,ids:editorIDs}));if(owner!==identity)return;await fetchSaved();el('listEditor').hidden=true;message('Плейлист сохранён')}catch(e){message(String(e))}finally{btn('editorSave').disabled=false}};
 type FolderEntry={name:string,path:string,directory:boolean,format?:string,size?:number,indexed:boolean,music:boolean};
 let adminFolderTracks:Track[]=[],writable=false,browseGeneration=0,adminDir='.',adminTab='library',adminAnchor='',adminEntries:FolderEntry[]=[],adminSelected=new Map<string,{source:string,entry:FolderEntry}>(),moveClipboard:{source:string,entry:FolderEntry}[]=[],fileBusy=false;
-function showAdminTab(){const v=new URLSearchParams(location.search).get('tab');if(v&&['library','playlists','stations','skins','themes','rights','claims'].includes(v))adminTab=v;for(const [name,id,tab] of [['library','adminLibrary','tabLibrary'],['playlists','adminPlaylistTab','tabLists'],['stations','adminStations','tabStations'],['skins','adminSkins','tabSkins'],['themes','adminThemes','tabThemes'],['rights','adminRights','tabRights'],['claims','adminClaims','tabClaims']]){el(id).hidden=adminTab!==name;btn(tab).setAttribute('aria-selected',String(adminTab===name))}if(adminTab==='library')void browseFolder();if(adminTab==='stations')void loadAdminStations();if(adminTab==='skins')void loadAdminSkins();if(adminTab==='themes')void loadAdminThemes();if(adminTab==='rights')void loadRightsPage();if(adminTab==='claims')void loadRightsClaims()}
-for(const [id,name] of [['tabLibrary','library'],['tabLists','playlists'],['tabStations','stations'],['tabSkins','skins'],['tabThemes','themes'],['tabRights','rights'],['tabClaims','claims']])btn(id).onclick=()=>{adminTab=name;navigate('/admin?tab='+name)};
+function showAdminTab(){const v=new URLSearchParams(location.search).get('tab');if(v&&['library','playlists','stations','skins','themes','rights','claims','users'].includes(v))adminTab=v;for(const [name,id,tab] of [['library','adminLibrary','tabLibrary'],['playlists','adminPlaylistTab','tabLists'],['stations','adminStations','tabStations'],['skins','adminSkins','tabSkins'],['themes','adminThemes','tabThemes'],['rights','adminRights','tabRights'],['claims','adminClaims','tabClaims'],['users','adminUsers','tabUsers']]){el(id).hidden=adminTab!==name;btn(tab).setAttribute('aria-selected',String(adminTab===name))}if(adminTab!=='users'){input('inviteCode').value='';el('inviteCreated').hidden=true}if(adminTab==='library')void browseFolder();if(adminTab==='stations')void loadAdminStations();if(adminTab==='skins')void loadAdminSkins();if(adminTab==='themes')void loadAdminThemes();if(adminTab==='rights')void loadRightsPage();if(adminTab==='claims')void loadRightsClaims();if(adminTab==='users')void loadUsersPage()}
+for(const [id,name] of [['tabLibrary','library'],['tabLists','playlists'],['tabStations','stations'],['tabSkins','skins'],['tabThemes','themes'],['tabRights','rights'],['tabClaims','claims'],['tabUsers','users']])btn(id).onclick=()=>{adminTab=name;navigate('/admin?tab='+name)};
 type AdminTheme={id:string,name:string};
 let themeBusy=false;
 async function loadAdminThemes(){
@@ -1825,3 +1845,66 @@ btn('rightsExternal').onclick=async()=>{
   for(const t of selected){const heading=document.createElement('strong');heading.textContent=t.name;box.append(heading);for(const h of data[t.id]??[]){const p=document.createElement('p');p.textContent=h.provider+' · '+(rightsArchiveStatus[h.status]??h.status)+(h.text?' · '+h.text:'');box.append(p);if(h.source&&(h.source.startsWith('https://zxart.ee/')||h.source.startsWith('https://modarchive.org/'))){const a=document.createElement('a');a.textContent='Первоисточник';a.href=h.source;a.target='_blank';a.rel='noopener noreferrer';box.append(a)}if(h.license&&h.status==='candidate'&&selected.length===1){const use=action('Использовать после проверки',()=>{select('rightsLicense').value=h.license!;el<HTMLTextAreaElement>('rightsEvidence').value=(h.source??h.provider)+' — '+(h.text??'')});use.type='button';box.append(use)}}}
  }catch(e){box.textContent=String(e)}finally{btn('rightsExternal').disabled=rightsEditing.length>10}
 };
+
+
+// Account administration. Invitation plaintext is held only until the
+// admin leaves this section or creates another invitation.
+type ListenerView={name:string,status:string,created:number,updated:number};
+type InviteView={id:number,label:string,created:number,expires:number,usedBy:string,revoked:boolean};
+let usersEpoch=0,usersCursor='';
+const userStates:Record<string,string>={pending:'Ожидает подтверждения',active:'Активен',blocked:'Заблокирован',rejected:'Отклонён'};
+async function refreshUsersSummary(){
+ if(identity.role!=='admin')return;
+ const owner=identity;try{const v=await api<{pending:number,queued:number,failed:number,smtpEnabled:boolean}>('admin/users/summary');if(owner===identity){btn('tabUsers').textContent='Пользователи'+(v.pending?' ('+v.pending+')':'');el('registrationMailStatus').textContent='Ожидают: '+v.pending+' · '+(v.smtpEnabled?'SMTP: в очереди '+v.queued+', ошибки '+v.failed:'SMTP-уведомления выключены')}}catch{}
+}
+setInterval(()=>{if(!document.hidden)void refreshUsersSummary()},30000);
+async function loadUsersPage(){
+ const owner=identity;if(owner.role!=='admin')return;
+ try{const p=await api<RegistrationInfo>('admin/registration');if(owner!==identity)return;select('registrationMode').value=p.mode;await Promise.all([loadUsers(''),loadInvites(),refreshUsersSummary()])}catch(e){if(owner===identity)el('registrationSettingsStatus').textContent=String(e)}
+}
+el<HTMLFormElement>('registrationSettingsForm').onsubmit=async e=>{
+ e.preventDefault();const owner=identity;if(owner.role!=='admin')return;el('registrationSettingsStatus').textContent='Сохранение…';
+ try{const p=await api<RegistrationInfo>('admin/registration','PUT',JSON.stringify({mode:select('registrationMode').value}));if(owner!==identity)return;select('registrationMode').value=p.mode;el('registrationSettingsStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity)el('registrationSettingsStatus').textContent=String(e)}
+};
+function userDate(t:number){return t?new Date(t*1000).toLocaleString('ru-RU'):'До обновления'}
+async function loadUsers(after:string){
+ const owner=identity,epoch=++usersEpoch,box=el('usersList');if(owner.role!=='admin')return;
+ btn('usersNext').disabled=true;box.textContent='Загрузка…';
+ try{
+  const v=await api<{items:ListenerView[],next:string}>('admin/users?status='+encodeURIComponent(select('usersFilter').value)+'&after='+encodeURIComponent(after));
+  if(owner!==identity||epoch!==usersEpoch)return;
+  box.replaceChildren();usersCursor=v.next;btn('usersNext').disabled=!usersCursor;
+  if(!v.items.length)box.textContent='Нет аккаунтов с таким статусом';
+  for(const u of v.items){
+   const row=document.createElement('article');row.className='account-admin-row';
+   const title=document.createElement('strong');title.textContent=u.name;row.append(title);
+   const detail=document.createElement('p');detail.textContent=(userStates[u.status]??u.status)+' · '+userDate(u.created);row.append(detail);
+   const actions:Record<string,[string,string][]>= {pending:[['Подтвердить','approve'],['Отклонить','reject']],active:[['Заблокировать','block']],blocked:[['Разблокировать','unblock']],rejected:[['Вернуть на рассмотрение','reconsider']]};
+   const tools=document.createElement('div');tools.className='tools';
+   for(const [label,verb] of actions[u.status]??[]){const b=action(label,async()=>{if(owner!==identity||!confirm(label+' аккаунт '+u.name+'?'))return;b.disabled=true;try{await api('admin/users','PATCH',JSON.stringify({name:u.name,action:verb}));if(owner===identity){el('usersStatus').textContent='Аккаунт обновлён';await Promise.all([loadUsers(''),refreshUsersSummary()])}}catch(e){if(owner===identity)el('usersStatus').textContent=String(e)}finally{b.disabled=false}});tools.append(b)}
+   row.append(tools);box.append(row)
+  }
+ }catch(e){if(owner===identity&&epoch===usersEpoch)box.textContent=String(e)}
+}
+select('usersFilter').onchange=()=>void loadUsers('');
+btn('usersRefresh').onclick=()=>void loadUsers('');
+btn('usersNext').onclick=()=>{if(usersCursor)void loadUsers(usersCursor)};
+async function loadInvites(){
+ const owner=identity,box=el('invitesList');if(owner.role!=='admin')return;
+ try{
+  const items=await api<InviteView[]>('admin/invites');if(owner!==identity)return;box.replaceChildren();
+  if(!items.length)box.textContent='Нет приглашений';
+  for(const v of items){
+   const row=document.createElement('article');row.className='account-admin-row';
+   const title=document.createElement('strong');title.textContent=v.label||'Приглашение №'+v.id;row.append(title);
+   const detail=document.createElement('p');const status=v.usedBy?'Использовано: '+v.usedBy:v.revoked?'Отозвано':v.expires*1000<=Date.now()?'Истекло':'Действует';detail.textContent=status+' · до '+userDate(v.expires);row.append(detail);
+   if(!v.revoked&&!v.usedBy&&v.expires*1000>Date.now())row.append(action('Отозвать',async()=>{if(!confirm('Отозвать приглашение?'))return;try{await api('admin/invites','DELETE',JSON.stringify({id:v.id}));if(owner===identity)await loadInvites()}catch(e){if(owner===identity)el('invitesStatus').textContent=String(e)}}));
+   box.append(row)
+  }
+ }catch(e){if(owner===identity)box.textContent=String(e)}
+}
+el<HTMLFormElement>('inviteForm').onsubmit=async e=>{
+ e.preventDefault();const owner=identity;if(owner.role!=='admin')return;input('inviteCode').value='';el('inviteCreated').hidden=true;
+ try{const v=await api<{code:string}>('admin/invites','POST',JSON.stringify({label:input('inviteLabel').value,hours:Number(select('inviteHours').value)}));if(owner!==identity||adminTab!=='users'||location.pathname!=='/admin')return;input('inviteCode').value=v.code;el('inviteCreated').hidden=false;input('inviteLabel').value='';await loadInvites()}catch(e){if(owner===identity)el('invitesStatus').textContent=String(e)}
+};
+btn('inviteCopy').onclick=()=>void copyShareURL(input('inviteCode').value,input('inviteCode'));
