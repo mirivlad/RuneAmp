@@ -118,11 +118,31 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const listener=await browser.newPage();
  assert((await listener.request.post(url+'/api/register',{headers,data:{name:'listener',password:randomUUID()}})).ok());
  assert((await admin.request.patch(url+'/api/admin/rights',{headers,data:{ids:[beta],license:'CC0-1.0',evidence:'Verified test fixture',credit:'',visibility:'inherit'}})).ok());
+ // A disabled, initially unchecked checkbox is already the requested state
+ // for Playwright.uncheck(). Wait for the loaded matrix, not merely visibility.
+ const guestCC0=admin.locator('[id="rightsMatrix-guest-CC0-1.0"]');
+ const listenerCC0=admin.locator('[id="rightsMatrix-listener-CC0-1.0"]');
+ await admin.route('**/api/admin/rights/policy',async route=>{
+  if(route.request().method()==='GET')await delay(400);
+  await route.continue();
+ });
  await admin.locator('#rightsTab-settings').click();
- await admin.locator('[id="rightsMatrix-guest-CC0-1.0"]').uncheck();
- await admin.locator('[id="rightsMatrix-listener-CC0-1.0"]').check();
+ await admin.waitForFunction(()=>!document.getElementById('saveRightsPolicy').disabled);
+ assert(await guestCC0.isChecked(),'loaded guest policy must initially permit CC0');
+ assert(await listenerCC0.isChecked(),'loaded listener policy must initially permit CC0');
+ await guestCC0.uncheck();
+ await listenerCC0.check();
+ assert.equal(await guestCC0.isChecked(),false);
+ assert.equal(await listenerCC0.isChecked(),true);
+ const savedPolicyResponse=admin.waitForResponse(r=>r.url().endsWith('/api/admin/rights/policy')&&r.request().method()==='PUT');
  await admin.locator('#saveRightsPolicy').click();
+ const savedPolicy=await savedPolicyResponse;
+ assert(savedPolicy.ok(),await savedPolicy.text());
+ const matrix=await savedPolicy.json();
+ assert(!matrix.guest.licenses.includes('CC0-1.0'),JSON.stringify(matrix));
+ assert(matrix.listener.licenses.includes('CC0-1.0'),JSON.stringify(matrix));
  await admin.locator('#rightsStatus').getByText('Политика сохранена').waitFor();
+ await admin.unroute('**/api/admin/rights/policy');
  assert.equal((await guest.request.get(url+'/api/media/'+beta)).status(),404);
  assert.equal((await listener.request.get(url+'/api/media/'+beta)).status(),200);
  assert.equal((await listener.request.get(url+'/api/media/'+id)).status(),404);
