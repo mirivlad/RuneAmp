@@ -5,12 +5,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -119,6 +121,7 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 	if !validRightsCatalogKind(id, kind) {
 		return 0, errors.New("неизвестный каталог или формат")
 	}
+	catalogProgress(ctx, func(j *rightsCatalogJob) { j.Phase = "parsing"; j.Processed = 0 })
 	if kind == "demozoo-sql-gz" || kind == "scene-list" {
 		var e error
 		if kind == "demozoo-sql-gz" {
@@ -150,20 +153,54 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 		return 0, e
 	}
 	defer closeFn()
-	tx, e := a.db.BeginTx(ctx, nil)
-	if e != nil {
+	// Write a new generation in short transactions. Readers still see the
+	// previous complete generation until the final pointer transaction commits.
+	var active string
+	if e = a.db.QueryRowContext(ctx, "SELECT coalesce((SELECT storage FROM rights_catalog_active WHERE provider=?),?)", id, id).Scan(&active); e != nil {
 		return 0, e
 	}
-	defer tx.Rollback()
-	if _, e = tx.ExecContext(ctx, "DELETE FROM rights_catalog WHERE provider=?", id); e != nil {
+	catalogProgress(ctx, func(j *rightsCatalogJob) { j.Phase = "preparing"; j.Processed = 0 })
+	if e = a.cleanupCatalogVersions(ctx, id, active); e != nil {
 		return 0, e
 	}
-	stmt, e := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO rights_catalog(provider,record_key,sha,md5,filename,title,author,format,archive_path,source,license,evidence,display_author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-	if e != nil {
+	var nonce [16]byte
+	if _, e = rand.Read(nonce[:]); e != nil {
 		return 0, e
 	}
-	defer stmt.Close()
+	storage := id + "#" + hex.EncodeToString(nonce[:])
+	if _, e = a.db.ExecContext(ctx, "INSERT INTO rights_catalog_versions(provider,storage) VALUES(?,?)", id, storage); e != nil {
+		return 0, e
+	}
+	published := false
+	defer func() {
+		if !published {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if sink, ok := ctx.Value(catalogProgressKey{}).(catalogProgressSink); ok {
+				cleanupCtx = context.WithValue(cleanupCtx, catalogProgressKey{}, sink)
+				catalogProgress(cleanupCtx, func(j *rightsCatalogJob) { j.Phase = "discarding"; j.Processed = 0 })
+			}
+			defer cancel()
+			if err := a.deleteCatalogVersion(cleanupCtx, storage); err != nil {
+				log.Printf("catalog %s: deferred cleanup: %v", id, err)
+			}
+		}
+	}()
 	count, records := 0, 0
+	batch := make([]rightsCatalogRecord, 0, catalogBatchSize)
+	catalogProgress(ctx, func(j *rightsCatalogJob) { j.Phase = "indexing"; j.Count = 0; j.Processed = 0 })
+	flushBatch := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		n, e := a.commitCatalogBatch(ctx, storage, batch)
+		if e != nil {
+			return e
+		}
+		count += n
+		batch = batch[:0]
+		catalogProgress(ctx, func(j *rightsCatalogJob) { j.Count = count })
+		return nil
+	}
 	insert := func(v rightsCatalogRecord) error {
 		records++
 		if records > rightsCatalogMaxRows {
@@ -172,19 +209,11 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 		if !catalogRecordValid(v) {
 			return errors.New("некорректные поля каталога")
 		}
-		// Catalog rows are informational only, including all imported license fields.
-		raw, _ := json.Marshal(v)
-		archivePath := ""
-		if v.Path != "" {
-			archivePath = strings.ToLower("/" + strings.TrimLeft(v.Path, "/"))
+		batch = append(batch, v)
+		if len(batch) >= catalogBatchSize {
+			return flushBatch()
 		}
-		r, e := stmt.ExecContext(ctx, id, rightsDigest(string(raw)), strings.ToLower(v.SHA), strings.ToLower(v.MD5), rightsKey(v.Filename), rightsKey(v.Title), rightsKey(v.Author), strings.ToLower(v.Format), archivePath, v.URL, v.License, v.Evidence, v.Author)
-		if e != nil {
-			return e
-		}
-		n, e := r.RowsAffected()
-		count += int(n)
-		return e
+		return nil
 	}
 	limited := &io.LimitedReader{R: reader, N: rightsCatalogMaxPlain + 1}
 	scanner := bufio.NewScanner(limited)
@@ -262,8 +291,19 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 			return 0, e
 		}
 	}
+	if e = flushBatch(); e != nil {
+		return 0, e
+	}
 	if count == 0 {
 		return 0, errors.New("каталог пуст")
+	}
+	tx, e := a.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, "INSERT INTO rights_catalog_active(provider,storage) VALUES(?,?) ON CONFLICT(provider) DO UPDATE SET storage=excluded.storage", id, storage); e != nil {
+		return 0, e
 	}
 	if _, e = tx.ExecContext(ctx, "INSERT INTO rights_catalog_state(provider,updated,count) VALUES(?,?,?) ON CONFLICT(provider) DO UPDATE SET updated=excluded.updated,count=excluded.count", id, time.Now().Unix(), count); e != nil {
 		return 0, e
@@ -274,14 +314,113 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 	if e = tx.Commit(); e != nil {
 		return 0, e
 	}
+	published = true
+	catalogProgress(ctx, func(j *rightsCatalogJob) { j.Phase = "cleanup"; j.Count = count; j.Processed = 0 })
+	// The pointer is committed. Cleanup failure must not invalidate the new
+	// generation; its registry entry permits retry on the next import.
+	if e = a.cleanupCatalogVersions(ctx, id, storage); e != nil {
+		log.Printf("catalog %s: deferred cleanup: %v", id, e)
+	}
 	return count, nil
 }
 
+const catalogBatchSize = 1000
+
+func (a *App) commitCatalogBatch(ctx context.Context, storage string, batch []rightsCatalogRecord) (int, error) {
+	tx, e := a.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	stmt, e := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO rights_catalog(provider,record_key,sha,md5,filename,title,author,format,archive_path,source,license,evidence,display_author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if e != nil {
+		return 0, e
+	}
+	defer stmt.Close()
+	count := 0
+	for _, v := range batch {
+		raw, _ := json.Marshal(v)
+		archivePath := ""
+		if v.Path != "" {
+			archivePath = strings.ToLower("/" + strings.TrimLeft(v.Path, "/"))
+		}
+		r, e := stmt.ExecContext(ctx, storage, rightsDigest(string(raw)), strings.ToLower(v.SHA), strings.ToLower(v.MD5), rightsKey(v.Filename), rightsKey(v.Title), rightsKey(v.Author), strings.ToLower(v.Format), archivePath, v.URL, v.License, v.Evidence, v.Author)
+		if e != nil {
+			return 0, e
+		}
+		n, e := r.RowsAffected()
+		if e != nil {
+			return 0, e
+		}
+		count += int(n)
+	}
+	if e = tx.Commit(); e != nil {
+		return 0, e
+	}
+	return count, nil
+}
+func (a *App) deleteCatalogVersion(ctx context.Context, storage string) error {
+	for {
+		r, e := a.db.ExecContext(ctx, "DELETE FROM rights_catalog WHERE rowid IN (SELECT rowid FROM rights_catalog WHERE provider=? LIMIT ?)", storage, catalogBatchSize)
+		if e != nil {
+			return e
+		}
+		n, e := r.RowsAffected()
+		if e != nil {
+			return e
+		}
+		if n == 0 {
+			break
+		}
+		catalogProgress(ctx, func(j *rightsCatalogJob) { j.Processed += int(n) })
+	}
+	_, e := a.db.ExecContext(ctx, "DELETE FROM rights_catalog_versions WHERE storage=?", storage)
+	return e
+}
+func (a *App) cleanupCatalogVersions(ctx context.Context, id, active string) error {
+	// Legacy snapshots used the source ID itself. New snapshots are registered
+	// before inserting rows, so an interrupted import is reclaimable on retry.
+	rows, e := a.db.QueryContext(ctx, "SELECT storage FROM rights_catalog_versions WHERE provider=? AND storage<>?", id, active)
+	if e != nil {
+		return e
+	}
+	keys := []string{}
+	for rows.Next() {
+		var key string
+		if e = rows.Scan(&key); e != nil {
+			rows.Close()
+			return e
+		}
+		keys = append(keys, key)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	if active != id {
+		keys = append(keys, id)
+	}
+	for _, key := range keys {
+		if e = a.deleteCatalogVersion(ctx, key); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 type rightsCatalogJob struct {
-	State    string `json:"state"`
-	Provider string `json:"provider,omitempty"`
-	Count    int    `json:"count"`
-	Error    string `json:"error,omitempty"`
+	Phase          string `json:"phase,omitempty"`
+	Started        int64  `json:"started,omitempty"`
+	Updated        int64  `json:"updated,omitempty"`
+	Bytes          int64  `json:"bytes,omitempty"`
+	TotalBytes     int64  `json:"totalBytes,omitempty"`
+	BytesPerSecond int64  `json:"bytesPerSecond,omitempty"`
+	Processed      int    `json:"processed,omitempty"`
+	State          string `json:"state"`
+	Provider       string `json:"provider,omitempty"`
+	Count          int    `json:"count"`
+	Error          string `json:"error,omitempty"`
 }
 
 func (a *App) catalogJobState() rightsCatalogJob {
@@ -295,6 +434,18 @@ func (a *App) catalogJobState() rightsCatalogJob {
 }
 func (a *App) setCatalogJob(v rightsCatalogJob) {
 	a.rightsCatalogMu.Lock()
+	now := time.Now().Unix()
+	old := a.rightsCatalogJob
+	if old.Provider == v.Provider && (old.State == "downloading" || old.State == "indexing") && v.State != "downloading" {
+		v.Started = old.Started
+		v.Bytes = old.Bytes
+		v.TotalBytes = old.TotalBytes
+		v.BytesPerSecond = old.BytesPerSecond
+	}
+	if v.Started == 0 {
+		v.Started = now
+	}
+	v.Updated = now
 	a.rightsCatalogJob = v
 	a.rightsCatalogMu.Unlock()
 }
@@ -422,12 +573,14 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 		job.State = "downloading"
 	}
 	a.setCatalogJob(job)
+	job = a.catalogJobState()
 	handed = true
 	go func() {
 		defer a.rightsSearchMu.Unlock()
 		defer a.rightsLookupMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
+		ctx = a.withCatalogProgress(ctx)
 		if download {
 			_, _ = a.refreshOfficialCatalog(ctx, id, kind)
 			return
@@ -437,6 +590,7 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 			defer closeCatalogTemp(dump)
 			_, e = dump.Seek(0, io.SeekStart)
 			if e == nil {
+				catalogProgress(ctx, func(j *rightsCatalogJob) { j.Phase = "parsing" })
 				b, e = demozooCatalogJSONL(ctx, dump)
 			}
 			if e != nil {
@@ -471,6 +625,7 @@ func (a *App) refreshOfficialCatalog(ctx context.Context, id, kind string) (coun
 		return 0, errors.New("У источника нет официальной выгрузки")
 	}
 	a.setCatalogJob(rightsCatalogJob{State: "downloading", Provider: id})
+	ctx = a.withCatalogProgress(ctx)
 	defer func() {
 		job := rightsCatalogJob{State: "done", Provider: id, Count: count}
 		message := ""
@@ -495,7 +650,7 @@ func (a *App) refreshOfficialCatalog(ctx context.Context, id, kind string) (coun
 		if _, e = dump.Seek(0, io.SeekStart); e != nil {
 			return 0, catalogWriteError(e)
 		}
-		a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id})
+		a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id, Phase: "parsing"})
 		b, err = demozooCatalogJSONL(ctx, dump)
 		kind = "jsonl"
 	case "modland":
@@ -594,7 +749,7 @@ func (a *App) downloadDemozooDump(ctx context.Context, c *http.Client) (*os.File
 	if e != nil {
 		return nil, e
 	}
-	n, e := io.Copy(f, io.LimitReader(resp.Body, demozooDumpMax+1))
+	n, e := io.Copy(f, io.LimitReader(catalogDownloadBody(ctx, resp.Body, resp.ContentLength), demozooDumpMax+1))
 	if e == nil {
 		switch {
 		case n > demozooDumpMax:

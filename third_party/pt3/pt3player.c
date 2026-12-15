@@ -590,9 +590,11 @@ void func_play_tick(int ch) {
 //				printf("/\n");
                 pt3->CurrentPosition++;
                 if (pt3->CurrentPosition == ram->PT3_NumberOfPositions){
-                    ++rr_pt3_looped;
-                    if(rr_pt3_looped>=2 || ram->PT3_LoopPosition>=ram->PT3_NumberOfPositions){rr_pt3_looped=2;return;}
-                    pt3->CurrentPosition=ram->PT3_LoopPosition;
+                    // The playlist owns repetition. A PT3 loop point is
+                    // metadata for continuous tracker playback, not a second
+                    // automatic pass through the song.
+                    rr_pt3_looped=1;
+                    return;
                 }
                 i = ram->PT3_PositionList[pt3->CurrentPosition];
                 b = PlConsts[ch].TS;

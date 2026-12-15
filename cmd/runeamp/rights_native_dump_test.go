@@ -60,7 +60,7 @@ func TestNativeDemozooDump(t *testing.T) {
 		t.Fatal(n, e)
 	}
 	var evidence string
-	if e = a.db.QueryRow("SELECT evidence FROM rights_catalog WHERE provider='demozoo'").Scan(&evidence); e != nil {
+	if e = a.db.QueryRow("SELECT evidence FROM rights_catalog WHERE provider=(SELECT storage FROM rights_catalog_active WHERE provider='demozoo')").Scan(&evidence); e != nil {
 		t.Fatal(e)
 	}
 	for _, v := range []string{"https://files.scene.org/view/music/test/example.mod", "https://csdb.dk/sid/?id=123", "https://amp.dascene.net/module/456", "https://example.test/music"} {

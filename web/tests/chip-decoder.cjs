@@ -32,4 +32,22 @@ function rms(p,c){let e=0;for(let i=c;i<p.length;i+=2)e+=p[i]*p[i];return Math.s
   const expected=[9,9,1,1/9,1,1/9,1][layout];assert(Math.abs(l/r-expected)<.01,'pan '+layout+' '+l/r);
  }
  console.log('PASS all seven stereo layouts');
+ // PT3 author loops must not replay the piece inside a playlist item.
+ // Use a generated one-pattern module; exact note/tick count is independent
+ // of the player loop pointer. The previous binary rendered it twice.
+ for(const loop of [0,1,255]){
+  const b=tonePT3();b[100]=1;b[102]=loop;
+  // Three note rows at one tick each, then pattern terminator.
+  for(let c=0;c<3;c++){const p=240+c*100;b.set([0xb1,1,0xd1,0xcf,0x50+24+c*7,0xd0,0xd0,0],p)}
+  const w=await engine('pt3',b,3);
+  const n=w.rr_render(16384);
+  assert.equal(w.rr_ended(),1);
+  assert.equal(n,3*882,'one finite pass, even with author loop '+loop);
+  assert.equal(w.rr_render(4096),0,'no samples after end');
+  assert.equal(w.rr_init(b.length,44100,3),1,'same engine can restart explicitly');
+  assert.equal(w.rr_ended(),0);
+  assert.equal(w.rr_render(16384),n,'explicit repeat remains possible');
+ }
+ console.log('PASS PT3 first loop boundary and explicit restart');
+
 })().catch(e=>{console.error(e);process.exitCode=1});

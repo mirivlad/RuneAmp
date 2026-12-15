@@ -55,6 +55,10 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/admin-layout.cjs
       - name: Administrative navigation, layout and retro decoding (Firefox)
         run: RIGHTS_TEST_BROWSER=firefox PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/admin-layout.cjs
+      - name: PT3 natural ending and playlist repeat (Chromium)
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/pt3-end.cjs
+      - name: PT3 and TurboSound worker completion (Firefox)
+        run: BROWSER=firefox PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/pt3-end.cjs
       - name: Music sharing and playlist interaction regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/share-playback.cjs
       - name: Playlist card and row layout regression

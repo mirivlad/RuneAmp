@@ -62,6 +62,8 @@ type App struct {
 	rightsCatalogJob   rightsCatalogJob
 	rightsSearchMu     sync.Mutex
 	rightsSearchCancel context.CancelFunc
+	rightsSearchRateMu sync.Mutex
+	rightsSearchRate   rightsStageRate
 	rightsCopyMu       sync.Mutex
 	accounts           *Accounts
 	rightsEnabled      bool

@@ -98,13 +98,31 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.locator('#rightsCatalogProvider').selectOption('amp');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'amp-html');
  await p.locator('#rightsCatalogProvider').selectOption('sndh');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'sndh-zip');
  for(const name of ['Scene.org (API)','CSDb (XML)','AMP (карточки)']){const c=p.getByRole('checkbox',{name:'Источник '+name,exact:true});assert(await c.isEnabled());assert(!(await c.isChecked()))}
+ // Progress is server-owned and remains visible after a fresh page load.
+ const runningCatalog={state:'downloading',provider:'modland',count:0,bytes:5*1048576,totalBytes:20*1048576,bytesPerSecond:1048576,started:Math.floor(Date.now()/1000)-5,updated:Math.floor(Date.now()/1000)};
+ await p.route('**/api/admin/rights/catalog',async route=>{
+  if(route.request().method()==='GET')await route.fulfill({json:runningCatalog});else await route.continue()
+ });
+ await p.reload();
+ await p.locator('#rightsProvidersList').getByText('ModLand',{exact:true}).waitFor();
+ await p.locator('#rightsCatalogProgress').waitFor({state:'visible'});
+ await p.locator('#rightsCatalogStatus').getByText(/25%/).waitFor();
+ assert.equal(await p.locator('#rightsCatalogProgress').evaluate(e=>e.value/e.max),0.25);
+ runningCatalog.state='indexing';runningCatalog.phase='indexing';runningCatalog.count=12000;
+ await p.locator('#rightsCatalogStatus').getByText(/12.000 записей/).waitFor();
+ assert.equal(await p.locator('#rightsCatalogProgress').getAttribute('value'),null);
+ await p.locator('#rightsTab-settings').click();
+ await p.waitForFunction(()=>!document.getElementById('saveRightsPolicy').disabled);
+ await p.locator('#rightsTab-sources').click();
+ await p.unroute('**/api/admin/rights/catalog');
+ await p.locator('#rightsCatalogProgress').waitFor({state:'hidden'});
  // Actual UI and persisted catalog integration in a real background job.
  await p.locator('#rightsTab-automatic').click();
- await p.locator('#rightsJobRecheck').check();await p.locator('#rightsJobScope').selectOption('retro');
+ await p.locator('#rightsJobRecheck').check();await p.locator('#rightsJobScope').selectOption('retro');await p.locator('#rightsJobLocalOnly').check();
  await p.locator('#rightsJobStart').click();
  await p.locator('#rightsJobStatus').getByText(/Завершён/).waitFor({timeout:30000});
  const state=await p.request.get(url+'/api/admin/rights/search').then(r=>r.json());
- assert.equal(state.total,6);assert(state.review>=1);assert.equal(state.applied,0);
+ assert.equal(state.total,6);assert.equal(state.localOnly,true);assert.equal(state.onlinePending,0);assert(state.review>=1);assert.equal(state.applied,0);
  const review=await p.request.get(url+'/api/admin/rights/search/review?state=review').then(r=>r.json());
  assert(review.items.some(x=>x.name==='tone.mod'&&x.external.some(h=>h.provider==='ModLand'&&h.status==='identity')&&x.external.some(h=>h.provider==='Scene.org'&&h.license==='CC-BY-4.0')));
  await p.setViewportSize({width:390,height:800});

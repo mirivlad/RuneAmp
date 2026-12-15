@@ -217,7 +217,7 @@ func TestRightsModlandRealSnapshot(t *testing.T) {
 	}
 	t.Logf("imported %d actual rows in %s", n, time.Since(start))
 	// Exercise real checksum lookups; use actual index values, not assumed contents.
-	rows, e := a.db.Query("SELECT md5 FROM rights_catalog WHERE provider='modland' LIMIT 1000")
+	rows, e := a.db.Query("SELECT md5 FROM rights_catalog WHERE provider=(SELECT storage FROM rights_catalog_active WHERE provider='modland') LIMIT 1000")
 	if e != nil {
 		t.Fatal(e)
 	}

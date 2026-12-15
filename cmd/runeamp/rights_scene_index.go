@@ -91,6 +91,9 @@ func sceneCatalogJSONL(ctx context.Context, r io.Reader) ([]byte, error) {
 			return nil, e
 		}
 		count++
+		if count%512 == 0 {
+			catalogParsed(ctx, count)
+		}
 		if count > rightsCatalogMaxRows || out.Len() > rightsCatalogMaxPlain {
 			return nil, errors.New("Scene.org: слишком большой индекс")
 		}

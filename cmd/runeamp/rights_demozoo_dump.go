@@ -154,6 +154,9 @@ func demozooCatalogJSONL(ctx context.Context, r io.Reader) ([]byte, error) {
 	line := 0
 	for scan.Scan() {
 		line++
+		if line%4096 == 0 {
+			catalogParsed(ctx, line)
+		}
 		if line%4096 == 0 && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
