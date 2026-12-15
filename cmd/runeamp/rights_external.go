@@ -26,13 +26,14 @@ import (
 // External evidence is always a suggestion, never a grant. Only explicit
 // per-work license fields/sections are read, never footer or site terms.
 type archiveHint struct {
-	Provider string `json:"provider"`
-	Source   string `json:"source,omitempty"`
-	License  string `json:"license,omitempty"`
-	Text     string `json:"text,omitempty"`
-	Status   string `json:"status"`
-	Exact    bool   `json:"exact,omitempty"`
-	Author   string `json:"author,omitempty"`
+	TrustedManifest int64  `json:"trustedManifest,omitempty"`
+	Provider        string `json:"provider"`
+	Source          string `json:"source,omitempty"`
+	License         string `json:"license,omitempty"`
+	Text            string `json:"text,omitempty"`
+	Status          string `json:"status"`
+	Exact           bool   `json:"exact,omitempty"`
+	Author          string `json:"author,omitempty"`
 }
 
 var licenseSection = regexp.MustCompile("(?is)<h[23]\\b[^>]*>[^<]*(?:<img\\b[^>]*>\\s*)?(?:&nbsp;|\\s)*(?:License|Licence|Лицензия)\\s*</h[23]>\\s*<ul\\b[^>]*>(.*?)</ul>")

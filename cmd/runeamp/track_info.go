@@ -96,6 +96,9 @@ func publicTrackProvider(raw string) string {
 	return ""
 }
 func trackSourceMethod(h archiveHint) string {
+	if h.TrustedManifest > 0 {
+		return "SHA-256 · подтверждённый администратором набор"
+	}
 	if h.Exact {
 		return "SHA-256 · подтверждён оригинал"
 	}
@@ -191,6 +194,23 @@ func (a *App) trackInfo(w http.ResponseWriter, r *http.Request) {
 				v.State = res.State
 			}
 			for _, h := range res.External {
+				if h.TrustedManifest > 0 {
+					var active int
+					if e = a.db.QueryRowContext(r.Context(), "SELECT count(*) FROM rights_trusted_manifests WHERE id=? AND revoked=0", h.TrustedManifest).Scan(&active); e != nil {
+						fail(w, 500, "Ошибка реестра доверия")
+						return
+					}
+					if active == 0 {
+						h.Status = "review"
+						h.Exact = false
+						h.License = ""
+						h.Text = "Доверенное разрешение отозвано"
+						if v.State != "licensed" {
+							v.State = "review"
+						}
+					}
+				}
+
 				switch h.Status {
 				case "identity", "candidate", "review", "archive-only", "no-license", "search-hit":
 				default:

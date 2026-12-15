@@ -134,6 +134,18 @@ func (a *App) prepareLocalRightsWork(ctx context.Context, id string, plan *right
 			w.Result.External = h
 		}
 	}
+	// Trusted manifests also cover ordinary audio; an explicit sidecar
+	// must not conceal a conflicting administrator-approved manifest.
+	if formatInfo(t.Format).Family == "audio" || len(w.Result.External) == 0 {
+		for _, provider := range plan.local {
+			if provider.ID == "trusted-manifest" {
+				hints := provider.Lookup(ctx, rightsLookup{Track: t, SHA: w.Result.Hash, MD5: w.MD5})
+				w.Result.External = append(w.Result.External, hints...)
+				plan.recordLocalStats(provider.ID, hints)
+				break
+			}
+		}
+	}
 	w.Track = t
 	classifyRightsResult(&w.Result)
 	return w

@@ -63,7 +63,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.waitForFunction(()=>Array.from(document.querySelectorAll('#rightsProvidersList input')).some(e=>e.getAttribute('aria-label')==='Источник ModLand'&&e.checked&&!e.disabled));
  await p.locator('#rightsCatalogAdvanced summary').click();
 
- p.on('dialog',d=>d.accept());
+ p.on('dialog',d=>d.type()==='prompt'&&d.message().startsWith('Основание отзыва.')?d.accept('Fixture author revoked permission'):d.accept());
  const md5=createHash('md5').update(toneMOD()).digest('hex');
  await p.locator('#rightsCatalogFile').setInputFiles({name:'allmods_md5.txt',mimeType:'text/plain',buffer:Buffer.from(md5+' Protracker/Test Composer/tone.mod\n')});
  await p.locator('#rightsCatalogImport').click();
@@ -82,6 +82,18 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.locator('#rightsAuthorName').fill('RuneAmp');await p.locator('#rightsAuthorFormat').fill('sid');await p.locator('#rightsAuthorLicense').selectOption('CC-BY-NC-4.0');
  await p.locator('#rightsAuthorSource').fill('https://example.test/permission');await p.locator('#rightsAuthorEvidence').fill('Fixture permission for specific SID recordings, subject to attribution.');
  await p.locator('#rightsAuthorForm button[type=submit]').click();await p.locator('#rightsAuthorList').getByText(/RuneAmp · sid/).waitFor();
+ // Explicit hash-bound manifest approval, inspect immutable entries and revoke.
+ await p.locator('#rightsTrustedName').fill('Verified fixture');
+ await p.locator('#rightsTrustedScope').fill('Only the listed complete recordings.');
+ const manifestEntry={sha256:sha,author:'RuneAmp',license:'CC-BY-4.0',source:'https://example.test/permission',evidence:'Verified specific recording permission.'};
+ await p.locator('#rightsTrustedFile').setInputFiles({name:'trusted.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify([manifestEntry]))});
+ await p.locator('#rightsTrustedConfirm').check();
+ await p.locator('#rightsTrustedForm button[type=submit]').click();
+ await p.locator('#rightsTrustedList').getByText(/Verified fixture · Действует/).waitFor();
+ await p.locator('#rightsTrustedList summary').click();
+ await p.locator('#rightsTrustedList').getByText(/Verified specific recording permission/).waitFor();
+ await p.locator('#rightsTrustedList').getByRole('button',{name:'Отозвать набор'}).click();
+ await p.locator('#rightsTrustedList').getByText(/Verified fixture · Отозван/).waitFor();
  // New author-site registry; no outbound fetch in the browser fixture.
  await p.locator('#rightsAuthorSiteName').fill('RuneAmp');await p.locator('#rightsAuthorSiteURL').fill('https://artist.example.org/music');await p.locator('#rightsAuthorSiteForm button[type=submit]').click();
  await p.locator('#rightsAuthorSiteList').getByText('https://artist.example.org/music').waitFor();

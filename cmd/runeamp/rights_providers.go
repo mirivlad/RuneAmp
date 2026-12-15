@@ -47,6 +47,9 @@ func (a *App) initRightsProviders() error {
  `)
 	if e == nil {
 		e = a.initAuthorSites()
+		if e == nil {
+			e = a.initTrustedRights()
+		}
 	}
 	return e
 }
@@ -428,6 +431,9 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 		id := p.ID
 		out = append(out, rightsProvider{ID: id, Name: p.Name, Enabled: counts[id] > 0, Available: officialCatalogFormats[id] != "" || counts[id] > 0, Local: true, Lookup: func(_ context.Context, in rightsLookup) []archiveHint { return a.catalogRightsLookup(id, in) }})
 	}
+	var trusted int
+	_ = a.db.QueryRow("SELECT count(*) FROM rights_trusted_manifests WHERE revoked=0").Scan(&trusted)
+	out = append(out, rightsProvider{ID: "trusted-manifest", Name: "Доверенные каталоги", Enabled: trusted > 0, Available: trusted > 0, Local: true, Lookup: func(_ context.Context, in rightsLookup) []archiveHint { return a.trustedRightsLookup(in) }})
 	var grants int
 	_ = a.db.QueryRow("SELECT count(*) FROM rights_author_grants").Scan(&grants)
 	out = append(out, rightsProvider{ID: "authors", Name: "Разрешения авторов", Enabled: grants > 0, Local: true, Lookup: func(_ context.Context, in rightsLookup) []archiveHint { return a.authorRightsLookup(in) }})
@@ -633,6 +639,9 @@ func (a *App) rightsProvidersView(w http.ResponseWriter, r *http.Request) {
 		v := rightsProviderView{ID: p.ID, Name: p.Name, Enabled: p.Enabled, Available: p.Available, Local: p.Local, Official: officialCatalogFormats[p.ID] != ""}
 		_ = a.db.QueryRow("SELECT attempted,error FROM rights_catalog_refresh WHERE provider=?", p.ID).Scan(&v.RefreshAttempt, &v.RefreshError)
 		_ = a.db.QueryRow("SELECT count,updated FROM rights_catalog_state WHERE provider=?", p.ID).Scan(&v.Count, &v.Updated)
+		if p.ID == "trusted-manifest" {
+			_ = a.db.QueryRow("SELECT count(*),coalesce(max(m.created),0) FROM rights_trusted_grants g JOIN rights_trusted_manifests m ON m.id=g.manifest_id WHERE m.revoked=0").Scan(&v.Count, &v.Updated)
+		}
 		if p.ID == "authors" {
 			_ = a.db.QueryRow("SELECT count(*) FROM rights_author_grants").Scan(&v.Count)
 		}

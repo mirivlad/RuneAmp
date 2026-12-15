@@ -19,6 +19,9 @@ type trackProvenance struct {
 func provenances(r rightsSearchResult) []trackProvenance {
 	var out []trackProvenance
 	for _, h := range r.External {
+		if h.TrustedManifest > 0 {
+			continue
+		}
 		if h.Source == "" || !validRightsURL(h.Source) {
 			continue
 		}

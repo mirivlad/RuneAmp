@@ -428,6 +428,17 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 		v.Evidence = h.Source + " — " + h.Text
 		break
 	}
+	// All exact CC attribution evidence must agree, even if the first
+	// exact source already provides a grant.
+	exactAuthor := author
+	for _, h := range external {
+		if h.Exact && h.Status == "candidate" && strings.HasPrefix(h.License, "CC-BY-") {
+			if h.Author == "" || exactAuthor != "" && rightsKey(exactAuthor) != rightsKey(h.Author) {
+				return publicationRight{Visibility: "private"}, false
+			}
+			exactAuthor = h.Author
+		}
+	}
 	for _, h := range external {
 		if h.Exact && h.Status == "candidate" && h.License != "" && h.Source != "" {
 			if strings.HasPrefix(h.License, "CC-BY-") && author != "" && rightsKey(author) != rightsKey(h.Author) {
@@ -435,6 +446,7 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 			}
 
 			v.License = h.License
+			v.TrustedManifest = h.TrustedManifest
 			v.Evidence = h.Source + " — " + h.Text
 			author = strings.TrimSpace(h.Author)
 			break
@@ -553,6 +565,17 @@ func (a *App) saveRightsSearchResult(res *rightsSearchResult, v *publicationRigh
 }
 func (a *App) saveRightsSearchResultTx(tx *sql.Tx, res *rightsSearchResult, v *publicationRight, localOnly bool) error {
 	var e error
+	if v != nil && v.TrustedManifest > 0 {
+		active, err := trustedStillActive(tx, v.TrustedManifest, res.Hash, v.License)
+		if err != nil {
+			return err
+		}
+		if !active {
+			v = nil
+			res.State = "review"
+			res.External = append(res.External, archiveHint{Provider: "Доверенный каталог", Status: "review", Text: "Разрешение отозвано до завершения проверки"})
+		}
+	}
 	if v != nil {
 		// Never overwrite an existing manual record, even explicit Unknown; never publish.
 		n, e := tx.Exec(`INSERT INTO publication_rights(track_id,license,evidence,visibility,sha256,credit)
@@ -565,6 +588,11 @@ func (a *App) saveRightsSearchResultTx(tx *sql.Tx, res *rightsSearchResult, v *p
 			return e
 		}
 		if count == 1 {
+			if v.TrustedManifest > 0 {
+				if _, e = tx.Exec("INSERT INTO rights_trusted_applied(track_id,manifest_id,sha) VALUES(?,?,?)", res.ID, v.TrustedManifest, res.Hash); e != nil {
+					return e
+				}
+			}
 			res.State = "applied"
 		} else {
 			res.State = "review"

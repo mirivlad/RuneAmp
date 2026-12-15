@@ -611,3 +611,6 @@ body #authDialog input:not([type=checkbox]) { width:100%; }
 #service .track-info-dialog .tools{margin-top:14px}
 .track-info{flex-shrink:0;white-space:nowrap}
 #playerWindow #queue .track-info{flex:0 0 26px;width:26px;min-width:0;padding:3px}
+
+#service .trusted-example{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font-size:12px}
+#service #rightsTrustedList{overflow-wrap:anywhere;min-width:0}

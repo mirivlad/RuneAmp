@@ -12,11 +12,12 @@ import (
 )
 
 type publicationRight struct {
-	License    string `json:"license"`
-	Evidence   string `json:"evidence"`
-	Credit     string `json:"credit"`
-	Visibility string `json:"visibility"`
-	Hash       string `json:"-"`
+	TrustedManifest int64  `json:"-"`
+	License         string `json:"license"`
+	Evidence        string `json:"evidence"`
+	Credit          string `json:"credit"`
+	Visibility      string `json:"visibility"`
+	Hash            string `json:"-"`
 }
 type publicationCatalog struct {
 	policy    string
@@ -402,6 +403,13 @@ func (a *App) rightsEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	for id, h := range records {
+		// Changing visibility alone retains the dependency. A new independent
+		// manual license/evidence replaces the automatic trust decision.
+		if _, e = tx.Exec(`DELETE FROM rights_trusted_applied WHERE track_id=? AND EXISTS(SELECT 1 FROM publication_rights WHERE track_id=? AND (license<>? OR evidence<>? OR sha256<>?))`, id, id, p.License, p.Evidence, h); e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+
 		if a.claimsEnabled && p.Visibility != "private" {
 			var n int
 			if e = tx.QueryRow("SELECT (SELECT count(*) FROM rights_claim_targets t JOIN rights_claims c ON c.id=t.claim_id WHERE c.state='hide' AND t.track_id=?)+(SELECT count(*) FROM rights_blocked_hashes WHERE sha256=?)", id, h).Scan(&n); e != nil {
