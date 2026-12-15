@@ -242,3 +242,48 @@ func TestRightsSMTPConfig(t *testing.T) {
 		t.Fatal("accepted header injection")
 	}
 }
+
+func TestModArchiveOriginalVerification(t *testing.T) {
+	raw := "original tracker module"
+	hash := sha256.Sum256([]byte(raw))
+	sha := hex.EncodeToString(hash[:])
+	for _, fixture := range []struct {
+		name, license, original string
+		exact                   bool
+	}{
+		{"public domain", `<a href="https://creativecommons.org/licenses/publicdomain/">Public Domain license</a>`, raw, true},
+		{"CC0", `<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 license</a>`, raw, true},
+		{"mismatch", `<a href="https://creativecommons.org/licenses/publicdomain/">Public Domain license</a>`, "different tracker bytes", false},
+		{"archive only", `<a href="https://modarchive.org/index.php?terms-upload">Mod Archive Distribution license</a>`, raw, false},
+		{"attribution", `<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>`, raw, false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			downloads := 0
+			c := &http.Client{Transport: rightsTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Host == "api.modarchive.org" {
+					if r.URL.Path == "/downloads.php" {
+						downloads++
+						return archiveResponse(fixture.original), nil
+					}
+					return archiveResponse(`<modarchive><module><id>42</id><md5>abc</md5></module></modarchive>`), nil
+				}
+				if r.URL.Host == "modarchive.org" {
+					return archiveResponse(licenseHTML(fixture.license)), nil
+				}
+				return nil, errors.New("unexpected host")
+			})}
+			hints := modArchiveLookupVerified(context.Background(), c, "fixture", "abc", sha, int64(len(raw)))
+			if len(hints) != 1 || hints[0].Exact != fixture.exact {
+				t.Fatal(hints)
+			}
+			if fixture.name == "archive only" || fixture.name == "attribution" {
+				if downloads != 0 {
+					t.Fatal("unnecessary download")
+				}
+			}
+			if _, ok := automaticRight(Track{Name: "test.it"}, nil, hints); ok != fixture.exact {
+				t.Fatal("automatic", hints)
+			}
+		})
+	}
+}

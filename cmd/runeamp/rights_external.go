@@ -28,6 +28,8 @@ type archiveHint struct {
 	License  string `json:"license,omitempty"`
 	Text     string `json:"text,omitempty"`
 	Status   string `json:"status"`
+	Exact    bool   `json:"exact,omitempty"`
+	Author   string `json:"author,omitempty"`
 }
 
 var licenseSection = regexp.MustCompile("(?is)<h[23]\\b[^>]*>[^<]*(?:<img\\b[^>]*>\\s*)?(?:&nbsp;|\\s)*(?:License|Licence|Лицензия)\\s*</h[23]>\\s*<ul\\b[^>]*>(.*?)</ul>")
@@ -43,6 +45,29 @@ func archiveLicense(raw string) string {
 		return "public-domain"
 	}
 	return detectLicense(raw)
+}
+
+// Only a standalone structured license identifier or canonical CC URL
+// is suitable for automatic use. Prose may describe an exception.
+func explicitArchiveLicense(raw, license string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == license || raw == "SPDX-License-Identifier: "+license {
+		return true
+	}
+	if license == "public-domain" {
+		return strings.EqualFold(raw, "Public Domain")
+	}
+	if license == "CC0-1.0" {
+		return strings.TrimRight(raw, "/") == "https://creativecommons.org/publicdomain/zero/1.0"
+	}
+	if strings.HasPrefix(license, "CC-BY-") {
+		suffix := strings.ToLower(strings.TrimPrefix(license, "CC-"))
+		i := strings.LastIndex(suffix, "-")
+		if i > 0 {
+			return strings.TrimRight(raw, "/") == "https://creativecommons.org/licenses/"+suffix[:i]+"/"+suffix[i+1:]
+		}
+	}
+	return false
 }
 func modArchiveHint(page, source string) archiveHint {
 	h := archiveHint{Provider: "Mod Archive", Source: source, Status: "no-license"}
@@ -70,6 +95,22 @@ func modArchiveHint(page, source string) archiveHint {
 		h.Status = "review"
 	}
 	return h
+}
+
+func modArchiveExplicitPublicGrant(h archiveHint) bool {
+	if h.Status != "candidate" {
+		return false
+	}
+	if h.License == "public-domain" {
+		return h.Text == "Licensed under the Public Domain license" ||
+			h.Text == "Licensed under the Public Domain license https://creativecommons.org/licenses/publicdomain/" ||
+			h.Text == "Licensed under the Public Domain license https://creativecommons.org/publicdomain/mark/1.0/"
+	}
+	if h.License == "CC0-1.0" {
+		return h.Text == "Licensed under the CC0 license https://creativecommons.org/publicdomain/zero/1.0/" ||
+			h.Text == "Licensed under the CC0 license https://creativecommons.org/publicdomain/zero/1.0"
+	}
+	return false
 }
 
 type archiveModule struct {
@@ -104,7 +145,56 @@ func archiveGet(ctx context.Context, c *http.Client, raw string, limit int64) ([
 func archiveClient() *http.Client {
 	return &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 }
+
+// Only the background worker uses this client, serially. Throttle actual
+// HTTP requests rather than local cache hits, and allow pause during waits.
+type rightsSearchTransport struct {
+	next  time.Time
+	hosts map[string]time.Time
+}
+
+func (t *rightsSearchTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.hosts == nil {
+		t.hosts = map[string]time.Time{}
+	}
+	host := r.URL.Hostname()
+	when := t.next
+	if t.hosts[host].After(when) {
+		when = t.hosts[host]
+	}
+	if d := time.Until(when); d > 0 {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-timer.C:
+		}
+	}
+	gap := time.Second
+	if r.URL.Hostname() == "battleofthebits.com" || strings.HasSuffix(r.URL.Path, "/search") || r.URL.Hostname() == "demozoo.org" || r.URL.Hostname() == "csdb.dk" || r.URL.Hostname() == "amp.dascene.net" || strings.HasSuffix(r.URL.Hostname(), ".scene.org") {
+		gap = 5 * time.Second
+	}
+	if r.URL.Hostname() == "demozoo.org" {
+		gap = 10 * time.Second
+	}
+	t.next = time.Now().Add(time.Second)
+	t.hosts[host] = time.Now().Add(gap)
+	return http.DefaultTransport.RoundTrip(r)
+}
+func searchArchiveClient() *http.Client {
+	c := archiveClient()
+	c.Transport = &rightsSearchTransport{}
+	return c
+}
 func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) []archiveHint {
+	return modArchiveLookupVerified(ctx, c, key, md5sum, "", 0)
+}
+
+// MD5 locates the card; an explicit PD/CC0 grant is only exact after
+// comparing the SHA-256 of the original file. Never infer author or
+// permission from archive-only distribution terms.
+func modArchiveLookupVerified(ctx context.Context, c *http.Client, key, md5sum, sha string, size int64) []archiveHint {
 	status := func(s string) []archiveHint { return []archiveHint{{Provider: "Mod Archive", Status: s}} }
 	if key == "" {
 		return status("not-configured")
@@ -126,6 +216,7 @@ func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) [
 		}
 		seen[m.ID] = true
 		if len(out) >= 5 {
+			out = append(out, archiveHint{Provider: "Mod Archive", Status: "review", Text: "Более пяти карточек для одного MD5"})
 			break
 		}
 		source := "https://modarchive.org/index.php?request=view_by_moduleid&query=" + strconv.FormatInt(m.ID, 10)
@@ -134,7 +225,24 @@ func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) [
 			out = append(out, archiveHint{Provider: "Mod Archive", Source: source, Status: "error"})
 			continue
 		}
-		out = append(out, modArchiveHint(string(b), source))
+		h := modArchiveHint(string(b), source)
+		if sha != "" && size > 0 && size <= 16<<20 && strings.EqualFold(m.MD5, md5sum) && modArchiveExplicitPublicGrant(h) {
+			// The archive publishes this direct download URL on its own pages.
+			// No redirects, no keys in download URLs, and no files written to disk.
+			raw, e := archiveGet(ctx, c, "https://api.modarchive.org/downloads.php?moduleid="+strconv.FormatInt(m.ID, 10), size)
+			if e == nil && int64(len(raw)) == size {
+				sum := sha256.Sum256(raw)
+				if hex.EncodeToString(sum[:]) == sha {
+					h.Exact = true
+				} else {
+					h.Status = "review"
+					h.Text += " — SHA-256 оригинала не совпадает"
+				}
+			} else {
+				h.Text += " — оригинал не удалось подтвердить"
+			}
+		}
+		out = append(out, h)
 	}
 	if len(out) == 0 {
 		return status("not-found")
@@ -145,7 +253,7 @@ func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) [
 // Reuse exact original hash from existing ZX-Art catalog; no extra scraping of
 // the whole archive. A metadata-only match is not proof of file identity.
 func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) []archiveHint {
-	rows, e := a.db.Query("SELECT record FROM zxart_catalog WHERE hash=? LIMIT 5", sha)
+	rows, e := a.db.Query("SELECT record FROM zxart_catalog WHERE hash=? ORDER BY id LIMIT 6", sha)
 	if e != nil {
 		return []archiveHint{{Provider: "ZX-Art", Status: "error"}}
 	}
@@ -166,6 +274,10 @@ func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) [
 		return []archiveHint{{Provider: "ZX-Art", Status: "not-found"}}
 	}
 	out := []archiveHint{}
+	if len(records) > 5 {
+		out = append(out, archiveHint{Provider: "ZX-Art", Status: "review", Text: "Более пяти карточек для одного оригинала"})
+		records = records[:5]
+	}
 	for _, v := range records {
 		h := archiveHint{Provider: "ZX-Art", Source: v.URL, Status: "no-license"}
 		var license string
@@ -176,6 +288,8 @@ func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) [
 			h.Status = "review"
 			if h.License != "" {
 				h.Status = "candidate"
+				h.Exact = explicitArchiveLicense(license, h.License)
+				h.Author = v.Author
 			}
 		}
 
@@ -291,7 +405,7 @@ func (a *App) rightsExternal(w http.ResponseWriter, r *http.Request) {
 	defer a.rightsLookupMu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	c := archiveClient()
+	c := searchArchiveClient()
 	zc := newZXClient()
 	_, _ = a.db.Exec("DELETE FROM rights_archive_cache WHERE updated<?", time.Now().Add(-24*time.Hour).Unix())
 	out := map[string][]archiveHint{}
@@ -304,37 +418,54 @@ func (a *App) rightsExternal(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			continue
 		}
-		sha, md := sha256.New(), md5.New()
-		n, e := io.Copy(io.MultiWriter(sha, md), io.LimitReader(f, t.Size+1))
-		f.Close()
-		if e != nil || n != t.Size {
+		_, hints, err := a.lookupRightsForTrack(ctx, c, zc, t, f)
+		if err != nil {
 			continue
-		}
-		sum := hex.EncodeToString(sha.Sum(nil))
-		key := os.Getenv("RUNEAMP_MODARCHIVE_API_KEY")
-		hints := a.rightsArchiveCached("zx:"+sum, func() []archiveHint {
-			h := a.zxArchiveLookup(ctx, c, sum)
-			if len(h) == 1 && h[0].Status == "not-found" {
-				a.verifyZXRightsCandidates(ctx, t, sum, zc)
-				h = a.zxArchiveLookup(ctx, c, sum)
-			}
-			return h
-		})
-		if formatInfo(t.Format).Family == "tracker" {
-			mh := a.rightsArchiveCached("mod:"+sum+":"+strconv.FormatBool(key != ""), func() []archiveHint {
-				v := modArchiveLookup(ctx, c, key, hex.EncodeToString(md.Sum(nil)))
-				if key != "" {
-					select {
-					case <-ctx.Done():
-					case <-time.After(time.Second):
-					}
-				}
-				return v
-			})
-			hints = append(hints, mh...)
 		}
 		out[id] = hints
 
 	}
 	respond(w, out)
+}
+
+// The caller owns the lookup lock; this helper closes the opened file.
+func (a *App) lookupRightsForTrack(ctx context.Context, c *http.Client, zc *zxClient, t Track, f *os.File) (string, []archiveHint, error) {
+	sum, md5sum, e := rightsFileHashes(ctx, t, f)
+	if e != nil {
+		return "", nil, e
+	}
+	return sum, a.lookupRightsHashes(ctx, c, zc, t, sum, md5sum), nil
+}
+
+type rightsContextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r rightsContextReader) Read(b []byte) (int, error) {
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	return r.r.Read(b)
+}
+func rightsFileHashes(ctx context.Context, t Track, f *os.File) (string, string, error) {
+	sha, md := sha256.New(), md5.New()
+	n, e := io.Copy(io.MultiWriter(sha, md), io.LimitReader(rightsContextReader{ctx: ctx, r: f}, t.Size+1))
+	f.Close()
+	if e == nil && n != t.Size {
+		e = errors.New("Размер файла изменился")
+	}
+	if e != nil {
+		return "", "", e
+	}
+	return hex.EncodeToString(sha.Sum(nil)), hex.EncodeToString(md.Sum(nil)), nil
+}
+func (a *App) lookupRightsHashes(ctx context.Context, c *http.Client, zc *zxClient, t Track, sum, md5sum string) []archiveHint {
+	// Use the catalog's manually corrected and ZX-Art-enriched metadata
+	// for name-based sources. The underlying file hashes are still decisive.
+	tracks := []Track{t}
+	if e := a.applyMetadata(tracks); e == nil {
+		t = tracks[0]
+	}
+	return a.lookupRightsProviders(ctx, c, zc, rightsLookup{Track: t, SHA: sum, MD5: md5sum})
 }

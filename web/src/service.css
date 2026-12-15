@@ -455,5 +455,127 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
  border-radius: .65em;
  font-size: .85em;
 }
-#rightsClaimDialog, #rightsDialog { max-height: 85dvh; overflow-y: auto; }
-#rightsClaimExact, #rightsClaimPossible, #rightsExternalResults { overflow-wrap: anywhere; }
+/* Rights management: aligned columns instead of the generic tools flex layout. */
+#service .rights-result-row {
+ display:grid; grid-template-columns:24px minmax(0,1fr) minmax(0,300px);
+ align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--app-line);
+}
+#service .rights-result-row > input[type=checkbox] { margin:0; justify-self:center; accent-color:var(--app-accent); }
+#service .rights-result-info { min-width:0; overflow-wrap:anywhere; }
+#service .rights-result-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
+#service .rights-result-actions a, #service .rights-modal a {
+ color:var(--app-accent); text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere;
+}
+#service .rights-modal {
+ box-sizing:border-box; width:min(640px,calc(100vw - 24px)); max-width:calc(100vw - 24px);
+ max-height:85dvh; overflow:auto; padding:20px; margin:auto;
+ border:1px solid var(--app-line); border-radius:14px; background:var(--app-panel);
+ color:var(--app-text); font:inherit; box-shadow:0 12px 40px #0005;
+}
+#service .rights-modal::backdrop { background:#0008; }
+#service .rights-modal h3 { margin:0 0 12px; overflow-wrap:anywhere; }
+#service .rights-modal form { display:grid; gap:12px; min-width:0; }
+#service .rights-modal form > label { display:grid; gap:6px; min-width:0; }
+#service .rights-modal input:not([type=checkbox]), #service .rights-modal textarea, #service .rights-modal select {
+ box-sizing:border-box; width:100%; min-width:0; padding:10px; font:inherit;
+ background:var(--app-bg); color:var(--app-text); border:1px solid var(--app-line); border-radius:8px;
+}
+#service .rights-modal textarea { resize:vertical; }
+#service .rights-modal p { margin:0; overflow-wrap:anywhere; }
+#service .rights-modal .tools { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:8px; margin:0; }
+#service .rights-modal button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+#service .rights-modal :focus-visible, #service .rights-result-row :focus-visible { outline:2px solid var(--app-accent); outline-offset:2px; }
+#rightsClaimExact, #rightsClaimPossible, #rightsExternalResults, #rightsCandidates { overflow-wrap:anywhere; min-width:0; }
+@media (max-width:760px) {
+ #service .rights-result-row { grid-template-columns:24px minmax(0,1fr); gap:8px; }
+ #service .rights-result-actions { grid-column:2; }
+ #service .rights-modal { padding:14px; }
+}
+
+#service .rights-claim-card { overflow-wrap:anywhere; }
+#service .rights-claim-card button { margin:4px 8px 0 0; max-width:100%; white-space:normal; }
+
+#service .rights-search-job { margin:18px 0; padding:16px; border:1px solid var(--app-line); border-radius:12px; background:var(--app-bg); min-width:0; }
+#service .rights-search-job .tools { justify-content:flex-start; flex-wrap:wrap; }
+#service #rightsJobProgress { width:100%; accent-color:var(--app-accent); margin:12px 0 0; }
+#service .rights-search-job summary { cursor:pointer; padding:8px 0; color:var(--app-accent); }
+#service .rights-review-row { padding:12px 0; border-top:1px solid var(--app-line); overflow-wrap:anywhere; }
+#service .rights-review-row p { margin:5px 0; }
+
+#service .rights-matrix-wrap { max-width:100%; overflow:auto; margin:12px 0; }
+#service .rights-matrix { border-collapse:collapse; width:100%; text-align:left; }
+#service .rights-matrix th,#service .rights-matrix td { padding:9px 8px; border-bottom:1px solid var(--app-line); overflow-wrap:anywhere; }
+#service .rights-matrix td,#service .rights-matrix thead th:not(:first-child) { text-align:center; }
+#service .rights-matrix input[type=checkbox],#service .rights-checkbox-label input { accent-color:var(--app-accent); }
+#service .rights-modal form > .rights-checkbox-label { display:flex; align-items:center; gap:8px; }
+#service .rights-modal form > .rights-checkbox-label input { flex:none; }
+#service #folderRightsPreview { padding:10px; border:1px solid var(--app-line); border-radius:8px; }
+
+#service .account-admin-row { padding:12px 0; border-top:1px solid var(--app-line); overflow-wrap:anywhere; }
+#service .account-admin-row p { margin:5px 0; }
+#service .account-admin-row .tools { justify-content:flex-start; flex-wrap:wrap; }
+#service #inviteCode { width:min(100%,36rem); box-sizing:border-box; }
+#service #inviteCreated { padding:12px; border:1px solid var(--app-line); border-radius:8px; }
+#authDialog [hidden] { display:none !important; }
+
+#authDialog #registrationCaptchaBox { display:grid; gap:8px; margin:8px 0; }
+#authDialog #captchaImage { width:240px; max-width:100%; height:auto; border-radius:6px; background:white; }
+#authDialog #captchaAudio { max-width:100%; height:36px; }
+#authDialog #emailVerificationPanel { margin:8px 0; }
+#authDialog #emailVerificationPanel summary { cursor:pointer; }
+#authDialog { max-height:calc(100dvh - 32px); overflow:auto; }
+
+/* Shared appearance for service dialogs that live outside #service.
+   Keep the player and its visualizer in their own skin styles. */
+body { --modal-bg:#10131b; --modal-panel:#191f2b; --modal-line:#30394a; --modal-text:#e8edf5; --modal-muted:#a5b1c5; --modal-accent:#83a5ff; --modal-primary:#4269c4; --modal-hover:#242f44; }
+body.light { --modal-bg:#f2f4f8; --modal-panel:#fff; --modal-line:#d6dce6; --modal-text:#1e293b; --modal-muted:#526177; --modal-accent:#345fbc; --modal-primary:#345fbc; --modal-hover:#e9effa; }
+body dialog.app-modal {
+ box-sizing:border-box; max-width:calc(100vw - 24px); max-height:85dvh;
+ margin:auto; padding:20px; overflow:auto; background:var(--modal-panel); color:var(--modal-text);
+ border:1px solid var(--modal-line); border-radius:14px; font:14px system-ui,sans-serif;
+ box-shadow:0 12px 40px #0005; overflow-wrap:anywhere;
+}
+body dialog.app-modal::backdrop { background:#0008; }
+body dialog.app-modal h2,body dialog.app-modal h3 { margin:0 0 12px; }
+body dialog.app-modal p { color:var(--modal-muted); }
+body dialog.app-modal .tools,body dialog.app-modal .section-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; min-width:0; }
+body dialog.app-modal label { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+body dialog.app-modal input:not([type=checkbox]):not([type=radio]),body dialog.app-modal textarea,body dialog.app-modal select {
+ box-sizing:border-box; min-width:0; max-width:100%; padding:8px; font:inherit;
+ background:var(--modal-bg); color:var(--modal-text); border:1px solid var(--modal-line); border-radius:8px;
+}
+body dialog.app-modal button { max-width:100%; white-space:normal; overflow-wrap:anywhere; padding:8px 12px; font:inherit; border:1px solid var(--modal-line); border-radius:8px; background:var(--modal-panel); color:var(--modal-text); }
+body dialog.app-modal button:not(:disabled):hover { background:var(--modal-hover); }
+body dialog.app-modal button.primary { background:var(--modal-primary); color:#fff; border-color:var(--modal-primary); }
+body dialog.app-modal :focus-visible { outline:2px solid var(--modal-accent); outline-offset:2px; }
+body dialog.app-modal input[type=checkbox],body dialog.app-modal progress { accent-color:var(--modal-accent); }
+body dialog.app-modal a { color:var(--modal-accent); }
+body #authDialog { width:min(440px,calc(100vw - 24px)); }
+body #authDialog form { display:grid; gap:10px; min-width:0; }
+body #authDialog form > label,body #authDialog details > label { display:grid; gap:6px; }
+body #authDialog p { margin:0; }
+body #authDialog input:not([type=checkbox]) { width:100%; }
+#service #adminContent,#service #adminPage,#service #adminContent > .service-panel { min-width:0; }
+#service #adminContent .tools,#service #adminContent .folder-nav-head { flex-wrap:wrap; min-width:0; }
+#service #adminContent .tools > *,#service #adminContent .folder-nav-head > * { min-width:0; max-width:100%; }
+#service #adminContent .tools select { max-width:100%; text-overflow:ellipsis; }
+#service #adminContent .tools button,#service #adminContent .folder-nav-head button { white-space:normal; overflow-wrap:anywhere; }
+#service #adminContent .admin-tabs { display:flex; flex-wrap:wrap; justify-content:flex-start; }
+#service #adminContent .admin-tabs button { min-height:40px; }
+#service #registrationSettingsForm label { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+@media(max-width:760px) {
+ body dialog.app-modal { padding:14px; }
+ #service #adminContent .admin-tabs { gap:6px; }
+ #service #adminContent .admin-tabs button { flex:1 1 43%; font-size:13px; }
+ #service #adminContent .section-head { flex-wrap:wrap; gap:8px; min-width:0; }
+}
+
+#service .rights-provider-row{padding:10px 0;border-bottom:1px solid var(--app-line);min-width:0;overflow-wrap:anywhere}
+#service .rights-provider-row label{display:flex;gap:8px;align-items:center;font-weight:600}
+#service .rights-provider-row p{margin:5px 0;color:var(--app-muted)}
+#service .rights-provider-row a{color:var(--app-accent);margin-right:12px}
+#service #rightsAuthorForm{display:grid;gap:10px;min-width:0}
+#service #rightsAuthorForm > label{display:grid;gap:5px;min-width:0}
+#service #rightsAuthorForm textarea,#service #rightsAuthorForm > label input{box-sizing:border-box;width:100%;min-width:0;padding:8px;background:var(--app-panel);color:var(--app-text);border:1px solid var(--app-line);border-radius:8px}
+#service #rightsAuthorForm > button{justify-self:start}
+#service #rightsCatalogFile{max-width:100%;min-width:0}

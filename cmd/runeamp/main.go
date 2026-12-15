@@ -33,6 +33,7 @@ type MetadataOrigin struct {
 type Track struct {
 	LicenseCredit   string                    `json:"licenseCredit,omitempty"`
 	License         string                    `json:"license,omitempty"`
+	ListenerAllowed bool                      `json:"listenerAllowed"`
 	PublicAllowed   bool                      `json:"publicAllowed"`
 	MetadataOrigins map[string]MetadataOrigin `json:"metadataOrigins,omitempty"`
 	Metadata
@@ -53,28 +54,30 @@ type Playlist struct {
 	IDs  []string `json:"ids"`
 }
 type App struct {
-	claimsEnabled  bool
-	rightsMailWake chan struct{}
-	rightsLookupMu sync.Mutex
-	rightsCopyMu   sync.Mutex
-	accounts       *Accounts
-	rightsEnabled  bool
-	roots          map[string]*os.Root
-	mu             sync.RWMutex
-	scanMu         sync.Mutex
-	zxMu           sync.Mutex
-	zxCancel       context.CancelFunc
-	zxStop         string
-	archiveMu      sync.Mutex
-	archiveJob     *archiveJob
-	duplicateMu    sync.Mutex
-	duplicateJob   *duplicateJob
-	tracks         map[string]Track
-	db             *sql.DB
-	slots          chan struct{}
-	uploadSlots    chan struct{}
-	musicWritable  bool
-	pathIDs        map[string]string
+	claimsEnabled      bool
+	rightsMailWake     chan struct{}
+	rightsLookupMu     sync.Mutex
+	rightsSearchMu     sync.Mutex
+	rightsSearchCancel context.CancelFunc
+	rightsCopyMu       sync.Mutex
+	accounts           *Accounts
+	rightsEnabled      bool
+	roots              map[string]*os.Root
+	mu                 sync.RWMutex
+	scanMu             sync.Mutex
+	zxMu               sync.Mutex
+	zxCancel           context.CancelFunc
+	zxStop             string
+	archiveMu          sync.Mutex
+	archiveJob         *archiveJob
+	duplicateMu        sync.Mutex
+	duplicateJob       *duplicateJob
+	tracks             map[string]Track
+	db                 *sql.DB
+	slots              chan struct{}
+	uploadSlots        chan struct{}
+	musicWritable      bool
+	pathIDs            map[string]string
 }
 
 const maxUpload = 256 << 20
@@ -458,7 +461,7 @@ func (a *App) playlists(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.mu.RUnlock()
-		allowed, e := a.filterRights(candidates, false)
+		allowed, e := a.filterRightsRole(candidates, a.rightsRole(r))
 		if e != nil {
 			fail(w, 500, "Ошибка политики публикации")
 			return
@@ -609,13 +612,29 @@ func main() {
 	if e = a.scan(); e != nil {
 		log.Fatal(e)
 	}
+	if e = a.initRightsSearch(); e != nil {
+		log.Fatal(e)
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
+	mux.HandleFunc("POST /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
+	mux.HandleFunc("GET /api/admin/rights/search/review", accounts.require("admin", a.rightsSearchReview))
+	mux.HandleFunc("GET /api/admin/rights/folder", accounts.require("admin", a.folderRights))
+	mux.HandleFunc("PUT /api/admin/rights/folder", accounts.require("admin", a.folderRights))
 	mux.HandleFunc("GET /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
 	mux.HandleFunc("PUT /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
 	mux.HandleFunc("PATCH /api/admin/rights", accounts.require("admin", a.rightsEdit))
 	mux.HandleFunc("POST /api/admin/rights/details", accounts.require("admin", a.rightsDetails))
 	mux.HandleFunc("POST /api/admin/rights/candidates", accounts.require("admin", a.rightsCandidates))
 	mux.HandleFunc("POST /api/admin/rights/external", accounts.require("admin", a.rightsExternal))
+	mux.HandleFunc("GET /api/admin/rights/providers", accounts.require("admin", a.rightsProvidersView))
+	mux.HandleFunc("PUT /api/admin/rights/providers", accounts.require("admin", a.rightsProvidersView))
+	mux.HandleFunc("POST /api/admin/rights/catalog", accounts.require("admin", a.rightsCatalogImport))
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		mux.HandleFunc(method+" /api/admin/rights/author-grants", accounts.require("admin", a.rightsAuthorGrants))
+		mux.HandleFunc(method+" /api/admin/rights/author-sites", accounts.require("admin", a.authorSitesAPI))
+	}
+
 	mux.HandleFunc("POST /api/rights/claims", a.submitClaim)
 	mux.HandleFunc("GET /api/admin/rights/claims", accounts.require("admin", a.rightsClaims))
 	mux.HandleFunc("GET /api/admin/rights/summary", accounts.require("admin", a.rightsSummary))
@@ -680,6 +699,19 @@ func main() {
 	mux.HandleFunc("PATCH /api/playlists", accounts.require("admin", renamePlaylist(a.db, accounts, true)))
 	mux.HandleFunc("PATCH /api/personal-playlists", accounts.require("listener", renamePlaylist(a.db, accounts, false)))
 	mux.HandleFunc("DELETE /api/playlists", accounts.require("admin", a.deletePlaylist))
+	mux.HandleFunc("GET /api/registration", accounts.registrationInfo)
+	mux.HandleFunc("POST /api/registration/challenge", accounts.issueCaptcha)
+	mux.HandleFunc("GET /api/registration/challenge/{id}/{kind}", accounts.captchaMedia)
+	mux.HandleFunc("POST /api/registration/verify-email", accounts.verifyEmail)
+	mux.HandleFunc("POST /api/registration/resend-email", accounts.resendEmail)
+	mux.HandleFunc("GET /api/admin/registration", accounts.require("admin", accounts.registrationConfig))
+	mux.HandleFunc("PUT /api/admin/registration", accounts.require("admin", accounts.registrationConfig))
+	mux.HandleFunc("GET /api/admin/users", accounts.require("admin", accounts.users))
+	mux.HandleFunc("PATCH /api/admin/users", accounts.require("admin", accounts.users))
+	mux.HandleFunc("GET /api/admin/users/summary", accounts.require("admin", accounts.registrationSummary))
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		mux.HandleFunc(method+" /api/admin/invites", accounts.require("admin", accounts.invites))
+	}
 	mux.HandleFunc("GET /api/me", accounts.me)
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) { accounts.auth(w, r, false) })
 	mux.HandleFunc("POST /api/register", func(w http.ResponseWriter, r *http.Request) { accounts.auth(w, r, true) })
@@ -706,6 +738,9 @@ func main() {
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	server := &http.Server{Addr: env("RUNEAMP_LISTEN", ":8080"), Handler: guard(mux, "", ""), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	a.startRightsMail()
+	accounts.startRegistrationMail()
+	accounts.startEmailVerification()
+	a.resumeRightsSearch()
 	log.Printf("RuneAmp listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

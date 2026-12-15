@@ -120,6 +120,14 @@ func (a *App) moveEntry(w http.ResponseWriter, r *http.Request) {
 		t.Name = path.Base(newPath)
 		updated[id] = t
 	}
+	if info.IsDir() && a.rightsEnabled {
+		// Explicit directory rules move with the directory; the new ancestors
+		// may further restrict them. Do not silently overwrite a destination rule.
+		if _, e = tx.Exec("UPDATE publication_folders SET path=?||substr(path,length(?)+1) WHERE source=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')", p.Destination, p.Path, p.Source, p.Path, p.Path, p.Path); e != nil {
+			fail(w, 409, "Конфликт правил публикации папки")
+			return
+		}
+	}
 	if e = unix.Renameat2(int(from.Fd()), path.Base(p.Path), int(to.Fd()), path.Base(p.Destination), unix.RENAME_NOREPLACE); e != nil {
 		fail(w, 409, "Не удалось переместить: "+e.Error())
 		return

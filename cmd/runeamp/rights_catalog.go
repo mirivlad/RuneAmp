@@ -1,0 +1,324 @@
+package main
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const rightsCatalogMaxUpload = 64 << 20
+const rightsCatalogMaxPlain = 192 << 20
+const rightsCatalogMaxRows = 1200000
+
+type rightsCatalogRecord struct {
+	SHA      string `json:"sha256"`
+	MD5      string `json:"md5"`
+	Filename string `json:"filename"`
+	Title    string `json:"title"`
+	Author   string `json:"author"`
+	Format   string `json:"format"`
+	Path     string `json:"path"`
+	URL      string `json:"url"`
+	License  string `json:"license"`
+	Evidence string `json:"evidence"`
+}
+
+func validCatalogHash(v string, n int) bool {
+	if v == "" {
+		return true
+	}
+	if len(v) != 2*n {
+		return false
+	}
+	_, e := hex.DecodeString(v)
+	return e == nil
+}
+func validArchivePath(p string) bool {
+	p = strings.TrimPrefix(p, "/")
+	return p != "" && len(p) <= 2048 && path.Clean(p) == p && p != "." && p != ".." && !strings.HasPrefix(p, "../") && !strings.ContainsAny(p, "\\\x00\r\n")
+}
+func catalogRecordValid(v rightsCatalogRecord) bool {
+	return validCatalogHash(v.SHA, 32) && validCatalogHash(v.MD5, 16) &&
+		(v.SHA != "" || v.MD5 != "" || v.Filename != "" || v.Title != "" && v.Author != "" || v.Path != "") &&
+		len(v.Filename) <= 512 && !strings.ContainsAny(v.Filename, "/\\\x00\r\n") && len(v.Title) <= 512 && len(v.Author) <= 512 && len(v.Format) <= 24 &&
+		(v.Path == "" || validArchivePath(v.Path)) && validRightsURL(v.URL) &&
+		(v.License == "" || validLicense(v.License) && v.License != "unknown" && len(v.Evidence) >= 4) && len(v.Evidence) <= 8192
+}
+func modlandRecord(line string) (rightsCatalogRecord, error) {
+	v := rightsCatalogRecord{}
+	if len(line) < 34 || line[32] != ' ' {
+		return v, errors.New("ожидается MD5 и путь ModLand")
+	}
+	v.MD5 = strings.ToLower(line[:32])
+	v.Path = strings.TrimSpace(line[33:])
+	if !validArchivePath(v.Path) || !validCatalogHash(v.MD5, 16) {
+		return v, errors.New("некорректный MD5 или путь")
+	}
+	parts := strings.Split(v.Path, "/")
+	if len(parts) < 2 {
+		return v, errors.New("нет каталога формата")
+	}
+	v.Filename = path.Base(v.Path)
+	if len(parts) >= 3 {
+		v.Author = parts[1]
+	}
+	v.Format = strings.ToLower(strings.TrimPrefix(path.Ext(v.Filename), "."))
+	if len(v.Format) > 24 || formatInfo(v.Format).Family == "" {
+		v.Format = ""
+	}
+	if parts[0] == "HVSC" {
+		v.Author = ""
+		for i, s := range parts {
+			if strings.EqualFold(s, "MUSICIANS") && len(parts) > i+3 {
+				v.Author = parts[i+2]
+				break
+			}
+		}
+	}
+	v.URL = (&url.URL{Scheme: "https", Host: "ftp.modland.com", Path: "/pub/modules/" + v.Path}).String()
+	v.Evidence = "ModLand: " + v.Path
+	return v, nil
+}
+func openCatalogPayload(data []byte, kind string) (io.Reader, func(), error) {
+	if kind != "modland" || !bytes.HasPrefix(data, []byte("PK\x03\x04")) {
+		return bytes.NewReader(data), func() {}, nil
+	}
+	z, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if e != nil {
+		return nil, nil, e
+	}
+	if len(z.File) != 1 || path.Base(z.File[0].Name) != "allmods_md5.txt" || z.File[0].UncompressedSize64 > rightsCatalogMaxPlain || z.File[0].FileInfo().IsDir() {
+		return nil, nil, errors.New("ожидается официальный ZIP allmods_md5.txt")
+	}
+	f, e := z.File[0].Open()
+	if e != nil {
+		return nil, nil, e
+	}
+	return f, func() { f.Close() }, nil
+}
+
+// Import complete snapshots atomically. No network I/O in the transaction.
+// On a parse error, cancellation or empty file the old catalog remains intact.
+func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []byte) (int, error) {
+	if !validRightsCatalogKind(id, kind) {
+		return 0, errors.New("неизвестный каталог или формат")
+	}
+	if kind == "sndh-zip" || kind == "amp-html" {
+		var e error
+		if kind == "sndh-zip" {
+			data, e = sndhCatalogJSONL(ctx, data)
+		} else {
+			data, e = ampCatalogJSONL(data)
+		}
+		if e != nil {
+			return 0, e
+		}
+		kind = "jsonl"
+	}
+	reader, closeFn, e := openCatalogPayload(data, kind)
+	if e != nil {
+		return 0, e
+	}
+	defer closeFn()
+	tx, e := a.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	if _, e = tx.ExecContext(ctx, "DELETE FROM rights_catalog WHERE provider=?", id); e != nil {
+		return 0, e
+	}
+	stmt, e := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO rights_catalog(provider,record_key,sha,md5,filename,title,author,format,archive_path,source,license,evidence,display_author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if e != nil {
+		return 0, e
+	}
+	defer stmt.Close()
+	count, records := 0, 0
+	insert := func(v rightsCatalogRecord) error {
+		records++
+		if records > rightsCatalogMaxRows {
+			return errors.New("слишком много записей")
+		}
+		if !catalogRecordValid(v) {
+			return errors.New("некорректные поля каталога")
+		}
+		// Catalog rows are informational only, including all imported license fields.
+		raw, _ := json.Marshal(v)
+		archivePath := ""
+		if v.Path != "" {
+			archivePath = strings.ToLower("/" + strings.TrimLeft(v.Path, "/"))
+		}
+		r, e := stmt.ExecContext(ctx, id, rightsDigest(string(raw)), strings.ToLower(v.SHA), strings.ToLower(v.MD5), rightsKey(v.Filename), rightsKey(v.Title), rightsKey(v.Author), strings.ToLower(v.Format), archivePath, v.URL, v.License, v.Evidence, v.Author)
+		if e != nil {
+			return e
+		}
+		n, e := r.RowsAffected()
+		count += int(n)
+		return e
+	}
+	limited := &io.LimitedReader{R: reader, N: rightsCatalogMaxPlain + 1}
+	scanner := bufio.NewScanner(limited)
+	scanner.Buffer(make([]byte, 65536), 65536)
+	var stilPath string
+	var stilText strings.Builder
+	flush := func() error {
+		if stilPath == "" {
+			return nil
+		}
+		text := trimRightsText(stilText.String(), 2000)
+		v := rightsCatalogRecord{Path: stilPath, Filename: path.Base(stilPath), Format: "sid", URL: "https://hvsc.c64.org/info", Evidence: "STIL: " + stilPath + "\n" + text}
+		// Only provenance is imported; comments often refer to the original
+		// composition, a cover, or one subsong rather than a whole file.
+		e := insert(v)
+		stilPath = ""
+		stilText.Reset()
+		return e
+	}
+	line := 0
+	for scanner.Scan() {
+		line++
+		if e = ctx.Err(); e != nil {
+			return 0, e
+		}
+		raw := strings.TrimRight(scanner.Text(), "\r")
+		if !utf8.ValidString(raw) {
+			raw = strings.ToValidUTF8(raw, "�")
+		}
+		if kind == "stil" {
+			if strings.HasPrefix(raw, "/") {
+				if e = flush(); e != nil {
+					return 0, fmt.Errorf("строка %d: %w", line, e)
+				}
+				if validArchivePath(raw) && strings.EqualFold(path.Ext(raw), ".sid") {
+					stilPath = raw
+				}
+			} else if stilPath != "" && stilText.Len() < 8000 {
+				stilText.WriteString(raw + "\n")
+			}
+			continue
+		}
+		if strings.TrimSpace(raw) == "" || strings.HasPrefix(raw, "#") {
+			continue
+		}
+		var v rightsCatalogRecord
+		if kind == "modland" {
+			v, e = modlandRecord(raw)
+		} else {
+			dec := json.NewDecoder(strings.NewReader(raw))
+			dec.DisallowUnknownFields()
+			e = dec.Decode(&v)
+			if e == nil {
+				var extra any
+				if dec.Decode(&extra) != io.EOF {
+					e = errors.New("ожидается одна JSON-запись в строке")
+				}
+			}
+		}
+		if e == nil {
+			e = insert(v)
+		}
+		if e != nil {
+			return 0, fmt.Errorf("строка %d: %w", line, e)
+		}
+	}
+	if e = scanner.Err(); e != nil {
+		return 0, e
+	}
+	if limited.N <= 0 {
+		return 0, errors.New("слишком большой распакованный каталог")
+	}
+	if kind == "stil" {
+		if e = flush(); e != nil {
+			return 0, e
+		}
+	}
+	if count == 0 {
+		return 0, errors.New("каталог пуст")
+	}
+	if _, e = tx.ExecContext(ctx, "INSERT INTO rights_catalog_state(provider,updated,count) VALUES(?,?,?) ON CONFLICT(provider) DO UPDATE SET updated=excluded.updated,count=excluded.count", id, time.Now().Unix(), count); e != nil {
+		return 0, e
+	}
+	if e = tx.Commit(); e != nil {
+		return 0, e
+	}
+	return count, nil
+}
+func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
+	id, kind := r.URL.Query().Get("provider"), r.URL.Query().Get("format")
+	if !validRightsCatalogKind(id, kind) {
+		fail(w, 400, "Неизвестный каталог или формат")
+		return
+	}
+	if !a.rightsSearchMu.TryLock() {
+		fail(w, 409, "Дождитесь окончания операции поиска")
+		return
+	}
+	defer a.rightsSearchMu.Unlock()
+	if a.rightsSearchCancel != nil {
+		fail(w, 409, "Остановите задание поиска перед импортом")
+		return
+	}
+	var state string
+	if e := a.db.QueryRow("SELECT state FROM rights_search_job WHERE id=1").Scan(&state); e != nil {
+		fail(w, 500, "Ошибка БД")
+		return
+	}
+	if state == "paused" || state == "running" {
+		fail(w, 409, "Завершите или отмените текущее задание поиска")
+		return
+	}
+	if !a.rightsLookupMu.TryLock() {
+		fail(w, 409, "Выполняется другой поиск")
+		return
+	}
+	defer a.rightsLookupMu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	var b []byte
+	var e error
+	if r.URL.Query().Get("download") == "1" {
+		switch {
+		case id == "modland" && kind == "modland":
+			c := archiveClient()
+			c.Timeout = 90 * time.Second
+			b, e = archiveGet(ctx, c, "https://ftp.modland.com/pub/documents/allmods_md5.zip", rightsCatalogMaxUpload)
+		case id == "sndh" && kind == "sndh-zip":
+			b, e = downloadSNDHIndex(ctx)
+			if e != nil {
+				fail(w, 400, "SNDH: "+e.Error())
+				return
+			}
+		default:
+			fail(w, 400, "Автозагрузка доступна для ModLand и настроенного SNDH ZIP")
+			return
+		}
+	} else {
+		limit := int64(rightsCatalogMaxUpload)
+		if kind == "sndh-zip" {
+			limit = sndhCatalogMaxUpload
+		}
+		b, e = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	}
+	if e != nil {
+		fail(w, 400, "Не удалось получить каталог (лимит 64 МиБ, SNDH ZIP — 192 МиБ)")
+		return
+	}
+	count, e := a.importRightsCatalog(ctx, id, kind, b)
+	if e != nil {
+		fail(w, 400, "Импорт не выполнен: "+e.Error())
+		return
+	}
+	respond(w, map[string]any{"count": count, "provider": id})
+}

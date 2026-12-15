@@ -79,47 +79,75 @@ func (a *App) rightsCandidates(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		out[id] = []licenseCandidate{}
-		dir := path.Dir(t.Path)
-		stem := strings.TrimSuffix(t.Path, path.Ext(t.Path))
-		paths := []string{t.Path + ".license", stem + ".license", stem + ".nfo", path.Join(dir, "LICENSE"), path.Join(dir, "LICENSE.txt"), path.Join(dir, "COPYING"), path.Join(dir, "COPYING.txt"), path.Join(dir, "license.txt")}
-		seen := map[string]bool{}
-		for _, p := range paths {
-			if seen[p] {
-				continue
-			}
-			seen[p] = true
-			key := t.Source + "\x00" + p
-			if _, exists := cache[key]; !exists {
-				cache[key] = nil
-				f, e := a.roots[t.Source].Open(p)
-				if e != nil {
-					continue
-				}
-				st, e := f.Stat()
-				if e != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
-					f.Close()
-					continue
-				}
-				b, e := io.ReadAll(io.LimitReader(f, 65536))
-				f.Close()
-				if e != nil {
-					continue
-				}
-				text := string(b)
-				license := detectLicense(text)
-				if license == "" {
-					continue
-				}
-				if len([]rune(text)) > 1000 {
-					text = string([]rune(text)[:1000])
-				}
-				cache[key] = &licenseCandidate{License: license, Source: t.Source + "/" + p, Text: text}
-			}
-			if c := cache[key]; c != nil {
-				out[id] = append(out[id], *c)
-			}
-		}
+		out[id] = a.localRightsCandidates(t, cache)
 	}
 	respond(w, out)
+}
+
+func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate) []licenseCandidate {
+	out := []licenseCandidate{}
+	dir := path.Dir(t.Path)
+	stem := strings.TrimSuffix(t.Path, path.Ext(t.Path))
+	paths := []string{t.Path + ".license", stem + ".license", stem + ".nfo", stem + ".txt"}
+	// Release documentation often lives beside a module or one folder above
+	// it. Keep ancestor search bounded, and treat these texts as candidates.
+	for i := 0; i < 3; i++ {
+		for _, name := range []string{"LICENSE", "LICENSE.txt", "COPYING", "COPYING.txt", "license.txt", "README", "README.txt", "README.TXT", "README.md", "readme.txt", "FILE_ID.DIZ", "file_id.diz", "RELEASE.NFO", "release.nfo", "readme.1st"} {
+			paths = append(paths, path.Join(dir, name))
+		}
+		if dir == "." || dir == "/" {
+			break
+		}
+		dir = path.Dir(dir)
+	}
+	seen := map[string]bool{}
+	for _, p := range paths {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		key := t.Source + "\x00" + p
+		if _, exists := cache[key]; !exists {
+			cache[key] = nil
+			f, e := a.roots[t.Source].Open(p)
+			if e != nil {
+				continue
+			}
+			st, e := f.Stat()
+			if e != nil || !st.Mode().IsRegular() || st.Size() > 65536 {
+				f.Close()
+				continue
+			}
+			b, e := io.ReadAll(io.LimitReader(f, 65536))
+			f.Close()
+			if e != nil {
+				continue
+			}
+			text := string(b)
+			license := detectLicense(text)
+			if formatInfo(t.Format).Family != "audio" {
+				license = retroLicenseHint(text)
+			}
+			if license == "" {
+				continue
+			}
+			if len([]rune(text)) > 1000 {
+				text = string([]rune(text)[:1000])
+			}
+			cache[key] = &licenseCandidate{License: license, Source: t.Source + "/" + p, Text: text}
+		}
+		if c := cache[key]; c != nil {
+			out = append(out, *c)
+		}
+	}
+	// Use the same rooted file validation as playback. Embedded metadata is
+	// per-file evidence and never enters the directory cache.
+	switch formatInfo(t.Format).Family {
+	case "tracker", "chiptune", "audio":
+		if _, f, e := a.get(t.ID); e == nil {
+			out = append(out, embeddedRightsCandidates(t, f)...)
+			f.Close()
+		}
+	}
+	return out
 }
