@@ -91,7 +91,7 @@ func (a *App) searchState() (rightsSearchStatus, error) {
 		return s, e
 	}
 	rows.Close()
-	if s.State == "running" {
+	{
 		job := a.catalogJobState()
 		if job.State == "downloading" || job.State == "indexing" {
 			s.Catalog = &job
@@ -206,6 +206,17 @@ func (a *App) resumeRightsSearch() {
 	}
 }
 func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
+	// Read-only progress remains available during explicit catalog imports.
+	if r.Method == "GET" {
+		s, e := a.searchState()
+		if e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		respond(w, s)
+		return
+	}
+
 	if !a.rightsSearchMu.TryLock() {
 		fail(w, 409, "Выполняется импорт каталога или другая операция поиска")
 		return

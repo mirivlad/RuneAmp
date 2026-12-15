@@ -35,7 +35,10 @@ func sndhCatalogJSONL(ctx context.Context, data []byte) ([]byte, error) {
 	var output bytes.Buffer
 	enc := json.NewEncoder(&output)
 	var total uint64
-	for _, f := range z.File {
+	for i, f := range z.File {
+		if i%128 == 0 {
+			catalogParsed(ctx, i)
+		}
 		if e = ctx.Err(); e != nil {
 			return nil, e
 		}

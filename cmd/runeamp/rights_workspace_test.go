@@ -132,6 +132,11 @@ func TestRightsCatalogBackgroundImport(t *testing.T) {
 	a.rightsSearchMu.Lock()
 	w = httptest.NewRecorder()
 	a.rightsSearchControl(w, httptest.NewRequest("GET", "/search", nil))
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	w = httptest.NewRecorder()
+	a.rightsSearchControl(w, httptest.NewRequest("POST", "/search", strings.NewReader(`{"action":"start"}`)))
 	a.rightsSearchMu.Unlock()
 	if w.Code != 409 {
 		t.Fatal(w.Code)

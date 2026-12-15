@@ -32,6 +32,9 @@ func (a *App) initRightsProviders() error {
  CREATE TABLE IF NOT EXISTS rights_provider_stats(provider TEXT PRIMARY KEY,lookups INTEGER NOT NULL DEFAULT 0,matches INTEGER NOT NULL DEFAULT 0,candidates INTEGER NOT NULL DEFAULT 0,errors INTEGER NOT NULL DEFAULT 0,last_attempt INTEGER NOT NULL DEFAULT 0,blocked_until INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS rights_catalog_state(provider TEXT PRIMARY KEY,updated INTEGER NOT NULL,count INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS rights_catalog_refresh(provider TEXT PRIMARY KEY,attempted INTEGER NOT NULL,error TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS rights_catalog_active(provider TEXT PRIMARY KEY,storage TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS rights_catalog_versions(provider TEXT NOT NULL,storage TEXT PRIMARY KEY);
+
  CREATE TABLE IF NOT EXISTS rights_catalog(provider TEXT NOT NULL,record_key TEXT NOT NULL,sha TEXT NOT NULL DEFAULT '',md5 TEXT NOT NULL DEFAULT '',filename TEXT NOT NULL DEFAULT '',title TEXT NOT NULL DEFAULT '',author TEXT NOT NULL DEFAULT '',format TEXT NOT NULL DEFAULT '',archive_path TEXT NOT NULL DEFAULT '',source TEXT NOT NULL,license TEXT NOT NULL DEFAULT '',evidence TEXT NOT NULL DEFAULT '',display_author TEXT NOT NULL DEFAULT '',PRIMARY KEY(provider,record_key));
  CREATE INDEX IF NOT EXISTS rights_catalog_sha ON rights_catalog(provider,sha) WHERE sha<>'';
  CREATE INDEX IF NOT EXISTS rights_catalog_md5 ON rights_catalog(provider,md5) WHERE md5<>'';
@@ -252,8 +255,8 @@ func (a *App) catalogRightsLookup(id string, in rightsLookup) []archiveHint {
 	var queries []string
 	var args []any
 	add := func(where string, values ...any) {
-		queries = append(queries, "SELECT "+columns+" FROM rights_catalog WHERE provider=? AND "+where)
-		args = append(args, id)
+		queries = append(queries, "SELECT "+columns+" FROM rights_catalog WHERE provider=coalesce((SELECT storage FROM rights_catalog_active WHERE provider=?),?) AND "+where)
+		args = append(args, id, id)
 		args = append(args, values...)
 	}
 	if in.SHA != "" {

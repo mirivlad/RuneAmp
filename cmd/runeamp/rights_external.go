@@ -198,7 +198,7 @@ func archiveGet(ctx context.Context, c *http.Client, raw string, limit int64) ([
 	if resp.ContentLength > limit {
 		return nil, fmt.Errorf("Размер ответа %d байт превышает лимит %d байт", resp.ContentLength, limit)
 	}
-	b, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	b, e := io.ReadAll(io.LimitReader(catalogDownloadBody(ctx, resp.Body, resp.ContentLength), limit+1))
 	if e != nil {
 		return nil, archiveNetworkFailure(e)
 	}

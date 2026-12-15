@@ -446,7 +446,7 @@ function applyRole(){
 }
 async function setIdentity(id:Identity){
  const changed=identity.name!==id.name||identity.role!==id.role,first=!identityReady,oldRole=identity.role;
- if(changed){rightsPolicyEpoch++;rightsPolicyReady=false;rightsPolicySaving=false;rightsPolicyControls();rightsCatalogEpoch++;rightsCatalogActive=false;rightsCatalogLastState='';rightsProviderEpoch++;rightsAuthorEpoch++;rightsSiteEpoch++;el('rightsAuthorSiteList').replaceChildren();el('rightsAuthorSiteStatus').textContent='';input('rightsAuthorSiteName').value='';input('rightsAuthorSiteURL').value='';el('rightsProvidersList').replaceChildren();el('rightsAuthorList').replaceChildren();el('rightsAuthorStatus').textContent='';rightsGeneration++;usersEpoch++;usersCursor='';el('usersList').replaceChildren();el('invitesList').replaceChildren();input('inviteCode').value='';el('inviteCreated').hidden=true;btn('tabUsers').textContent='Пользователи';folderRightEpoch++;folderRightTarget=undefined;if(el<HTMLDialogElement>('folderRightsDialog').open)el<HTMLDialogElement>('folderRightsDialog').close();rightsJobEpoch++;rightsJobCursor='';rightsJobLastState='';el('rightsJobReviewList').replaceChildren();el('rightsJobStatus').textContent='';claimReviewEpoch++;claimReview=undefined;if(el<HTMLDialogElement>('rightsClaimDialog').open)el<HTMLDialogElement>('rightsClaimDialog').close();el('rightsClaimPossible').replaceChildren();el('rightsClaimExact').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsExternalResults').replaceChildren();el('rightsMailStatus').textContent='';btn('tabClaims').textContent='Обращения';btn('adminNav').title='Управление';delete btn('adminNav').dataset.rightsPending;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
+ if(changed){rightsPolicyEpoch++;rightsPolicyReady=false;rightsPolicySaving=false;rightsPolicyControls();rightsCatalogEpoch++;rightsCatalogActive=false;rightsCatalogLastState='';el('rightsCatalogStatus').textContent='Загрузка состояния каталогов…';el('rightsCatalogPollStatus').textContent='';paintCatalogBar('rightsCatalogProgress');paintCatalogBar('rightsJobCatalogProgress');rightsProviderEpoch++;rightsAuthorEpoch++;rightsSiteEpoch++;el('rightsAuthorSiteList').replaceChildren();el('rightsAuthorSiteStatus').textContent='';input('rightsAuthorSiteName').value='';input('rightsAuthorSiteURL').value='';el('rightsProvidersList').replaceChildren();el('rightsAuthorList').replaceChildren();el('rightsAuthorStatus').textContent='';rightsGeneration++;usersEpoch++;usersCursor='';el('usersList').replaceChildren();el('invitesList').replaceChildren();input('inviteCode').value='';el('inviteCreated').hidden=true;btn('tabUsers').textContent='Пользователи';folderRightEpoch++;folderRightTarget=undefined;if(el<HTMLDialogElement>('folderRightsDialog').open)el<HTMLDialogElement>('folderRightsDialog').close();rightsJobEpoch++;rightsJobCursor='';rightsJobLastState='';el('rightsJobReviewList').replaceChildren();el('rightsJobStatus').textContent='';claimReviewEpoch++;claimReview=undefined;if(el<HTMLDialogElement>('rightsClaimDialog').open)el<HTMLDialogElement>('rightsClaimDialog').close();el('rightsClaimPossible').replaceChildren();el('rightsClaimExact').replaceChildren();el<HTMLTextAreaElement>('rightsClaimNote').value='';el('rightsExternalResults').replaceChildren();el('rightsMailStatus').textContent='';btn('tabClaims').textContent='Обращения';btn('adminNav').title='Управление';delete btn('adminNav').dataset.rightsPending;rightsTracks=[];rightsChosen.clear();rightsEditing=[];el('rightsResults').replaceChildren();el('rightsClaims').replaceChildren();el('rightsCandidates').replaceChildren();el<HTMLTextAreaElement>('rightsEvidence').value='';el<HTMLTextAreaElement>('rightsCredit').value='';if(el<HTMLDialogElement>('rightsDialog').open)el<HTMLDialogElement>('rightsDialog').close();treeReady=false;fullLibraryReady=false;treeRequest=undefined;fullLibraryRequest=undefined;groupCache.clear();library=[];auditAbort?.abort();if(auditDialog.open)auditDialog.close();auditResults=[];el('auditResults').replaceChildren();btn('auditDownload').disabled=true;}
  if(changed){if(!first)leaveStation();stationAdminEpoch++;el('stationForm').hidden=true;el('stationGenerator').hidden=true;el('stationAdminList').replaceChildren();adminSkinGeneration++;el('serverSkinGrid').replaceChildren();el('serverSkinStatus').textContent='';recordListening(false);identity=id;saved=[];el('publicLists').replaceChildren();el('personalLists').replaceChildren();el('listsCatalog').replaceChildren();el('adminLists').replaceChildren();el('listDetails').replaceChildren();el('listDetails').hidden=true;el('listEditor').hidden=true;el('editorTracks').replaceChildren();el('editorLibrary').replaceChildren();el('folderContents').replaceChildren();el('wszActionMenu').hidden=true;el('wszActionMenu').replaceChildren();input('playlistName').value='';input('editorName').value='';adminDir='.';adminSelected.clear();librarySelection.clear();moveClipboard=[];if(el<HTMLDialogElement>('duplicateDialog').open)el<HTMLDialogElement>('duplicateDialog').close();if(el<HTMLDialogElement>('zxartDialog').open)el<HTMLDialogElement>('zxartDialog').close();if(el<HTMLDialogElement>('metadataDialog').open)el<HTMLDialogElement>('metadataDialog').close();if(el<HTMLDialogElement>('appendDialog').open)el<HTMLDialogElement>('appendDialog').close();el('uploadStatus').textContent='';el('deleteStatus').textContent='';if(serviceActions.open)serviceActions.close();if(el<HTMLDialogElement>('shareDialog').open)el<HTMLDialogElement>('shareDialog').close();if(el<HTMLDialogElement>('shareListDialog').open)el<HTMLDialogElement>('shareListDialog').close();browseGeneration++;if(libraryView!=='all'){libraryView='all';el('libraryTitle').textContent='Библиотека';btn('allTracks').hidden=true}readTaste();if(active&&queue[current]&&!queue[current].file)noteRecent(queue[current])}
  identityReady=true;if(changed&&!first&&sharedToken)void loadSharedQueue();if(identity.role==='admin'){void refreshRightsSummary();void refreshUsersSummary()}void restoreSmartStation();
  if(first||changed){void loadPublicStations();applyRole();renderLibrary();renderQueue();if(oldRole==='admin'&&id.role!=='admin'&&location.pathname==='/admin')window.history.replaceState(null,'','/');routePage();await fetchSaved()}
@@ -1776,31 +1776,32 @@ async function findRights(){
 type RightsJob={state:string,scope:string,error?:string,catalog?:RightsCatalogJob,catalogWarnings?:string[],total:number,pending:number,applied:number,review:number,missing:number,failed:number,skipped:number};
 type RightsJobHint={author?:string,license?:string,source?:string,text?:string,status?:string,provider?:string};
 type RightsJobResult={id:string,name:string,state:string,updated:number,error?:string,local:RightsJobHint[]|null,external:RightsJobHint[]|null};
-let rightsJobCursor='',rightsJobEpoch=0,rightsJobBusy=false,rightsJobLastState='';
+let rightsJobCursor='',rightsJobEpoch=0,rightsJobBusy=false,rightsJobLastState='',rightsJobPolling=false,rightsJobPollEpoch=0;
 const rightsJobScopeLabels:Record<string,string>={retro:'Трекеры и чиптюн',tracker:'Трекерные модули',chiptune:'Чиптюн',audio:'Обычные аудиофайлы',all:'Вся библиотека'};
 const rightsJobLabels:Record<string,string>={idle:'Не запущен',running:'Выполняется',paused:'Приостановлен',done:'Завершён',failed:'Ошибка',cancelled:'Отменён'};
 function paintRightsJob(s:RightsJob){
  const progress=el<HTMLProgressElement>('rightsJobProgress');progress.max=Math.max(1,s.total);progress.value=s.total-s.pending;
  el('rightsJobStatus').textContent=(rightsJobLabels[s.state]??s.state)+' · '+(s.total-s.pending)+' / '+s.total+' · Присвоено: '+s.applied+' · На проверку: '+s.review+' · Не найдено: '+s.missing+' · Ошибки: '+s.failed+' · Пропущено: '+s.skipped+(s.state!=='idle'?' · '+(rightsJobScopeLabels[s.scope]??s.scope):'')+(s.error?' · '+s.error:'');
- if(s.catalog){const label=({modland:'ModLand',demozoo:'Demozoo',scene:'Scene.org',hvsc:'HVSC / STIL',sndh:'SNDH Archive'} as Record<string,string>)[s.catalog.provider??'']??s.catalog.provider??'';el('rightsJobStatus').textContent+=' · '+label+': '+(s.catalog.state==='downloading'?'скачивание каталога…':'индексация каталога…')}
+ if(s.catalog)el('rightsJobStatus').textContent+=' · '+catalogProgressText(s.catalog);
+ paintCatalogBar('rightsJobCatalogProgress',s.catalog);
  if(s.catalogWarnings?.length)el('rightsJobStatus').textContent+=' · '+s.catalogWarnings.join(' · ');
 
- btn('rightsJobStart').disabled=rightsJobBusy||['running','paused'].includes(s.state);
- select('rightsJobScope').disabled=rightsJobBusy||['running','paused'].includes(s.state);input('rightsJobRecheck').disabled=select('rightsJobScope').disabled;if(['running','paused'].includes(s.state))select('rightsJobScope').value=s.scope;
+ btn('rightsJobStart').disabled=rightsJobBusy||!!s.catalog||['running','paused'].includes(s.state);
+ select('rightsJobScope').disabled=rightsJobBusy||!!s.catalog||['running','paused'].includes(s.state);input('rightsJobRecheck').disabled=select('rightsJobScope').disabled;if(['running','paused'].includes(s.state))select('rightsJobScope').value=s.scope;
  btn('rightsJobPause').disabled=rightsJobBusy||s.state!=='running';
- btn('rightsJobResume').disabled=rightsJobBusy||!['paused','failed'].includes(s.state);
+ btn('rightsJobResume').disabled=rightsJobBusy||!!s.catalog||!['paused','failed'].includes(s.state);
  btn('rightsJobCancel').disabled=rightsJobBusy||!['running','paused','failed'].includes(s.state);
  const done=rightsJobLastState==='running'&&s.state==='done';rightsJobLastState=s.state;
  if(done&&rightsWorkspace==='journal')void loadRightsJobReview('');
 }
 async function refreshRightsJob(){
- if(identity.role!=='admin'||adminTab!=='rights'||location.pathname!=='/admin'||rightsJobBusy||rightsWorkspace!=='automatic')return;
- const owner=identity;
- try{const s=await api<RightsJob>('admin/rights/search');if(owner===identity&&!rightsJobBusy&&adminTab==='rights')paintRightsJob(s)}catch(e){if(owner===identity)el('rightsJobStatus').textContent=String(e)}
+ if(identity.role!=='admin'||adminTab!=='rights'||location.pathname!=='/admin'||rightsJobBusy||rightsJobPolling||rightsWorkspace!=='automatic')return;
+ const owner=identity,epoch=rightsJobPollEpoch;rightsJobPolling=true;
+ try{const s=await api<RightsJob>('admin/rights/search','GET',undefined,AbortSignal.timeout(10000));if(owner===identity&&epoch===rightsJobPollEpoch&&!rightsJobBusy&&adminTab==='rights')paintRightsJob(s)}catch(e){if(owner===identity&&epoch===rightsJobPollEpoch)el('rightsJobStatus').textContent='Не удалось обновить состояние поиска; повторяем запрос. '+String(e)}finally{rightsJobPolling=false}
 }
 async function rightsJobAction(action:string){
  if(rightsJobBusy||identity.role!=='admin')return;
- rightsJobBusy=true;select('rightsJobScope').disabled=true;
+ rightsJobBusy=true;rightsJobPollEpoch++;select('rightsJobScope').disabled=true;
  for(const id of ['rightsJobStart','rightsJobPause','rightsJobResume','rightsJobCancel'])btn(id).disabled=true;
  const owner=identity;
  try{const s=await api<RightsJob>('admin/rights/search','POST',JSON.stringify({action,scope:select('rightsJobScope').value,recheck:input('rightsJobRecheck').checked}));if(owner===identity){rightsJobBusy=false;paintRightsJob(s)}}catch(e){if(owner===identity)message(String(e))}finally{rightsJobBusy=false;if(owner===identity)void refreshRightsJob()}
@@ -2012,7 +2013,7 @@ function paintRightsProviders(rows:RightsProviderView[]){
  const box=el('rightsProvidersList');box.replaceChildren();
  for(const v of rows){
   const row=document.createElement('article');row.className='rights-provider-row';
-  const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=v.enabled;check.disabled=rightsProviderBusy||!v.available;check.setAttribute('aria-label','Источник '+v.name);label.append(check,' '+v.name);row.append(label);
+  const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=v.enabled;check.dataset.available=String(v.available);check.disabled=rightsProviderBusy||rightsCatalogActive||rightsCatalogSubmitting||!v.available;check.setAttribute('aria-label','Источник '+v.name);label.append(check,' '+v.name);row.append(label);
   const p=document.createElement('p');p.textContent=(v.available?(v.enabled?'Включён':'Отключён'):'Не настроен')+(v.local?' · локальный':' · внешний')+(v.count?' · '+v.count.toLocaleString('ru-RU')+' записей':'')+(v.updated?' · '+new Date(v.updated*1000).toLocaleDateString('ru-RU'):'')+' · проверок '+v.lookups+' · совпадений '+v.matches+' · кандидатов '+v.candidates+' · ошибок '+v.errors+(v.backoff*1000>Date.now()?' · пауза до '+new Date(v.backoff*1000).toLocaleTimeString('ru-RU'):'');row.append(p);
   if(v.official){
    const info=document.createElement('p');info.className='muted';
@@ -2021,13 +2022,14 @@ function paintRightsProviders(rows:RightsProviderView[]){
    if(v.refreshError)info.textContent+=' · '+v.refreshError+(v.count?'; используется прежний индекс':'');
    row.append(info)
   }
-  check.onchange=async()=>{if(rightsProviderBusy||identity.role!=='admin')return;const owner=identity;rightsProviderBusy=true;box.querySelectorAll('input').forEach(c=>c.disabled=true);el('rightsProvidersStatus').textContent='Сохранение…';try{const result=await api<RightsProviderView[]>('admin/rights/providers','PUT',JSON.stringify({id:v.id,enabled:check.checked}));if(owner!==identity)return;rightsProviderBusy=false;paintRightsProviders(result);el('rightsProvidersStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity){rightsProviderBusy=false;paintRightsProviders(rows);el('rightsProvidersStatus').textContent=String(e)}}finally{rightsProviderBusy=false}};
+  check.onchange=async()=>{if(rightsProviderBusy||rightsCatalogActive||identity.role!=='admin')return;const owner=identity;rightsProviderEpoch++;rightsProviderBusy=true;box.querySelectorAll('input').forEach(c=>c.disabled=true);el('rightsProvidersStatus').textContent='Сохранение…';try{const result=await api<RightsProviderView[]>('admin/rights/providers','PUT',JSON.stringify({id:v.id,enabled:check.checked}));if(owner!==identity)return;rightsProviderBusy=false;paintRightsProviders(result);el('rightsProvidersStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity){rightsProviderBusy=false;paintRightsProviders(rows);el('rightsProvidersStatus').textContent=String(e)}}finally{rightsProviderBusy=false}};
   box.append(row)
  }
 }
 async function loadRightsProviders(){
  if(identity.role!=='admin'||rightsProviderBusy)return;const owner=identity,epoch=++rightsProviderEpoch;
- try{const rows=await api<RightsProviderView[]>('admin/rights/providers');if(owner===identity&&epoch===rightsProviderEpoch&&!rightsProviderBusy)paintRightsProviders(rows)}catch(e){if(owner===identity)el('rightsProvidersStatus').textContent=String(e)}
+ if(!el('rightsProvidersList').children.length)el('rightsProvidersStatus').textContent='Загрузка источников…';
+ try{const rows=await api<RightsProviderView[]>('admin/rights/providers','GET',undefined,AbortSignal.timeout(10000));if(owner===identity&&epoch===rightsProviderEpoch&&!rightsProviderBusy){paintRightsProviders(rows);if(el('rightsProvidersStatus').textContent==='Загрузка источников…')el('rightsProvidersStatus').textContent=''}}catch(e){if(owner===identity)el('rightsProvidersStatus').textContent=String(e)}
 }
 btn('rightsProvidersRefresh').onclick=()=>void loadRightsProviders();
 function catalogSelection(){
@@ -2042,40 +2044,66 @@ function catalogSelection(){
 
 }
 select('rightsCatalogProvider').onchange=catalogSelection;catalogSelection();
-type RightsCatalogJob={state:string,provider?:string,count:number,error?:string};
-let rightsCatalogActive=false,rightsCatalogSubmitting=false,rightsCatalogEpoch=0,rightsCatalogLastState='';
+type RightsCatalogJob={state:string,provider?:string,count:number,error?:string,phase?:string,started?:number,updated?:number,bytes?:number,totalBytes?:number,bytesPerSecond?:number,processed?:number};
+let rightsCatalogActive=false,rightsCatalogSubmitting=false,rightsCatalogEpoch=0,rightsCatalogLastState='',rightsCatalogPolling=false;
+const catalogNames:Record<string,string>={modland:'ModLand',sndh:'SNDH Archive',hvsc:'HVSC / STIL',scene:'Scene.org',amp:'AMP',demozoo:'Demozoo',csdb:'CSDb','botb-index':'Battle of the Bits'};
+function catalogActive(v?:RightsCatalogJob){return !!v&&['downloading','indexing'].includes(v.state)}
+function catalogBytes(n:number){return n>=1048576?(n/1048576).toLocaleString('ru-RU',{maximumFractionDigits:1})+' МиБ':(n/1024).toLocaleString('ru-RU',{maximumFractionDigits:0})+' КиБ'}
+function catalogProgressText(v:RightsCatalogJob){
+ const label=catalogNames[v.provider??'']??v.provider??'';
+ const elapsed=v.started?' · '+Math.max(0,Math.floor(Date.now()/1000-v.started)).toLocaleString('ru-RU')+' с':'';
+ if(v.state==='downloading'){
+  const n=v.bytes??0,total=v.totalBytes??0;
+  let text=label+': скачивание официального каталога · '+catalogBytes(n)+(total?' / '+catalogBytes(total)+' ('+Math.min(100,Math.floor(n/total*100))+'%)':'');
+  if(v.bytesPerSecond)text+=' · '+catalogBytes(v.bytesPerSecond)+'/с';
+  if(!n)text+=' · ожидание данных';
+  else if(v.updated&&Date.now()/1000-v.updated>8)text+=' · ожидание следующих данных';
+  return text+elapsed
+ }
+ if(v.state==='indexing'){
+  if(v.phase==='cleanup'||v.phase==='preparing'||v.phase==='discarding'){const phase=v.phase==='cleanup'?'каталог готов, удаление прежней версии':v.phase==='preparing'?'подготовка нового индекса':'удаление незавершённого индекса';return label+': '+phase+(v.phase==='cleanup'?' · '+v.count.toLocaleString('ru-RU')+' записей в новом индексе':'')+(v.processed?' · удалено '+v.processed.toLocaleString('ru-RU'):'')+elapsed}
+  if(v.phase==='parsing')return label+': разбор каталога'+(v.processed?' · обработано '+v.processed.toLocaleString('ru-RU')+(v.provider==='demozoo'?' строк дампа':' элементов'):'')+elapsed;
+  return label+': индексация · '+v.count.toLocaleString('ru-RU')+' записей'+elapsed
+ }
+ if(v.state==='done')return label+': Импортировано '+v.count.toLocaleString('ru-RU')+' записей. Для повторного поиска используйте вкладку «Автоматика».';
+ if(v.state==='failed')return label+': '+(v.error??'Ошибка импорта')+'; прежний каталог сохранён.';
+ return 'Выбранные официальные каталоги обновляются перед автоматическим поиском.'
+}
+function paintCatalogBar(id:string,v?:RightsCatalogJob){
+ const bar=el<HTMLProgressElement>(id);bar.hidden=!catalogActive(v);
+ if(v?.state==='downloading'&&v.totalBytes){bar.max=v.totalBytes;bar.value=Math.min(v.bytes??0,v.totalBytes)}
+ else{bar.max=1;bar.removeAttribute('value')}
+}
 function catalogControls(){
  const busy=rightsCatalogActive||rightsCatalogSubmitting||rightsProviderBusy;
  btn('rightsCatalogImport').disabled=busy;btn('rightsCatalogDownload').disabled=busy||!['modland','sndh','demozoo','scene','hvsc'].includes(select('rightsCatalogProvider').value);
- select('rightsCatalogProvider').disabled=busy;select('rightsCatalogFormat').disabled=busy;input('rightsCatalogFile').disabled=busy
+ select('rightsCatalogProvider').disabled=busy;select('rightsCatalogFormat').disabled=busy;input('rightsCatalogFile').disabled=busy;
+ el('rightsProvidersList').querySelectorAll<HTMLInputElement>('input[data-available]').forEach(c=>c.disabled=busy||c.dataset.available!=='true');
 }
 function paintRightsCatalog(v:RightsCatalogJob){
- const was=rightsCatalogLastState;rightsCatalogLastState=v.state;rightsCatalogActive=['downloading','indexing'].includes(v.state);catalogControls();
- const names:Record<string,string>={modland:'ModLand',sndh:'SNDH Archive',hvsc:'HVSC / STIL',scene:'Scene.org',amp:'AMP',demozoo:'Demozoo',csdb:'CSDb'};
- const label=names[v.provider??'']??v.provider??'';
- if(v.state==='downloading')el('rightsCatalogStatus').textContent=label+': скачивание официального каталога…';
- else if(v.state==='indexing')el('rightsCatalogStatus').textContent=label+': индексация… Можно переключиться на другую вкладку.';
- else if(v.state==='done'){el('rightsCatalogStatus').textContent=label+': Импортировано '+v.count.toLocaleString('ru-RU')+' записей. Для повторного поиска используйте вкладку «Автоматика».';if(was!=='done')void loadRightsProviders()}
- else if(v.state==='failed'){el('rightsCatalogStatus').textContent=label+': '+(v.error??'Ошибка импорта')+'; прежний каталог сохранён.';if(was!=='failed')void loadRightsProviders()}
- else el('rightsCatalogStatus').textContent='Выбранные официальные каталоги обновляются перед автоматическим поиском.';
+ const was=rightsCatalogLastState,key=[v.provider,v.started,v.state].join(':');
+ rightsCatalogLastState=key;rightsCatalogActive=catalogActive(v);catalogControls();
+ el('rightsCatalogStatus').textContent=catalogProgressText(v);el('rightsCatalogPollStatus').textContent='';paintCatalogBar('rightsCatalogProgress',v);
+ if(was!==key&&['done','failed'].includes(v.state))void loadRightsProviders()
 }
 async function refreshRightsCatalog(){
- if(identity.role!=='admin'||rightsCatalogSubmitting)return;
- const owner=identity,epoch=++rightsCatalogEpoch;
- try{const v=await api<RightsCatalogJob>('admin/rights/catalog');if(owner===identity&&epoch===rightsCatalogEpoch&&!rightsCatalogSubmitting)paintRightsCatalog(v)}
- catch(e){if(owner===identity&&epoch===rightsCatalogEpoch)el('rightsCatalogStatus').textContent=String(e)}
+ if(identity.role!=='admin'||rightsCatalogSubmitting||rightsCatalogPolling)return;
+ const owner=identity,epoch=++rightsCatalogEpoch;rightsCatalogPolling=true;
+ try{const v=await api<RightsCatalogJob>('admin/rights/catalog','GET',undefined,AbortSignal.timeout(10000));if(owner===identity&&epoch===rightsCatalogEpoch&&!rightsCatalogSubmitting)paintRightsCatalog(v)}
+ catch(e){if(owner===identity&&epoch===rightsCatalogEpoch)el('rightsCatalogPollStatus').textContent='Не удалось обновить состояние; повторяем запрос. '+String(e)}
+ finally{rightsCatalogPolling=false}
 }
-setInterval(()=>{if(!document.hidden&&identity.role==='admin'&&(rightsCatalogActive||adminTab==='rights'&&rightsWorkspace==='sources'&&location.pathname==='/admin'))void refreshRightsCatalog()},2000);
+setInterval(()=>{if(!document.hidden&&identity.role==='admin'&&(rightsCatalogActive||adminTab==='rights'&&rightsWorkspace==='sources'&&location.pathname==='/admin'))void refreshRightsCatalog()},1000);
 async function importRightsCatalog(download:boolean){
  if(identity.role!=='admin'||rightsProviderBusy||rightsCatalogActive||rightsCatalogSubmitting)return;
  const owner=identity,id=select('rightsCatalogProvider').value,format=download?({modland:'modland',sndh:'sndh-zip',demozoo:'demozoo-sql-gz',scene:'scene-list',hvsc:'stil'} as Record<string,string>)[id]:select('rightsCatalogFormat').value,file=input('rightsCatalogFile').files?.[0];
  if(!download&&!file){el('rightsCatalogStatus').textContent='Выберите файл каталога';return}
  if(!confirm('Заменить текущий локальный каталог выбранного источника?'))return;
- rightsCatalogSubmitting=true;rightsCatalogEpoch++;catalogControls();el('rightsCatalogStatus').textContent=download?'Запуск загрузки…':'Передача файла…';
+ rightsCatalogSubmitting=true;rightsCatalogEpoch++;catalogControls();el('rightsCatalogStatus').textContent=download?'Запуск загрузки…':'Передача файла…';const bar=el<HTMLProgressElement>('rightsCatalogProgress');bar.hidden=false;bar.removeAttribute('value');
  try{
   const v=await api<RightsCatalogJob>('admin/rights/catalog?provider='+encodeURIComponent(id)+'&format='+encodeURIComponent(format)+(download?'&download=1':''),'POST',download?undefined:file);
   if(owner===identity){input('rightsCatalogFile').value='';paintRightsCatalog(v)}
- }catch(e){if(owner===identity)el('rightsCatalogStatus').textContent=String(e)}
+ }catch(e){if(owner===identity){el('rightsCatalogStatus').textContent=String(e);paintCatalogBar('rightsCatalogProgress')}}
  finally{rightsCatalogSubmitting=false;catalogControls();if(owner===identity&&rightsCatalogActive)void refreshRightsCatalog()}
 }
 btn('rightsCatalogImport').onclick=()=>void importRightsCatalog(false);btn('rightsCatalogDownload').onclick=()=>void importRightsCatalog(true);
