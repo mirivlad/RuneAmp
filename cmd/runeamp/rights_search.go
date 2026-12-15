@@ -11,16 +11,18 @@ import (
 )
 
 type rightsSearchStatus struct {
-	State   string `json:"state"`
-	Scope   string `json:"scope"`
-	Error   string `json:"error,omitempty"`
-	Total   int    `json:"total"`
-	Pending int    `json:"pending"`
-	Applied int    `json:"applied"`
-	Review  int    `json:"review"`
-	Missing int    `json:"missing"`
-	Failed  int    `json:"failed"`
-	Skipped int    `json:"skipped"`
+	Catalog         *rightsCatalogJob `json:"catalog,omitempty"`
+	CatalogWarnings []string          `json:"catalogWarnings,omitempty"`
+	State           string            `json:"state"`
+	Scope           string            `json:"scope"`
+	Error           string            `json:"error,omitempty"`
+	Total           int               `json:"total"`
+	Pending         int               `json:"pending"`
+	Applied         int               `json:"applied"`
+	Review          int               `json:"review"`
+	Missing         int               `json:"missing"`
+	Failed          int               `json:"failed"`
+	Skipped         int               `json:"skipped"`
 }
 type rightsSearchResult struct {
 	Format    string             `json:"format"`
@@ -85,7 +87,39 @@ func (a *App) searchState() (rightsSearchStatus, error) {
 			s.Skipped = n
 		}
 	}
-	return s, rows.Err()
+	if e = rows.Err(); e != nil {
+		return s, e
+	}
+	rows.Close()
+	if s.State == "running" {
+		job := a.catalogJobState()
+		if job.State == "downloading" || job.State == "indexing" {
+			s.Catalog = &job
+		}
+	}
+	// Preserve the last update failure in the job UI and source statistics.
+	// A stale but usable index is not removed or disabled.
+	warnings, e := a.db.Query(`SELECT r.provider,r.error,coalesce(c.count,0) FROM rights_catalog_refresh r LEFT JOIN rights_catalog_state c ON c.provider=r.provider LEFT JOIN rights_provider_switches p ON p.provider=r.provider WHERE r.error<>'' AND coalesce(p.enabled,coalesce(c.count,0)>0)<>0 ORDER BY r.provider`)
+	if e != nil {
+		return s, e
+	}
+	defer warnings.Close()
+	for warnings.Next() {
+		var id, msg string
+		var count int
+		if e = warnings.Scan(&id, &msg, &count); e != nil {
+			return s, e
+		}
+		if rightProviderDisabled(id) {
+			continue
+		}
+		fallback := "нет локального индекса"
+		if count > 0 {
+			fallback = "используется прежний каталог"
+		}
+		s.CatalogWarnings = append(s.CatalogWarnings, catalogProviderName(id)+": "+msg+"; "+fallback)
+	}
+	return s, warnings.Err()
 }
 func (a *App) searchSetState(state, msg string) error {
 	_, e := a.db.Exec("UPDATE rights_search_job SET state=?,error=? WHERE id=1", state, msg)
@@ -345,7 +379,66 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 	}
 	return v, true
 }
+
+// A new snapshot can resolve earlier misses still in retry cooldown.
+// Add only previously absent unknown tracks in the chosen scope, retaining
+// the current queue and never reprocessing known rights or completed rows.
+func (a *App) requeueUnknownAfterCatalogRefresh(ctx context.Context) error {
+	var scope string
+	if e := a.db.QueryRowContext(ctx, "SELECT scope FROM rights_search_scope WHERE id=1").Scan(&scope); e != nil {
+		return e
+	}
+	a.mu.RLock()
+	ids := make([]string, 0, len(a.tracks))
+	for id, t := range a.tracks {
+		if rightsScopeMatches(scope, t.Format) {
+			ids = append(ids, id)
+		}
+	}
+	a.mu.RUnlock()
+	tx, e := a.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	stmt, e := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO rights_search_queue(track_id) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM publication_rights WHERE track_id=? AND license<>'unknown')`)
+	if e != nil {
+		return e
+	}
+	defer stmt.Close()
+	for _, id := range ids {
+		if _, e = stmt.ExecContext(ctx, id, id); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
 func (a *App) runRightsSearch(ctx context.Context) error {
+	// Refresh selected official catalogs once, before file processing.
+	// Do not hold rightsSearchMu: pause/cancel and progress must remain live.
+	for !a.rightsLookupMu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	changed, e := a.refreshSelectedCatalogs(ctx, a.refreshOfficialCatalog)
+	a.rightsLookupMu.Unlock()
+	if ctx.Err() != nil {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	if changed {
+		if e = a.requeueUnknownAfterCatalogRefresh(ctx); e != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return e
+		}
+	}
 	c, zc := searchArchiveClient(), newZXClient()
 	localCache := map[string]*licenseCandidate{}
 	for ctx.Err() == nil {

@@ -57,6 +57,12 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.locator('#tabRights').click();
  await p.locator('#rightsTab-sources').click();
  await p.locator('#rightsProvidersList').getByText('ModLand',{exact:true}).waitFor();
+ const emptyML=p.getByRole('checkbox',{name:'Источник ModLand',exact:true});
+ assert(await emptyML.isEnabled(),'official catalog can be selected before import');
+ await emptyML.check();await p.locator('#rightsProvidersStatus').getByText('Настройки сохранены').waitFor();
+ await p.waitForFunction(()=>Array.from(document.querySelectorAll('#rightsProvidersList input')).some(e=>e.getAttribute('aria-label')==='Источник ModLand'&&e.checked&&!e.disabled));
+ await p.locator('#rightsCatalogAdvanced summary').click();
+
  p.on('dialog',d=>d.accept());
  const md5=createHash('md5').update(toneMOD()).digest('hex');
  await p.locator('#rightsCatalogFile').setInputFiles({name:'allmods_md5.txt',mimeType:'text/plain',buffer:Buffer.from(md5+' Protracker/Test Composer/tone.mod\n')});
