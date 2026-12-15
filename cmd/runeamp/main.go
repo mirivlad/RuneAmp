@@ -632,6 +632,7 @@ func main() {
 	mux.HandleFunc("POST /api/admin/rights/catalog", accounts.require("admin", a.rightsCatalogImport))
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		mux.HandleFunc(method+" /api/admin/rights/author-grants", accounts.require("admin", a.rightsAuthorGrants))
+		mux.HandleFunc(method+" /api/admin/rights/author-sites", accounts.require("admin", a.authorSitesAPI))
 	}
 
 	mux.HandleFunc("POST /api/rights/claims", a.submitClaim)

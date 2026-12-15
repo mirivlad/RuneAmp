@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/dchest/captcha v1.1.0
+	golang.org/x/net v0.55.0
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.63.0
 )

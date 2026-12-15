@@ -8,7 +8,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  const url='http://127.0.0.1:'+port,dirs=Object.fromEntries(['music','uploads','data'].map(d=>[d,path.join(root,d)]));for(const d of Object.values(dirs))fs.mkdirSync(d);
  for(const [file,b] of Object.entries({'tone.mod':toneMOD(),'old.m15':toneMOD(true),'tone.pt3':tonePT3(),'tone.ts':toneTS(),'tone.ym':toneYM(),'tone.sid':toneSID()}))fs.writeFileSync(path.join(dirs.music,file),b);
  const password=randomUUID();
- server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_SEARXNG_URL:'',RUNEAMP_RIGHTS_BOTB:'',RUNEAMP_MODARCHIVE_API_KEY:'',RUNEAMP_RIGHTS_DISABLED_PROVIDERS:'',RUNEAMP_INITIAL_PUBLICATION_POLICY:'private',RUNEAMP_INITIAL_REGISTRATION_MODE:'open',RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port}});server.stderr.on('data',x=>logs+=x);
+ server=spawn(process.env.RUNEAMP_TEST_BIN,[],{env:{...process.env,RUNEAMP_DEMOZOO_API_KEY:'',RUNEAMP_SEARXNG_URL:'',RUNEAMP_RIGHTS_BOTB:'',RUNEAMP_MODARCHIVE_API_KEY:'',RUNEAMP_RIGHTS_DISABLED_PROVIDERS:'',RUNEAMP_INITIAL_PUBLICATION_POLICY:'private',RUNEAMP_INITIAL_REGISTRATION_MODE:'open',RUNEAMP_USER:'admin',RUNEAMP_PASSWORD:password,RUNEAMP_MUSIC:dirs.music,RUNEAMP_UPLOADS:dirs.uploads,RUNEAMP_DATA:dirs.data,RUNEAMP_WEB:path.resolve(__dirname,'../dist'),RUNEAMP_LISTEN:'127.0.0.1:'+port}});server.stderr.on('data',x=>logs+=x);
  for(let i=0;i<100;i++){if(await fetch(url+'/healthz').then(r=>r.ok).catch(()=>false))break;if(server.exitCode!==null||i===99)throw Error(logs);await delay(100)}
  browser=await playwright[name].launch(name==='chromium'?{executablePath:process.env.CHROME_BIN||undefined,args:['--no-sandbox']}:{});const p=await browser.newPage({viewport:{width:1280,height:800}}),errors=[];
  p.on('pageerror',e=>errors.push(String(e)));
@@ -75,6 +75,13 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.locator('#rightsAuthorName').fill('RuneAmp');await p.locator('#rightsAuthorFormat').fill('sid');await p.locator('#rightsAuthorLicense').selectOption('CC-BY-NC-4.0');
  await p.locator('#rightsAuthorSource').fill('https://example.test/permission');await p.locator('#rightsAuthorEvidence').fill('Fixture permission for specific SID recordings, subject to attribution.');
  await p.locator('#rightsAuthorForm button[type=submit]').click();await p.locator('#rightsAuthorList').getByText(/RuneAmp · sid/).waitFor();
+ // New author-site registry; no outbound fetch in the browser fixture.
+ await p.locator('#rightsAuthorSiteName').fill('RuneAmp');await p.locator('#rightsAuthorSiteURL').fill('https://artist.example.org/music');await p.locator('#rightsAuthorSiteForm button[type=submit]').click();
+ await p.locator('#rightsAuthorSiteList').getByText('https://artist.example.org/music').waitFor();
+ await p.locator('#rightsAuthorSiteList').getByRole('button',{name:'Удалить страницу'}).click();await p.locator('#rightsAuthorSiteList').getByText('Страницы не добавлены').waitFor();
+ await p.locator('#rightsCatalogProvider').selectOption('amp');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'amp-html');
+ await p.locator('#rightsCatalogProvider').selectOption('sndh');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'sndh-zip');
+ for(const name of ['Scene.org (API)','CSDb (XML)','AMP (карточки)']){const c=p.getByRole('checkbox',{name:'Источник '+name,exact:true});assert(await c.isEnabled());assert(!(await c.isChecked()))}
  // Actual UI and persisted catalog integration in a real background job.
  await p.locator('#rightsJobRecheck').check();await p.locator('#rightsJobScope').selectOption('retro');
  await p.locator('#rightsJobStart').click();

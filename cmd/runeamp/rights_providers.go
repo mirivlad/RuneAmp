@@ -18,6 +18,7 @@ import (
 type rightsLookup struct {
 	Track    Track
 	SHA, MD5 string
+	Refs     []archiveHint
 }
 type rightsProvider struct {
 	ID, Name                  string
@@ -39,6 +40,9 @@ func (a *App) initRightsProviders() error {
  CREATE TABLE IF NOT EXISTS rights_author_grants(id INTEGER PRIMARY KEY AUTOINCREMENT,author TEXT NOT NULL,author_key TEXT NOT NULL,format TEXT NOT NULL,license TEXT NOT NULL,source TEXT NOT NULL,evidence TEXT NOT NULL,created INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS rights_author_grants_key ON rights_author_grants(author_key,format);
  `)
+	if e == nil {
+		e = a.initAuthorSites()
+	}
 	return e
 }
 
@@ -401,6 +405,11 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 		title, author, file := rightsSearchTerms(in.Track)
 		return a.rightsArchiveCached("botb:"+rightsDigest(title+"\x00"+author+"\x00"+file+"\x00"+in.Track.Format), func() []archiveHint { return botbRightsLookup(ctx, c, in.Track) })
 	}})
+	out = append(out, a.directRightsProviders(c)...)
+	var siteCount int
+	_ = a.db.QueryRow("SELECT count(*) FROM rights_author_sites").Scan(&siteCount)
+	out = append(out, rightsProvider{ID: "author-web", Name: "Сайты авторов", Enabled: siteCount > 0, Lookup: func(ctx context.Context, in rightsLookup) []archiveHint { return a.authorSitesLookup(ctx, in) }})
+
 	endpoint := searxEndpoint()
 	out = append(out, rightsProvider{ID: "searxng", Name: "SearXNG", Enabled: endpoint != "", Lookup: func(ctx context.Context, in rightsLookup) []archiveHint {
 		title, author, _ := rightsSearchTerms(in.Track)
@@ -419,7 +428,7 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 	}
 	for i := range out {
 		p := &out[i]
-		p.Available = p.Enabled || p.ID == "botb"
+		p.Available = p.Available || p.Enabled || p.ID == "botb"
 		if rightProviderDisabled(p.ID) {
 			p.Available = false
 		}
@@ -477,7 +486,7 @@ func (a *App) lookupRightsProviders(ctx context.Context, c *http.Client, zc *zxC
 		}
 		// Online discovery is a fallback once stronger evidence is available.
 		// Local catalog and author evidence still participates in conflicts.
-		if p.ID == "botb" || p.ID == "searxng" {
+		if p.ID == "botb" || p.ID == "searxng" || strings.HasSuffix(p.ID, "-api") {
 			if _, ok := automaticRight(in.Track, nil, out); ok {
 				continue
 			}
@@ -489,6 +498,7 @@ func (a *App) lookupRightsProviders(ctx context.Context, c *http.Client, zc *zxC
 				continue
 			}
 		}
+		in.Refs = out
 		hints := p.Lookup(ctx, in)
 		if ctx.Err() != nil {
 			break
@@ -579,6 +589,9 @@ func (a *App) rightsProvidersView(w http.ResponseWriter, r *http.Request) {
 		_ = a.db.QueryRow("SELECT count,updated FROM rights_catalog_state WHERE provider=?", p.ID).Scan(&v.Count, &v.Updated)
 		if p.ID == "authors" {
 			_ = a.db.QueryRow("SELECT count(*) FROM rights_author_grants").Scan(&v.Count)
+		}
+		if p.ID == "author-web" {
+			_ = a.db.QueryRow("SELECT count(*) FROM rights_author_sites").Scan(&v.Count)
 		}
 		_ = a.db.QueryRow("SELECT lookups,matches,candidates,errors,blocked_until FROM rights_provider_stats WHERE provider=?", p.ID).Scan(&v.Lookups, &v.Matches, &v.Candidates, &v.Errors, &v.Backoff)
 		out = append(out, v)

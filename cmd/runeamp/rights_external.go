@@ -149,11 +149,20 @@ func archiveClient() *http.Client {
 // Only the background worker uses this client, serially. Throttle actual
 // HTTP requests rather than local cache hits, and allow pause during waits.
 type rightsSearchTransport struct {
-	next time.Time
+	next  time.Time
+	hosts map[string]time.Time
 }
 
 func (t *rightsSearchTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if d := time.Until(t.next); d > 0 {
+	if t.hosts == nil {
+		t.hosts = map[string]time.Time{}
+	}
+	host := r.URL.Hostname()
+	when := t.next
+	if t.hosts[host].After(when) {
+		when = t.hosts[host]
+	}
+	if d := time.Until(when); d > 0 {
 		timer := time.NewTimer(d)
 		defer timer.Stop()
 		select {
@@ -163,10 +172,14 @@ func (t *rightsSearchTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		}
 	}
 	gap := time.Second
-	if r.URL.Hostname() == "battleofthebits.com" || strings.HasSuffix(r.URL.Path, "/search") {
+	if r.URL.Hostname() == "battleofthebits.com" || strings.HasSuffix(r.URL.Path, "/search") || r.URL.Hostname() == "demozoo.org" || r.URL.Hostname() == "csdb.dk" || r.URL.Hostname() == "amp.dascene.net" || strings.HasSuffix(r.URL.Hostname(), ".scene.org") {
 		gap = 5 * time.Second
 	}
-	t.next = time.Now().Add(gap)
+	if r.URL.Hostname() == "demozoo.org" {
+		gap = 10 * time.Second
+	}
+	t.next = time.Now().Add(time.Second)
+	t.hosts[host] = time.Now().Add(gap)
 	return http.DefaultTransport.RoundTrip(r)
 }
 func searchArchiveClient() *http.Client {
@@ -454,5 +467,5 @@ func (a *App) lookupRightsHashes(ctx context.Context, c *http.Client, zc *zxClie
 	if e := a.applyMetadata(tracks); e == nil {
 		t = tracks[0]
 	}
-	return a.lookupRightsProviders(ctx, c, zc, rightsLookup{t, sum, md5sum})
+	return a.lookupRightsProviders(ctx, c, zc, rightsLookup{Track: t, SHA: sum, MD5: md5sum})
 }

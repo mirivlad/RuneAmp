@@ -112,8 +112,20 @@ func openCatalogPayload(data []byte, kind string) (io.Reader, func(), error) {
 // Import complete snapshots atomically. No network I/O in the transaction.
 // On a parse error, cancellation or empty file the old catalog remains intact.
 func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []byte) (int, error) {
-	if catalogProviderName(id) == "" || kind != "jsonl" && !(kind == "modland" && id == "modland") && !(kind == "stil" && id == "hvsc") {
+	if !validRightsCatalogKind(id, kind) {
 		return 0, errors.New("неизвестный каталог или формат")
+	}
+	if kind == "sndh-zip" || kind == "amp-html" {
+		var e error
+		if kind == "sndh-zip" {
+			data, e = sndhCatalogJSONL(ctx, data)
+		} else {
+			data, e = ampCatalogJSONL(data)
+		}
+		if e != nil {
+			return 0, e
+		}
+		kind = "jsonl"
 	}
 	reader, closeFn, e := openCatalogPayload(data, kind)
 	if e != nil {
@@ -245,7 +257,7 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 }
 func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 	id, kind := r.URL.Query().Get("provider"), r.URL.Query().Get("format")
-	if catalogProviderName(id) == "" || kind != "jsonl" && !(kind == "modland" && id == "modland") && !(kind == "stil" && id == "hvsc") {
+	if !validRightsCatalogKind(id, kind) {
 		fail(w, 400, "Неизвестный каталог или формат")
 		return
 	}
@@ -277,18 +289,30 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 	var b []byte
 	var e error
 	if r.URL.Query().Get("download") == "1" {
-		if id != "modland" || kind != "modland" {
-			fail(w, 400, "Автозагрузка доступна только для ModLand")
+		switch {
+		case id == "modland" && kind == "modland":
+			c := archiveClient()
+			c.Timeout = 90 * time.Second
+			b, e = archiveGet(ctx, c, "https://ftp.modland.com/pub/documents/allmods_md5.zip", rightsCatalogMaxUpload)
+		case id == "sndh" && kind == "sndh-zip":
+			b, e = downloadSNDHIndex(ctx)
+			if e != nil {
+				fail(w, 400, "SNDH: "+e.Error())
+				return
+			}
+		default:
+			fail(w, 400, "Автозагрузка доступна для ModLand и настроенного SNDH ZIP")
 			return
 		}
-		c := archiveClient()
-		c.Timeout = 90 * time.Second
-		b, e = archiveGet(ctx, c, "https://ftp.modland.com/pub/documents/allmods_md5.zip", rightsCatalogMaxUpload)
 	} else {
-		b, e = io.ReadAll(http.MaxBytesReader(w, r.Body, rightsCatalogMaxUpload))
+		limit := int64(rightsCatalogMaxUpload)
+		if kind == "sndh-zip" {
+			limit = sndhCatalogMaxUpload
+		}
+		b, e = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	}
 	if e != nil {
-		fail(w, 400, "Не удалось получить каталог (лимит 64 МиБ)")
+		fail(w, 400, "Не удалось получить каталог (лимит 64 МиБ, SNDH ZIP — 192 МиБ)")
 		return
 	}
 	count, e := a.importRightsCatalog(ctx, id, kind, b)
