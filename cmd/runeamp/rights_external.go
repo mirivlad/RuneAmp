@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -211,23 +212,57 @@ func archiveClient() *http.Client {
 	return &http.Client{Timeout: 12 * time.Second, CheckRedirect: archiveRedirect}
 }
 
-// Only the background worker uses this client, serially. Throttle actual
-// HTTP requests rather than local cache hits, and allow pause during waits.
-type rightsSearchTransport struct {
+// Each domain has an independent request clock. Requests to separate
+// archives can overlap; requests within one archive retain their spacing.
+type rightsHostClock struct {
+	token chan struct{}
 	next  time.Time
-	hosts map[string]time.Time
+}
+type rightsSearchTransport struct {
+	mu    sync.Mutex
+	hosts map[string]*rightsHostClock
+	base  http.RoundTripper
 }
 
+func rightsRequestDomain(host string) string {
+	for _, domain := range []string{"scene.org", "modarchive.org", "zxart.ee", "demozoo.org", "battleofthebits.com", "csdb.dk", "amp.dascene.net"} {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return domain
+		}
+	}
+	return host
+}
+func rightsRequestGap(domain, path string) time.Duration {
+	switch domain {
+	case "demozoo.org":
+		return 10 * time.Second
+	case "scene.org", "csdb.dk", "amp.dascene.net", "battleofthebits.com":
+		return 5 * time.Second
+	}
+	if strings.HasSuffix(path, "/search") {
+		return 5 * time.Second
+	}
+	return time.Second
+}
 func (t *rightsSearchTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	domain := rightsRequestDomain(r.URL.Hostname())
+	t.mu.Lock()
 	if t.hosts == nil {
-		t.hosts = map[string]time.Time{}
+		t.hosts = map[string]*rightsHostClock{}
 	}
-	host := r.URL.Hostname()
-	when := t.next
-	if t.hosts[host].After(when) {
-		when = t.hosts[host]
+	clock := t.hosts[domain]
+	if clock == nil {
+		clock = &rightsHostClock{token: make(chan struct{}, 1)}
+		t.hosts[domain] = clock
 	}
-	if d := time.Until(when); d > 0 {
+	t.mu.Unlock()
+	select {
+	case clock.token <- struct{}{}:
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+	defer func() { <-clock.token }()
+	if d := time.Until(clock.next); d > 0 {
 		timer := time.NewTimer(d)
 		defer timer.Stop()
 		select {
@@ -236,22 +271,19 @@ func (t *rightsSearchTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		case <-timer.C:
 		}
 	}
-	gap := time.Second
-	if r.URL.Hostname() == "battleofthebits.com" || strings.HasSuffix(r.URL.Path, "/search") || r.URL.Hostname() == "demozoo.org" || r.URL.Hostname() == "csdb.dk" || r.URL.Hostname() == "amp.dascene.net" || strings.HasSuffix(r.URL.Hostname(), ".scene.org") {
-		gap = 5 * time.Second
+	clock.next = time.Now().Add(rightsRequestGap(domain, r.URL.Path))
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
 	}
-	if r.URL.Hostname() == "demozoo.org" {
-		gap = 10 * time.Second
-	}
-	t.next = time.Now().Add(time.Second)
-	t.hosts[host] = time.Now().Add(gap)
-	return http.DefaultTransport.RoundTrip(r)
+	return base.RoundTrip(r)
 }
 func searchArchiveClient() *http.Client {
 	c := archiveClient()
 	c.Transport = &rightsSearchTransport{}
 	return c
 }
+
 func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) []archiveHint {
 	return modArchiveLookupVerified(ctx, c, key, md5sum, "", 0)
 }
@@ -318,6 +350,9 @@ func modArchiveLookupVerified(ctx context.Context, c *http.Client, key, md5sum, 
 // Reuse exact original hash from existing ZX-Art catalog; no extra scraping of
 // the whole archive. A metadata-only match is not proof of file identity.
 func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) []archiveHint {
+	return a.zxArchiveLookupMode(ctx, c, sha, true)
+}
+func (a *App) zxArchiveLookupMode(ctx context.Context, c *http.Client, sha string, online bool) []archiveHint {
 	rows, e := a.db.Query("SELECT record FROM zxart_catalog WHERE hash=? ORDER BY id LIMIT 6", sha)
 	if e != nil {
 		return []archiveHint{{Provider: "ZX-Art", Status: "error"}}
@@ -358,7 +393,7 @@ func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) [
 			}
 		}
 
-		if h.Status == "no-license" {
+		if h.Status == "no-license" && online {
 			if page, e := archiveGet(ctx, c, v.URL, 2<<20); e == nil {
 				candidate := modArchiveHint(string(page), v.URL)
 				candidate.Provider = "ZX-Art"
@@ -448,7 +483,7 @@ func (a *App) rightsArchiveCached(key string, lookup func() []archiveHint) []arc
 	hints = lookup()
 	good := len(hints) > 0
 	for _, h := range hints {
-		if h.Status == "error" || (h.Provider == "ZX-Art" && h.Status == "not-found") {
+		if h.Status == "error" || h.Status == "backoff" || h.Status == "query-error" || (h.Provider == "ZX-Art" && h.Status == "not-found") {
 			good = false
 		}
 	}

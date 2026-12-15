@@ -11,6 +11,13 @@ import (
 )
 
 type rightsSearchStatus struct {
+	Phase           string            `json:"phase"`
+	LocalOnly       bool              `json:"localOnly"`
+	LocalPending    int               `json:"localPending"`
+	OnlinePending   int               `json:"onlinePending"`
+	OnlineTotal     int               `json:"onlineTotal"`
+	Rate            float64           `json:"rate,omitempty"`
+	ETA             int64             `json:"eta,omitempty"`
 	Catalog         *rightsCatalogJob `json:"catalog,omitempty"`
 	CatalogWarnings []string          `json:"catalogWarnings,omitempty"`
 	State           string            `json:"state"`
@@ -21,6 +28,7 @@ type rightsSearchStatus struct {
 	Applied         int               `json:"applied"`
 	Review          int               `json:"review"`
 	Missing         int               `json:"missing"`
+	Deferred        int               `json:"deferred"`
 	Failed          int               `json:"failed"`
 	Skipped         int               `json:"skipped"`
 }
@@ -43,6 +51,10 @@ func (a *App) initRightsSearch() error {
  INSERT OR IGNORE INTO rights_search_job(id,state) VALUES(1,'idle');
  CREATE TABLE IF NOT EXISTS rights_search_scope(id INTEGER PRIMARY KEY CHECK(id=1),scope TEXT NOT NULL);
  INSERT OR IGNORE INTO rights_search_scope(id,scope) VALUES(1,'all');
+ CREATE TABLE IF NOT EXISTS rights_search_options(id INTEGER PRIMARY KEY CHECK(id=1),local_only INTEGER NOT NULL DEFAULT 0,online_total INTEGER NOT NULL DEFAULT 0);
+ INSERT OR IGNORE INTO rights_search_options(id) VALUES(1);
+ CREATE TABLE IF NOT EXISTS rights_search_local(track_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+
 
  CREATE TABLE IF NOT EXISTS rights_search_queue(track_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending');
  CREATE INDEX IF NOT EXISTS rights_search_queue_state ON rights_search_queue(state,track_id);
@@ -52,6 +64,9 @@ func (a *App) initRightsSearch() error {
  CREATE INDEX IF NOT EXISTS zxart_rights_filename ON zxart_catalog(lower(json_extract(record,'$.type')),lower(json_extract(record,'$.originalFileName'))) WHERE hash='';
  CREATE INDEX IF NOT EXISTS zxart_rights_title ON zxart_catalog(lower(json_extract(record,'$.type')),lower(json_extract(record,'$.title'))) WHERE hash='';
  `)
+	if e == nil {
+		e = a.migrateDeferredRightsResults()
+	}
 	return e
 }
 func (a *App) searchState() (rightsSearchStatus, error) {
@@ -74,13 +89,17 @@ func (a *App) searchState() (rightsSearchStatus, error) {
 		s.Total += n
 		switch state {
 		case "pending":
-			s.Pending = n
+			s.LocalPending = n
+		case "online":
+			s.OnlinePending = n
 		case "applied":
 			s.Applied = n
 		case "review":
 			s.Review = n
 		case "missing":
 			s.Missing = n
+		case "deferred":
+			s.Deferred = n
 		case "failed":
 			s.Failed = n
 		case "skipped":
@@ -91,10 +110,30 @@ func (a *App) searchState() (rightsSearchStatus, error) {
 		return s, e
 	}
 	rows.Close()
+	s.Pending = s.LocalPending + s.OnlinePending
+	if e = a.db.QueryRow("SELECT local_only,online_total FROM rights_search_options WHERE id=1").Scan(&s.LocalOnly, &s.OnlineTotal); e != nil {
+		return s, e
+	}
+	s.Phase = "idle"
+	if s.LocalPending > 0 {
+		s.Phase = "local"
+	} else if s.OnlinePending > 0 {
+		s.Phase = "online"
+	} else if s.State == "running" {
+		s.Phase = "finishing"
+	}
+	if s.State == "running" {
+		a.fillRightsSearchRate(&s)
+	}
 	{
 		job := a.catalogJobState()
 		if job.State == "downloading" || job.State == "indexing" {
 			s.Catalog = &job
+			if s.State == "running" {
+				s.Phase = "catalogs"
+				s.Rate = 0
+				s.ETA = 0
+			}
 		}
 	}
 	// Preserve the last update failure in the job UI and source statistics.
@@ -137,6 +176,9 @@ func (a *App) prepareRightsSearchScope(scope string) error {
 	return a.prepareRightsSearchOptions(scope, false)
 }
 func (a *App) prepareRightsSearchOptions(scope string, recheck bool) error {
+	return a.prepareRightsSearchMode(scope, recheck, false)
+}
+func (a *App) prepareRightsSearchMode(scope string, recheck, localOnly bool) error {
 	if !validRightsScope(scope) {
 		return errors.New("Неизвестная область поиска")
 	}
@@ -158,6 +200,13 @@ func (a *App) prepareRightsSearchOptions(scope string, recheck bool) error {
 	if _, e = tx.Exec("DELETE FROM rights_search_queue"); e != nil {
 		return e
 	}
+	if _, e = tx.Exec("DELETE FROM rights_search_local"); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("UPDATE rights_search_options SET local_only=?,online_total=0 WHERE id=1", localOnly); e != nil {
+		return e
+	}
+
 	stmt, e := tx.Prepare(`INSERT INTO rights_search_queue(track_id)
  SELECT ? WHERE NOT EXISTS(SELECT 1 FROM publication_rights WHERE track_id=? AND license<>'unknown')
  AND (? OR NOT EXISTS(SELECT 1 FROM rights_search_results WHERE track_id=? AND retry>?))`)
@@ -224,9 +273,10 @@ func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
 	defer a.rightsSearchMu.Unlock()
 	if r.Method == "POST" {
 		var p struct {
-			Action  string
-			Scope   string
-			Recheck bool
+			Action    string
+			Scope     string
+			Recheck   bool
+			LocalOnly bool
 		}
 		if !readQuery(w, r, &p, 4096) {
 			return
@@ -249,7 +299,7 @@ func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "Неизвестная область поиска")
 				return
 			}
-			if e = a.prepareRightsSearchOptions(p.Scope, p.Recheck); e == nil {
+			if e = a.prepareRightsSearchMode(p.Scope, p.Recheck, p.LocalOnly); e == nil {
 				a.launchRightsSearchLocked()
 			}
 		case "resume":
@@ -296,7 +346,7 @@ func (a *App) rightsSearchReview(w http.ResponseWriter, r *http.Request) {
 	if state == "" {
 		state = "review"
 	}
-	if state != "review" && state != "applied" && state != "missing" && state != "failed" {
+	if state != "review" && state != "applied" && state != "missing" && state != "failed" && state != "deferred" {
 		fail(w, 400, "Неизвестный статус")
 		return
 	}
@@ -345,7 +395,7 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 		if h.License != "" {
 			licenses[h.License] = true
 		}
-		if h.Status == "review" || h.Status == "archive-only" || h.Status == "error" || h.Status == "backoff" {
+		if h.Status == "review" || h.Status == "archive-only" || h.Status == "error" || h.Status == "backoff" || h.Status == "query-error" {
 			return v, false
 		}
 	}
@@ -443,6 +493,13 @@ func (a *App) runRightsSearch(ctx context.Context) error {
 		return e
 	}
 	if changed {
+		// A renewed catalog invalidates staged local evidence, not completed decisions.
+		if e = a.resetStagedRightsSearch(ctx); e != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return e
+		}
 		if e = a.requeueUnknownAfterCatalogRefresh(ctx); e != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -450,139 +507,9 @@ func (a *App) runRightsSearch(ctx context.Context) error {
 			return e
 		}
 	}
-	c, zc := searchArchiveClient(), newZXClient()
-	localCache := map[string]*licenseCandidate{}
-	for ctx.Err() == nil {
-		var id string
-		e := a.db.QueryRow("SELECT track_id FROM rights_search_queue WHERE state='pending' ORDER BY track_id LIMIT 1").Scan(&id)
-		if errors.Is(e, sql.ErrNoRows) {
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-		var lic string
-		e = a.db.QueryRow("SELECT license FROM publication_rights WHERE track_id=?", id).Scan(&lic)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return e
-		}
-		if lic != "" && lic != "unknown" {
-			if _, e = a.db.Exec("UPDATE rights_search_queue SET state='skipped' WHERE track_id=?", id); e != nil {
-				return e
-			}
-			continue
-		}
-		res := rightsSearchResult{ID: id, State: "missing", Updated: time.Now().Unix()}
-		t, f, e := a.get(id)
-		if e != nil {
-			res.State = "failed"
-			res.Error = "Файл недоступен"
-		} else {
-			res.Name = t.Name
-			if len(localCache) > 12000 {
-				localCache = map[string]*licenseCandidate{}
-			}
-			res.Local = a.localRightsCandidates(t, localCache)
-			res.Format = t.Format
-			res.LookupKey = rightsDigest(t.Format + "\x00" + t.Path + "\x00" + t.Title + "\x00" + t.Author)
-			var md string
-			res.Hash, md, e = rightsFileHashes(ctx, t, f)
-			// A standalone exact sidecar can be evaluated locally. Generic
-			// notices and incomplete declarations still use archive lookup.
-			_, localAuto := automaticRight(t, res.Local, nil)
-			if e == nil && !localAuto && formatInfo(t.Format).Family != "audio" {
-				// Reuse a completed lookup for an identical file in the
-				// current run; local sidecar evidence is always per path.
-				var raw string
-				var old rightsSearchResult
-				err := a.db.QueryRow(`SELECT x.result FROM rights_search_results x JOIN rights_search_queue q ON q.track_id=x.track_id
-                 WHERE x.hash=? AND q.state IN ('review','missing','applied') AND json_extract(x.result,'$.format')=? AND json_array_length(json_extract(x.result,'$.external'))>0 ORDER BY x.updated DESC LIMIT 1`, res.Hash, t.Format).Scan(&raw)
-				cached := err == nil && json.Unmarshal([]byte(raw), &old) == nil && !hasFailedHint(old.External)
-				if cached {
-					for _, p := range a.rightsProviderList(nil, nil) {
-						if p.Enabled && p.ID != "zxart" && p.ID != "modarchive" && p.ID != "modland" && old.LookupKey != res.LookupKey {
-							cached = false
-							break
-						}
-					}
-				}
-				if cached {
-					res.External = old.External
-				} else {
-					for !a.rightsLookupMu.TryLock() {
-						select {
-						case <-ctx.Done():
-							return nil
-						case <-time.After(100 * time.Millisecond):
-						}
-					}
-					lookupCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-					res.External = a.lookupRightsHashes(lookupCtx, c, zc, t, res.Hash, md)
-					if lookupCtx.Err() != nil && ctx.Err() == nil {
-						e = lookupCtx.Err()
-					}
-					cancel()
-					a.rightsLookupMu.Unlock()
-				}
-			}
-			if ctx.Err() != nil {
-				return nil
-			}
-			if e != nil {
-				res.State = "failed"
-				res.Error = e.Error()
-			} else if len(res.Local) > 0 || hasReviewHint(res.External) {
-				res.State = "review"
-			} else if hasFailedHint(res.External) {
-				res.State = "failed"
-			}
-		}
-		if ctx.Err() != nil {
-			return nil
-		}
-		v, auto := automaticRight(t, res.Local, res.External)
-		if res.State == "failed" {
-			auto = false
-		}
-		if auto {
-			// Recheck identity after external IO. A concurrent rescan/edit must not be overwritten.
-			a.scanMu.Lock()
-			_, fresh, err := a.get(id)
-			if err == nil {
-				var h string
-				h, err = hashOpenFile(fresh)
-				fresh.Close()
-				if h != res.Hash {
-					err = errors.New("Файл изменился")
-				}
-			}
-			if err == nil && ctx.Err() == nil {
-				latest := a.localRightsCandidates(t, map[string]*licenseCandidate{})
-				localRight, ok := automaticRight(t, latest, res.External)
-				if !ok || localRight.License != v.License || localRight.Evidence != v.Evidence {
-					err = errors.New("Локальная лицензия изменилась")
-				}
-			}
-			if err == nil && ctx.Err() == nil {
-				err = a.saveRightsSearchResult(&res, &v)
-			} else if ctx.Err() == nil {
-				res.State = "failed"
-				res.Error = "Файл изменился или недоступен"
-				err = a.saveRightsSearchResult(&res, nil)
-			}
-			a.scanMu.Unlock()
-			if ctx.Err() != nil {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-		} else if e = a.saveRightsSearchResult(&res, nil); e != nil {
-			return e
-		}
-	}
-	return nil
+	return a.runRightsSearchStages(ctx)
 }
+
 func hasReviewHint(hints []archiveHint) bool {
 	for _, h := range hints {
 		if h.Status == "candidate" || h.Status == "review" || h.Status == "archive-only" {
@@ -593,7 +520,7 @@ func hasReviewHint(hints []archiveHint) bool {
 }
 func hasFailedHint(hints []archiveHint) bool {
 	for _, h := range hints {
-		if h.Status == "error" || h.Status == "backoff" {
+		if h.Status == "error" || h.Status == "backoff" || h.Status == "query-error" {
 			return true
 		}
 	}
@@ -605,6 +532,13 @@ func (a *App) saveRightsSearchResult(res *rightsSearchResult, v *publicationRigh
 		return e
 	}
 	defer tx.Rollback()
+	if e = a.saveRightsSearchResultTx(tx, res, v, false); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+func (a *App) saveRightsSearchResultTx(tx *sql.Tx, res *rightsSearchResult, v *publicationRight, localOnly bool) error {
+	var e error
 	if v != nil {
 		// Never overwrite an existing manual record, even explicit Unknown; never publish.
 		n, e := tx.Exec(`INSERT INTO publication_rights(track_id,license,evidence,visibility,sha256,credit)
@@ -636,6 +570,12 @@ func (a *App) saveRightsSearchResult(res *rightsSearchResult, v *publicationRigh
 	if res.State == "review" {
 		delay = 7 * 24 * time.Hour
 	}
+	if res.State == "deferred" {
+		delay = 10 * time.Minute
+	}
+	if localOnly && res.State != "failed" {
+		delay = 0
+	}
 	raw, e := json.Marshal(res)
 	if e != nil {
 		return e
@@ -646,6 +586,24 @@ func (a *App) saveRightsSearchResult(res *rightsSearchResult, v *publicationRigh
 		return e
 	}
 	if _, e = tx.Exec("UPDATE rights_search_queue SET state=? WHERE track_id=?", res.State, res.ID); e != nil {
+		return e
+	}
+	_, e = tx.Exec("DELETE FROM rights_search_local WHERE track_id=?", res.ID)
+	return e
+}
+
+func (a *App) migrateDeferredRightsResults() error {
+	tx, e := a.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec(`UPDATE rights_search_results SET state='deferred',result=json_set(result,'$.state','deferred'),retry=0
+ WHERE state='failed' AND json_valid(result) AND coalesce(json_extract(result,'$.error'),'')=''
+ AND EXISTS(SELECT 1 FROM json_each(result,'$.external') WHERE json_extract(value,'$.status') IN ('backoff','error','query-error'))`); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(`UPDATE rights_search_queue SET state='deferred' WHERE state='failed' AND EXISTS(SELECT 1 FROM rights_search_results r WHERE r.track_id=rights_search_queue.track_id AND r.state='deferred')`); e != nil {
 		return e
 	}
 	return tx.Commit()

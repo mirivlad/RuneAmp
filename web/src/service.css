@@ -597,3 +597,6 @@ body #authDialog input:not([type=checkbox]) { width:100%; }
 #service .rights-catalog-progress p{margin:8px 0}
 #service #rightsCatalogProgress,#service #rightsJobCatalogProgress{width:100%;height:12px;accent-color:var(--app-accent);margin:8px 0}
 #service #rightsCatalogProgress[hidden],#service #rightsJobCatalogProgress[hidden]{display:none}
+
+#service #rightsJobPhaseProgress{width:100%;height:12px;accent-color:var(--app-accent)}
+#service #rightsJobPhase[hidden],#service #rightsJobPhaseProgress[hidden]{display:none}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -193,6 +194,10 @@ func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHin
 	}
 	raw, e := archiveGet(ctx, c, "https://battleofthebits.com/api/v1/entry/search/"+url.PathEscape(title)+"/0/10", 2<<20)
 	if e != nil {
+		var status archiveHTTPError
+		if errors.As(e, &status) && status.Code == 400 {
+			return []archiveHint{{Provider: "Battle of the Bits", Status: "query-error", Text: "Архив отклонил запрос (HTTP 400); причина не подтверждена"}}
+		}
 		return []archiveHint{{Provider: "Battle of the Bits", Status: "error", Text: e.Error()}}
 	}
 	var entries []struct {
@@ -458,6 +463,7 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 }
 func (a *App) providerStats(id string, hints []archiveHint) {
 	found, candidate, failed := 0, 0, 0
+	block := false
 	for _, h := range hints {
 		switch h.Status {
 		case "candidate", "review":
@@ -467,11 +473,14 @@ func (a *App) providerStats(id string, hints []archiveHint) {
 			found = 1
 		case "error":
 			failed = 1
+			block = true
+		case "query-error":
+			failed = 1
 		}
 	}
 	now := time.Now().Unix()
 	until := int64(0)
-	if failed != 0 {
+	if block {
 		until = now + 600
 	}
 	_, _ = a.db.Exec(`INSERT INTO rights_provider_stats(provider,lookups,matches,candidates,errors,last_attempt,blocked_until) VALUES(?,1,?,?,?,?,?)

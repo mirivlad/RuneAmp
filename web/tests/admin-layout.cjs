@@ -118,11 +118,11 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.locator('#rightsCatalogProgress').waitFor({state:'hidden'});
  // Actual UI and persisted catalog integration in a real background job.
  await p.locator('#rightsTab-automatic').click();
- await p.locator('#rightsJobRecheck').check();await p.locator('#rightsJobScope').selectOption('retro');
+ await p.locator('#rightsJobRecheck').check();await p.locator('#rightsJobScope').selectOption('retro');await p.locator('#rightsJobLocalOnly').check();
  await p.locator('#rightsJobStart').click();
  await p.locator('#rightsJobStatus').getByText(/Завершён/).waitFor({timeout:30000});
  const state=await p.request.get(url+'/api/admin/rights/search').then(r=>r.json());
- assert.equal(state.total,6);assert(state.review>=1);assert.equal(state.applied,0);
+ assert.equal(state.total,6);assert.equal(state.localOnly,true);assert.equal(state.onlinePending,0);assert(state.review>=1);assert.equal(state.applied,0);
  const review=await p.request.get(url+'/api/admin/rights/search/review?state=review').then(r=>r.json());
  assert(review.items.some(x=>x.name==='tone.mod'&&x.external.some(h=>h.provider==='ModLand'&&h.status==='identity')&&x.external.some(h=>h.provider==='Scene.org'&&h.license==='CC-BY-4.0')));
  await p.setViewportSize({width:390,height:800});

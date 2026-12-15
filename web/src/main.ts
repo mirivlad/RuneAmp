@@ -1773,21 +1773,39 @@ async function findRights(){
  const epoch=++rightsGeneration;el('rightsResultsStatus').textContent='Поиск…';
  try{const ts=await api<Track[]>('library/query','POST',JSON.stringify({query:input('rightsSearch').value,recursive:true,license:select('rightsFilter').value}));if(epoch!==rightsGeneration||identity.role!=='admin')return;rightsTracks=ts;rightsChosen.clear();rightsPage=0;renderRightsResults()}catch(e){if(epoch===rightsGeneration)el('rightsResultsStatus').textContent=String(e)}
 }
-type RightsJob={state:string,scope:string,error?:string,catalog?:RightsCatalogJob,catalogWarnings?:string[],total:number,pending:number,applied:number,review:number,missing:number,failed:number,skipped:number};
+type RightsJob={state:string,scope:string,phase?:string,localOnly?:boolean,localPending?:number,onlinePending?:number,onlineTotal?:number,rate?:number,eta?:number,error?:string,catalog?:RightsCatalogJob,catalogWarnings?:string[],total:number,pending:number,applied:number,review:number,missing:number,failed:number,deferred?:number,skipped:number};
 type RightsJobHint={author?:string,license?:string,source?:string,text?:string,status?:string,provider?:string};
 type RightsJobResult={id:string,name:string,state:string,updated:number,error?:string,local:RightsJobHint[]|null,external:RightsJobHint[]|null};
 let rightsJobCursor='',rightsJobEpoch=0,rightsJobBusy=false,rightsJobLastState='',rightsJobPolling=false,rightsJobPollEpoch=0;
 const rightsJobScopeLabels:Record<string,string>={retro:'Трекеры и чиптюн',tracker:'Трекерные модули',chiptune:'Чиптюн',audio:'Обычные аудиофайлы',all:'Вся библиотека'};
 const rightsJobLabels:Record<string,string>={idle:'Не запущен',running:'Выполняется',paused:'Приостановлен',done:'Завершён',failed:'Ошибка',cancelled:'Отменён'};
+function rightsEta(seconds:number){
+ if(seconds<60)return Math.ceil(seconds)+' с';
+ const minutes=Math.ceil(seconds/60),days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60),rest=minutes%60;
+ return [days?days+' д.':'',hours?hours+' ч.':'',rest?rest+' мин.':''].filter(Boolean).join(' ')
+}
+function paintRightsJobPhase(s:RightsJob){
+ const phase=s.phase??'',visible=['local','online','catalogs'].includes(phase)&&['running','paused','failed','cancelled'].includes(s.state);
+ el('rightsJobPhase').hidden=!visible;
+ const bar=el<HTMLProgressElement>('rightsJobPhaseProgress');
+ bar.hidden=phase==='catalogs';
+ if(!visible){el('rightsJobPhaseText').textContent='';el('rightsJobRate').textContent='';return}
+ if(phase==='catalogs'){el('rightsJobPhaseText').textContent='Подготовка официальных каталогов';el('rightsJobRate').textContent='';return}
+ const local=phase==='local',total=local?s.total:(s.onlineTotal??s.onlinePending??0),pending=local?(s.localPending??s.pending):(s.onlinePending??0);
+ const done=Math.max(0,total-pending),num=(n:number)=>n.toLocaleString('ru-RU');
+ bar.max=Math.max(1,total);bar.value=done;
+ el('rightsJobPhaseText').textContent=(local?'Этап 1 — локальная проверка':'Этап 2 — внешние источники')+' · '+num(done)+' / '+num(total)+(local&&!s.localOnly?' · в сетевой очереди '+num(s.onlinePending??0):'');
+ el('rightsJobRate').textContent=s.rate&&s.state==='running'?(s.rate.toLocaleString('ru-RU',{maximumFractionDigits:2})+' треков/с'+(s.eta?' · до конца текущего этапа примерно '+rightsEta(s.eta):'')):(s.state==='running'?'Расчёт скорости…':'')
+}
 function paintRightsJob(s:RightsJob){
  const progress=el<HTMLProgressElement>('rightsJobProgress');progress.max=Math.max(1,s.total);progress.value=s.total-s.pending;
- el('rightsJobStatus').textContent=(rightsJobLabels[s.state]??s.state)+' · '+(s.total-s.pending)+' / '+s.total+' · Присвоено: '+s.applied+' · На проверку: '+s.review+' · Не найдено: '+s.missing+' · Ошибки: '+s.failed+' · Пропущено: '+s.skipped+(s.state!=='idle'?' · '+(rightsJobScopeLabels[s.scope]??s.scope):'')+(s.error?' · '+s.error:'');
+ el('rightsJobStatus').textContent=(rightsJobLabels[s.state]??s.state)+' · '+(s.total-s.pending)+' / '+s.total+' · Присвоено: '+s.applied+' · На проверку: '+s.review+' · Не найдено: '+s.missing+' · Отложено: '+(s.deferred??0)+' · Ошибки: '+s.failed+' · Пропущено: '+s.skipped+(s.state!=='idle'?' · '+(rightsJobScopeLabels[s.scope]??s.scope):'')+(s.error?' · '+s.error:'');
  if(s.catalog)el('rightsJobStatus').textContent+=' · '+catalogProgressText(s.catalog);
- paintCatalogBar('rightsJobCatalogProgress',s.catalog);
+ paintCatalogBar('rightsJobCatalogProgress',s.catalog);paintRightsJobPhase(s);
  if(s.catalogWarnings?.length)el('rightsJobStatus').textContent+=' · '+s.catalogWarnings.join(' · ');
 
  btn('rightsJobStart').disabled=rightsJobBusy||!!s.catalog||['running','paused'].includes(s.state);
- select('rightsJobScope').disabled=rightsJobBusy||!!s.catalog||['running','paused'].includes(s.state);input('rightsJobRecheck').disabled=select('rightsJobScope').disabled;if(['running','paused'].includes(s.state))select('rightsJobScope').value=s.scope;
+ select('rightsJobScope').disabled=rightsJobBusy||!!s.catalog||['running','paused'].includes(s.state);input('rightsJobRecheck').disabled=select('rightsJobScope').disabled;input('rightsJobLocalOnly').disabled=select('rightsJobScope').disabled;if(['running','paused','failed'].includes(s.state)){select('rightsJobScope').value=s.scope;input('rightsJobLocalOnly').checked=!!s.localOnly}
  btn('rightsJobPause').disabled=rightsJobBusy||s.state!=='running';
  btn('rightsJobResume').disabled=rightsJobBusy||!!s.catalog||!['paused','failed'].includes(s.state);
  btn('rightsJobCancel').disabled=rightsJobBusy||!['running','paused','failed'].includes(s.state);
@@ -1804,7 +1822,7 @@ async function rightsJobAction(action:string){
  rightsJobBusy=true;rightsJobPollEpoch++;select('rightsJobScope').disabled=true;
  for(const id of ['rightsJobStart','rightsJobPause','rightsJobResume','rightsJobCancel'])btn(id).disabled=true;
  const owner=identity;
- try{const s=await api<RightsJob>('admin/rights/search','POST',JSON.stringify({action,scope:select('rightsJobScope').value,recheck:input('rightsJobRecheck').checked}));if(owner===identity){rightsJobBusy=false;paintRightsJob(s)}}catch(e){if(owner===identity)message(String(e))}finally{rightsJobBusy=false;if(owner===identity)void refreshRightsJob()}
+ try{const s=await api<RightsJob>('admin/rights/search','POST',JSON.stringify({action,scope:select('rightsJobScope').value,recheck:input('rightsJobRecheck').checked,localOnly:input('rightsJobLocalOnly').checked}));if(owner===identity){rightsJobBusy=false;paintRightsJob(s)}}catch(e){if(owner===identity)message(String(e))}finally{rightsJobBusy=false;if(owner===identity)void refreshRightsJob()}
 }
 for(const [id,action] of [['rightsJobStart','start'],['rightsJobPause','pause'],['rightsJobResume','resume'],['rightsJobCancel','cancel']])btn(id).onclick=()=>void rightsJobAction(action);
 async function loadRightsJobReview(after:string){
@@ -1917,7 +1935,7 @@ function showRightsInfo(t:Track){
 btn('rightsInfoClose').onclick=()=>el<HTMLDialogElement>('rightsInfoDialog').close();
 
 setInterval(()=>{if(identity.role==='admin'&&!document.hidden)void refreshRightsSummary()},30000);
-const rightsArchiveStatus:Record<string,string>={candidate:'Найдена явная лицензия — проверьте',review:'Найден текст разрешения — ручная проверка','archive-only':'Разрешение только архиву; не переносится на RuneAmp','no-license':'Явная лицензия не обнаружена','not-found':'Совпадение не найдено','not-configured':'Источник не настроен',error:'Ошибка доступа к источнику',identity:'Совпадение происхождения, не лицензия','search-hit':'Результат поиска, не подтверждение прав',backoff:'Источник временно приостановлен'};
+const rightsArchiveStatus:Record<string,string>={candidate:'Найдена явная лицензия — проверьте',review:'Найден текст разрешения — ручная проверка','archive-only':'Разрешение только архиву; не переносится на RuneAmp','no-license':'Явная лицензия не обнаружена','not-found':'Совпадение не найдено','not-configured':'Источник не настроен',error:'Ошибка доступа к источнику','query-error':'Архив отклонил запрос',identity:'Совпадение происхождения, не лицензия','search-hit':'Результат поиска, не подтверждение прав',backoff:'Источник временно приостановлен'};
 btn('rightsExternal').onclick=async()=>{
  const selected=rightsEditing,box=el('rightsExternalResults');box.textContent='Поиск в архивах…';btn('rightsExternal').disabled=true;
  try{
