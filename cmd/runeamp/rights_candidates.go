@@ -126,5 +126,14 @@ func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate)
 			out = append(out, *c)
 		}
 	}
+	// Use the same rooted file validation as playback. Embedded metadata is
+	// per-file evidence and never enters the directory cache.
+	switch t.Format {
+	case "mp3", "aac", "flac", "ogg", "opus", "m4a", "wav":
+		if _, f, e := a.get(t.ID); e == nil {
+			out = append(out, embeddedRightsCandidates(t, f)...)
+			f.Close()
+		}
+	}
 	return out
 }

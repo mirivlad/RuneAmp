@@ -33,6 +33,9 @@ func yearTag(s string) string {
 	return s[:4]
 }
 func putTag(m *Metadata, key, value string) {
+	if m.licenseTags != nil {
+		collectEmbeddedLicense(m.licenseTags, key, value)
+	}
 	value = safeTag(value)
 	if value == "" {
 		return
@@ -161,10 +164,12 @@ func extractID3(r io.ReaderAt, size int64, m *Metadata) {
 						continue
 					}
 					switch key {
-					case "TIT2", "TPE1", "TYER", "TDRC":
+					case "TIT2", "TPE1", "TYER", "TDRC", "TCOP":
 						putTag(m, key, id3Text(frame))
 					case "TCOM":
 						composer = id3Text(frame)
+					case "WCOP":
+						putTag(m, key, latin1(frame))
 					case "TXXX":
 						if k, v, ok := strings.Cut(id3Text(frame), "\x00"); ok {
 							putTag(m, k, v)
@@ -354,6 +359,8 @@ func extractMP4(r io.ReaderAt, size int64, m *Metadata) {
 						composer = s
 					case "\xa9day":
 						putTag(m, "DATE", s)
+					case "cprt", "\xa9cpy":
+						putTag(m, "COPYRIGHT", s)
 					}
 				}
 			}
@@ -402,6 +409,8 @@ func extractRIFF(r io.ReaderAt, size int64, m *Metadata) {
 						putTag(m, "ARTIST", v)
 					case "ICRD":
 						putTag(m, "DATE", v)
+					case "ICOP":
+						putTag(m, "COPYRIGHT", v)
 					}
 					l += l % 2
 					if l > int64(len(buf)-8) {

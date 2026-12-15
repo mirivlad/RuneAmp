@@ -435,7 +435,7 @@ handle.onpointermove=e=>{if(!drag||drag.pointer!==e.pointerId)return;win.style.l
 const end=(e:PointerEvent)=>{if(!drag||drag.pointer!==e.pointerId)return;drag=undefined;const b=win.getBoundingClientRect();try{localStorage.setItem('runeamp-window',JSON.stringify({x:b.left,y:b.top}))}catch{}};handle.onpointerup=end;handle.onpointercancel=end;handle.onlostpointercapture=end}
 bindDrag(el('dragHandle'));bindDrag(el('wszDrag'));bindDrag(el('chipDrag'));
 win.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();if(!el('chipPanel').hidden)setChipOpen(false,true);else showPlayer(false)}if(e.key==='Tab'&&mobile.matches&&!document.body.classList.contains('visual-docked-mobile')){const nodes=Array.from(win.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(n=>!n.hasAttribute('disabled')&&n.getClientRects().length>0);if(!nodes.length)return;if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes.at(-1)?.focus()}else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0].focus()}}});
-const auth=el<HTMLDialogElement>('authDialog');function openAuth(){el('authError').textContent='';input('loginPassword').value='';input('registrationInvite').value='';if(!auth.open)auth.showModal();void refreshRegistrationInfo()}
+const auth=el<HTMLDialogElement>('authDialog');function openAuth(){el('authError').textContent='';input('loginPassword').value='';input('registrationInvite').value='';if(!auth.open)auth.showModal();btn('register').hidden=true;el('registrationHint').textContent='Загрузка настроек регистрации…';void refreshRegistrationInfo()}
 function applyRole(){
  const admin=identityReady&&identity.role==='admin',signed=identityReady&&identity.role!=='guest';
  btn('adminNav').hidden=!admin;btn('manageStations').hidden=btn('createStation').hidden=!admin;btn('playlistSelected').hidden=!signed;select('source').hidden=!admin;if(!admin)select('source').value='all';
@@ -460,7 +460,7 @@ function paintRegistrationInfo(mode:RegistrationMode){
  el('registrationHint').textContent=({disabled:'Регистрация отключена.',open:'Можно создать аккаунт. Пароль от 8 символов.',approval:'Новый аккаунт должен подтвердить администратор.',invite:'Для создания аккаунта необходим одноразовый код приглашения.'})[mode]??'Регистрация недоступна.';
 }
 async function refreshRegistrationInfo(){
- try{paintRegistrationInfo((await api<RegistrationInfo>('registration')).mode)}catch{paintRegistrationInfo('disabled')}
+ try{paintRegistrationInfo((await api<RegistrationInfo>('registration')).mode)}catch(e){paintRegistrationInfo('disabled');el('registrationHint').textContent='Не удалось загрузить настройки регистрации: '+String(e)}
 }
 async function authenticate(register:boolean){
  if(authBusy||identity.role!=='guest'||register&&registrationMode==='disabled')return;
@@ -1858,13 +1858,24 @@ async function refreshUsersSummary(){
  const owner=identity;try{const v=await api<{pending:number,queued:number,failed:number,smtpEnabled:boolean}>('admin/users/summary');if(owner===identity){btn('tabUsers').textContent='Пользователи'+(v.pending?' ('+v.pending+')':'');el('registrationMailStatus').textContent='Ожидают: '+v.pending+' · '+(v.smtpEnabled?'SMTP: в очереди '+v.queued+', ошибки '+v.failed:'SMTP-уведомления выключены')}}catch{}
 }
 setInterval(()=>{if(!document.hidden)void refreshUsersSummary()},30000);
+let registrationSettingsEpoch=0,registrationSettingsBusy=false;
 async function loadUsersPage(){
- const owner=identity;if(owner.role!=='admin')return;
- try{const p=await api<RegistrationInfo>('admin/registration');if(owner!==identity)return;select('registrationMode').value=p.mode;await Promise.all([loadUsers(''),loadInvites(),refreshUsersSummary()])}catch(e){if(owner===identity)el('registrationSettingsStatus').textContent=String(e)}
+ const owner=identity,epoch=++registrationSettingsEpoch;if(owner.role!=='admin')return;
+ select('registrationMode').disabled=true;btn('registrationSettingsSave').disabled=true;
+ el('registrationSettingsStatus').textContent='Загрузка…';
+ try{
+  const p=await api<RegistrationInfo>('admin/registration');
+  if(owner!==identity||epoch!==registrationSettingsEpoch)return;
+  select('registrationMode').value=p.mode;el('registrationSettingsStatus').textContent='';
+  select('registrationMode').disabled=registrationSettingsBusy;btn('registrationSettingsSave').disabled=registrationSettingsBusy;
+  await Promise.all([loadUsers(''),loadInvites(),refreshUsersSummary()])
+ }catch(e){if(owner===identity&&epoch===registrationSettingsEpoch)el('registrationSettingsStatus').textContent=String(e)}
 }
 el<HTMLFormElement>('registrationSettingsForm').onsubmit=async e=>{
- e.preventDefault();const owner=identity;if(owner.role!=='admin')return;el('registrationSettingsStatus').textContent='Сохранение…';
- try{const p=await api<RegistrationInfo>('admin/registration','PUT',JSON.stringify({mode:select('registrationMode').value}));if(owner!==identity)return;select('registrationMode').value=p.mode;el('registrationSettingsStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity)el('registrationSettingsStatus').textContent=String(e)}
+ e.preventDefault();const owner=identity;if(owner.role!=='admin'||registrationSettingsBusy||select('registrationMode').disabled)return;
+ registrationSettingsBusy=true;const epoch=++registrationSettingsEpoch,mode=select('registrationMode').value;
+ select('registrationMode').disabled=true;btn('registrationSettingsSave').disabled=true;el('registrationSettingsStatus').textContent='Сохранение…';
+ try{const p=await api<RegistrationInfo>('admin/registration','PUT',JSON.stringify({mode}));if(owner!==identity||epoch!==registrationSettingsEpoch)return;select('registrationMode').value=p.mode;el('registrationSettingsStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity&&epoch===registrationSettingsEpoch)el('registrationSettingsStatus').textContent=String(e)}finally{registrationSettingsBusy=false;if(owner===identity){select('registrationMode').disabled=false;btn('registrationSettingsSave').disabled=false}}
 };
 function userDate(t:number){return t?new Date(t*1000).toLocaleString('ru-RU'):'До обновления'}
 async function loadUsers(after:string){

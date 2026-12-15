@@ -147,14 +147,18 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await admin.locator('#folderRightsClose').click();
  // Registration administration is independent from publication rules.
  await admin.locator('#tabUsers').click();
+ await admin.waitForFunction(()=>!document.getElementById('registrationMode').disabled);
  await admin.locator('#registrationMode').selectOption('approval');
  await admin.locator('#registrationSettingsForm button').click();
  await admin.locator('#registrationSettingsStatus').getByText('Настройки сохранены').waitFor();
+ assert.equal((await admin.request.get(url+'/api/registration').then(r=>r.json())).mode,'approval');
  const applicant=await browser.newPage();applicant.on('pageerror',e=>errors.push(String(e)));
  const applicantPassword=randomUUID();
  await applicant.goto(url+'/library');
+ await applicant.waitForFunction(()=>document.getElementById('account').textContent==='Войти');
  await applicant.locator('#account').click();
- await applicant.locator('#registrationHint').getByText(/должен подтвердить/).waitFor();
+ await applicant.locator('#authDialog[open]').waitFor({state:'visible'});
+ await applicant.waitForFunction(()=>document.getElementById('registrationHint').textContent.includes('должен подтвердить')).catch(async e=>{throw Error('Registration hint: '+await applicant.locator('#registrationHint').textContent()+'; '+e)});
  await applicant.locator('#loginName').fill('pending-browser');
  await applicant.locator('#loginPassword').fill(applicantPassword);
  await applicant.locator('#register').click();

@@ -12,12 +12,13 @@ import (
 )
 
 type Metadata struct {
-	Title    string `json:"title,omitempty"`
-	Author   string `json:"author,omitempty"`
-	Group    string `json:"group,omitempty"`
-	Year     string `json:"year,omitempty"`
-	Platform string `json:"platform,omitempty"`
-	Chip     string `json:"chip,omitempty"`
+	licenseTags *[]embeddedLicenseTag // only set during explicit rights inspection; never persisted
+	Title       string                `json:"title,omitempty"`
+	Author      string                `json:"author,omitempty"`
+	Group       string                `json:"group,omitempty"`
+	Year        string                `json:"year,omitempty"`
+	Platform    string                `json:"platform,omitempty"`
+	Chip        string                `json:"chip,omitempty"`
 }
 
 func metadataText(b []byte) string {
