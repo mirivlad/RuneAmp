@@ -22,6 +22,7 @@ COPY --from=build /out/runeamp /usr/local/bin/runeamp
 COPY --from=archive /runeamp-archive-reader /usr/local/bin/runeamp-archive-reader
 COPY --from=web /src/dist /app/web
 COPY LICENSE /app/LICENSE
+COPY third_party/captcha/LICENSE /app/LICENSE-captcha
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/runeamp"]

@@ -10,7 +10,10 @@ import (
 )
 
 type registrationSettings struct {
-	Mode string `json:"mode"`
+	Mode              string `json:"mode"`
+	Captcha           bool   `json:"captcha"`
+	EmailVerification bool   `json:"emailVerification"`
+	EmailAvailable    bool   `json:"emailAvailable"`
 }
 type registrationAttempt struct {
 	Until time.Time
@@ -31,8 +34,13 @@ func (a *Accounts) initRegistration() error {
 	}
 	defer tx.Rollback()
 	_, e = tx.Exec(`CREATE TABLE IF NOT EXISTS registration_settings(id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS registration_options(id INTEGER PRIMARY KEY CHECK(id=1),captcha INTEGER NOT NULL DEFAULT 0,email_verification INTEGER NOT NULL DEFAULT 0);
+ INSERT OR IGNORE INTO registration_options(id) VALUES(1);
  CREATE TABLE IF NOT EXISTS listener_state(name TEXT PRIMARY KEY COLLATE NOCASE,status TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS registration_invites(id INTEGER PRIMARY KEY AUTOINCREMENT,hash TEXT NOT NULL UNIQUE,label TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,used_by TEXT NOT NULL DEFAULT '',revoked INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS listener_email(name TEXT PRIMARY KEY COLLATE NOCASE,address TEXT NOT NULL COLLATE NOCASE,next_status TEXT NOT NULL,token_hash TEXT NOT NULL DEFAULT '',expires INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,sent INTEGER NOT NULL DEFAULT 0,verified INTEGER NOT NULL DEFAULT 0,last_resend INTEGER NOT NULL DEFAULT 0,resends INTEGER NOT NULL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS listener_email_address ON listener_email(address);
+ CREATE INDEX IF NOT EXISTS listener_email_token ON listener_email(token_hash) WHERE token_hash<>'';
  CREATE TABLE IF NOT EXISTS registration_mail(name TEXT PRIMARY KEY,attempts INTEGER NOT NULL DEFAULT 0,next_attempt INTEGER NOT NULL,sent INTEGER NOT NULL DEFAULT 0);
  CREATE INDEX IF NOT EXISTS listener_state_status ON listener_state(status,name);
  INSERT OR IGNORE INTO listener_state(name,status,created,updated) SELECT name,'active',0,0 FROM listeners;`)
@@ -49,17 +57,26 @@ func (a *Accounts) registrationMode() (string, error) {
 	e := a.db.QueryRow("SELECT mode FROM registration_settings WHERE id=1").Scan(&mode)
 	return mode, e
 }
+func (a *Accounts) registrationOptions() (registrationSettings, error) {
+	var p registrationSettings
+	e := a.db.QueryRow("SELECT s.mode,o.captcha,o.email_verification FROM registration_settings s JOIN registration_options o ON o.id=s.id WHERE s.id=1").Scan(&p.Mode, &p.Captcha, &p.EmailVerification)
+	p.EmailAvailable = emailVerificationAvailable()
+	return p, e
+}
 func (a *Accounts) registrationInfo(w http.ResponseWriter, r *http.Request) {
-	m, e := a.registrationMode()
+	p, e := a.registrationOptions()
 	if e != nil {
 		fail(w, 500, "Ошибка регистрации")
 		return
 	}
-	respond(w, registrationSettings{Mode: m})
+	respond(w, p)
 }
 func (a *Accounts) registrationConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "PUT" {
-		var p registrationSettings
+		var p struct {
+			Mode                       string
+			Captcha, EmailVerification *bool
+		}
 		if !readQuery(w, r, &p, 4096) {
 			return
 		}
@@ -67,7 +84,33 @@ func (a *Accounts) registrationConfig(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "Неизвестный режим")
 			return
 		}
-		if _, e := a.db.Exec("UPDATE registration_settings SET mode=? WHERE id=1", p.Mode); e != nil {
+		if p.EmailVerification != nil && *p.EmailVerification && !emailVerificationAvailable() {
+			fail(w, 400, "Сначала настройте SMTP для подтверждения email")
+			return
+		}
+		tx, e := a.db.Begin()
+		if e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		defer tx.Rollback()
+		if _, e = tx.Exec("UPDATE registration_settings SET mode=? WHERE id=1", p.Mode); e != nil {
+			fail(w, 500, "Ошибка БД")
+			return
+		}
+		if p.Captcha != nil {
+			if _, e = tx.Exec("UPDATE registration_options SET captcha=? WHERE id=1", *p.Captcha); e != nil {
+				fail(w, 500, "Ошибка БД")
+				return
+			}
+		}
+		if p.EmailVerification != nil {
+			if _, e = tx.Exec("UPDATE registration_options SET email_verification=? WHERE id=1", *p.EmailVerification); e != nil {
+				fail(w, 500, "Ошибка БД")
+				return
+			}
+		}
+		if e = tx.Commit(); e != nil {
 			fail(w, 500, "Ошибка БД")
 			return
 		}
@@ -113,10 +156,13 @@ func (a *Accounts) allowRegistration(r *http.Request) bool {
 }
 
 type registerInput struct {
-	Name     string
-	Password string
-	Invite   string
-	Website  string
+	Name          string
+	Password      string
+	Invite        string
+	Website       string
+	CaptchaID     string
+	CaptchaAnswer string
+	Email         string
 }
 
 func (a *Accounts) register(w http.ResponseWriter, r *http.Request, p registerInput, id Identity) bool {
@@ -128,7 +174,8 @@ func (a *Accounts) register(w http.ResponseWriter, r *http.Request, p registerIn
 		fail(w, 400, "Логин 3–32 символа (латиница, цифры, ._-), пароль от 8 символов")
 		return false
 	}
-	mode, e := a.registrationMode()
+	cfg, e := a.registrationOptions()
+	mode := cfg.Mode
 	if e != nil {
 		fail(w, 500, "Ошибка БД")
 		return false
@@ -139,6 +186,14 @@ func (a *Accounts) register(w http.ResponseWriter, r *http.Request, p registerIn
 	}
 	if mode == "invite" && p.Invite == "" {
 		fail(w, 403, "Требуется приглашение")
+		return false
+	}
+	if cfg.Captcha && !a.checkCaptcha(p.CaptchaID, p.CaptchaAnswer) {
+		fail(w, 400, "Неверная или просроченная CAPTCHA")
+		return false
+	}
+	if cfg.EmailVerification && (!cfg.EmailAvailable || !validListenerEmail(p.Email)) {
+		fail(w, 400, "Требуется действующий адрес электронной почты")
 		return false
 	}
 	salt := make([]byte, 16)
@@ -154,12 +209,17 @@ func (a *Accounts) register(w http.ResponseWriter, r *http.Request, p registerIn
 	}
 	defer tx.Rollback()
 	// Re-read under the transaction so a policy change cannot be bypassed.
-	if e = tx.QueryRow("SELECT mode FROM registration_settings WHERE id=1").Scan(&mode); e != nil {
+	var requireCaptcha, requireEmail bool
+	if e = tx.QueryRow("SELECT s.mode,o.captcha,o.email_verification FROM registration_settings s JOIN registration_options o ON o.id=s.id WHERE s.id=1").Scan(&mode, &requireCaptcha, &requireEmail); e != nil {
 		fail(w, 500, "Ошибка БД")
 		return false
 	}
 	if !validRegistrationMode(mode) || mode == "disabled" {
 		fail(w, 403, "Регистрация отключена")
+		return false
+	}
+	if requireCaptcha && !cfg.Captcha || requireEmail && !cfg.EmailVerification {
+		fail(w, 409, "Настройки регистрации изменились; обновите форму")
 		return false
 	}
 	now := time.Now().Unix()
@@ -192,9 +252,33 @@ func (a *Accounts) register(w http.ResponseWriter, r *http.Request, p registerIn
 		fail(w, 409, "Логин занят или регистрация недоступна")
 		return false
 	}
+	nextStatus := status
+	if requireEmail {
+		status = "email_pending"
+	}
 	if _, e = tx.Exec("INSERT INTO listener_state(name,status,created,updated) VALUES(?,?,?,?)", id.Name, status, now, now); e != nil {
 		fail(w, 500, "Ошибка регистрации")
 		return false
+	}
+	if status == "email_pending" {
+		address := strings.ToLower(strings.TrimSpace(p.Email))
+		var recent, pending int
+		if e = tx.QueryRow("SELECT count(*) FROM listener_email e JOIN listener_state s ON s.name=e.name WHERE e.address=? AND s.created>?", address, now-86400).Scan(&recent); e != nil {
+			fail(w, 500, "Ошибка регистрации")
+			return false
+		}
+		if e = tx.QueryRow("SELECT count(*) FROM listener_state WHERE status='email_pending'").Scan(&pending); e != nil {
+			fail(w, 500, "Ошибка регистрации")
+			return false
+		}
+		if recent >= 2 || pending > 500 {
+			fail(w, 429, "Лимит заявок на подтверждение email")
+			return false
+		}
+		if _, e = tx.Exec("INSERT INTO listener_email(name,address,next_status,next_attempt,last_resend) VALUES(?,?,?,?,?)", id.Name, strings.ToLower(strings.TrimSpace(p.Email)), nextStatus, now, now); e != nil {
+			fail(w, 409, "Адрес занят или регистрация недоступна")
+			return false
+		}
 	}
 	if status == "pending" {
 		if _, e = tx.Exec("INSERT INTO registration_mail(name,next_attempt) VALUES(?,?)", id.Name, now); e != nil {
@@ -206,10 +290,10 @@ func (a *Accounts) register(w http.ResponseWriter, r *http.Request, p registerIn
 		fail(w, 500, "Ошибка регистрации")
 		return false
 	}
-	if status == "pending" {
+	if status == "pending" || status == "email_pending" {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
-		respond(w, map[string]string{"status": "pending", "role": "guest", "name": ""})
+		respond(w, map[string]string{"status": status, "role": "guest", "name": ""})
 		return false
 	}
 	return true
@@ -247,6 +331,9 @@ func (a *Accounts) users(w http.ResponseWriter, r *http.Request) {
 		case "unblock":
 			from = "blocked"
 			to = "active"
+		case "reject-email":
+			from = "email_pending"
+			to = "rejected"
 		case "reconsider":
 			from = "rejected"
 			to = "pending"
@@ -260,6 +347,16 @@ func (a *Accounts) users(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer tx.Rollback()
+		if p.Action == "reconsider" {
+			var n int
+			if e = tx.QueryRow("SELECT count(*) FROM listener_email WHERE name=? AND verified=0", p.Name).Scan(&n); e != nil {
+				fail(w, 500, "Ошибка БД")
+				return
+			}
+			if n > 0 {
+				to = "email_pending"
+			}
+		}
 		res, e := tx.Exec("UPDATE listener_state SET status=?,updated=? WHERE name=? AND status=?", to, time.Now().Unix(), p.Name, from)
 		if e != nil {
 			fail(w, 500, "Ошибка БД")
@@ -285,7 +382,7 @@ func (a *Accounts) users(w http.ResponseWriter, r *http.Request) {
 	}
 	status := r.URL.Query().Get("status")
 	after := r.URL.Query().Get("after")
-	if status != "" && status != "active" && status != "pending" && status != "blocked" && status != "rejected" {
+	if status != "" && status != "active" && status != "pending" && status != "blocked" && status != "rejected" && status != "email_pending" {
 		fail(w, 400, "Неизвестный статус")
 		return
 	}

@@ -453,27 +453,57 @@ async function setIdentity(id:Identity){
 }
 async function initIdentity(){if(identityCheck||authBusy)return;identityCheck=true;const epoch=authEpoch;try{const id=await api<Identity>('me');if(epoch===authEpoch&&!authBusy)await setIdentity(id)}catch(e){if(!identityReady){identityReady=true;void restoreSmartStation();applyRole();routePage();void fetchSaved()}message(String(e))}finally{identityCheck=false}}
 type RegistrationMode='disabled'|'open'|'approval'|'invite';
-type RegistrationInfo={mode:RegistrationMode};
-let registrationMode:RegistrationMode='disabled';
-function paintRegistrationInfo(mode:RegistrationMode){
- registrationMode=mode;btn('register').hidden=mode==='disabled';el('registrationInviteLabel').hidden=mode!=='invite';
+type RegistrationInfo={mode:RegistrationMode,captcha:boolean,emailVerification:boolean,emailAvailable:boolean};
+let registrationMode:RegistrationMode='disabled',registrationCaptcha=false,registrationEmailVerify=false,captchaID='',captchaEpoch=0;
+function paintRegistrationInfo(p:RegistrationInfo){
+ const mode=p.mode;registrationMode=mode;registrationCaptcha=!!p.captcha&&mode!=='disabled';registrationEmailVerify=!!p.emailVerification&&mode!=='disabled';
+ btn('register').hidden=mode==='disabled';el('registrationInviteLabel').hidden=mode!=='invite';
+ el('registrationEmailLabel').hidden=!registrationEmailVerify;el('registrationCaptchaBox').hidden=!registrationCaptcha;
  el('registrationHint').textContent=({disabled:'Регистрация отключена.',open:'Можно создать аккаунт. Пароль от 8 символов.',approval:'Новый аккаунт должен подтвердить администратор.',invite:'Для создания аккаунта необходим одноразовый код приглашения.'})[mode]??'Регистрация недоступна.';
+ if(registrationEmailVerify&&!p.emailAvailable){btn('register').hidden=true;el('registrationHint').textContent+=' SMTP временно недоступен.'}
+ if(registrationCaptcha)void loadRegistrationCaptcha();else{captchaEpoch++;captchaID='';btn('register').disabled=false}
 }
+async function loadRegistrationCaptcha(){
+ const epoch=++captchaEpoch;captchaID='';input('captchaAnswer').value='';btn('register').disabled=true;btn('captchaRefresh').disabled=true;
+ el('captchaStatus').textContent='Загрузка проверки…';
+ try{
+  const c=await api<{id:string}>('registration/challenge','POST');
+  if(epoch!==captchaEpoch||!auth.open)return;
+  captchaID=c.id;el<HTMLImageElement>('captchaImage').src='/api/registration/challenge/'+encodeURIComponent(c.id)+'/image';
+  el<HTMLAudioElement>('captchaAudio').src='/api/registration/challenge/'+encodeURIComponent(c.id)+'/audio';
+  el('captchaStatus').textContent='';btn('register').disabled=authBusy
+ }catch(e){if(epoch===captchaEpoch)el('captchaStatus').textContent=String(e)}
+ finally{if(epoch===captchaEpoch)btn('captchaRefresh').disabled=false}
+}
+btn('captchaRefresh').onclick=()=>void loadRegistrationCaptcha();
 async function refreshRegistrationInfo(){
- try{paintRegistrationInfo((await api<RegistrationInfo>('registration')).mode)}catch(e){paintRegistrationInfo('disabled');el('registrationHint').textContent='Не удалось загрузить настройки регистрации: '+String(e)}
+ try{paintRegistrationInfo(await api<RegistrationInfo>('registration'))}catch(e){paintRegistrationInfo({mode:'disabled',captcha:false,emailVerification:false,emailAvailable:false});el('registrationHint').textContent='Не удалось загрузить настройки регистрации: '+String(e)}
 }
 async function authenticate(register:boolean){
- if(authBusy||identity.role!=='guest'||register&&registrationMode==='disabled')return;
+ if(authBusy||identity.role!=='guest'||register&&(registrationMode==='disabled'||registrationCaptcha&&!captchaID))return;
  const name=input('loginName').value,password=input('loginPassword').value;
  authBusy=true;authEpoch++;btn('login').disabled=btn('register').disabled=true;
+ let renew=false;
  try{
-  const result=await api<Identity&{status?:string}>(register?'register':'login','POST',JSON.stringify({name,password,...(register?{invite:input('registrationInvite').value,website:input('registrationWebsite').value}:{})}));
-  input('loginPassword').value='';input('registrationInvite').value='';
-  if(result.status==='pending'){el('authError').textContent='Заявка отправлена. После подтверждения войдите с выбранным логином и паролем.';return}
+  const result=await api<Identity&{status?:string}>(register?'register':'login','POST',JSON.stringify({name,password,...(register?{invite:input('registrationInvite').value,website:input('registrationWebsite').value,email:input('registrationEmail').value,captchaID,captchaAnswer:input('captchaAnswer').value}:{})}));
+  input('loginPassword').value='';input('registrationInvite').value='';input('registrationEmail').value='';
+  if(result.status==='pending'){el('authError').textContent='Заявка отправлена. После подтверждения войдите с выбранным логином и паролем.';renew=registrationCaptcha;return}
+  if(result.status==='email_pending'){el('authError').textContent='Проверьте почту и введите полученный код. До подтверждения вход невозможен.';el<HTMLDetailsElement>('emailVerificationPanel').open=true;renew=registrationCaptcha;return}
   auth.close();await setIdentity(result)
- }catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('login').disabled=btn('register').disabled=false}
+ }catch(e){el('authError').textContent=String(e);renew=register&&registrationCaptcha;if(!register&&String(e).includes('электронной почты'))el<HTMLDetailsElement>('emailVerificationPanel').open=true}
+ finally{authBusy=false;btn('login').disabled=false;if(renew&&auth.open)void loadRegistrationCaptcha();else btn('register').disabled=registrationCaptcha&&!captchaID}
 }
-el<HTMLFormElement>('authForm').onsubmit=e=>{e.preventDefault();void authenticate(false)};btn('register').onclick=()=>void authenticate(true);btn('authClose').onclick=()=>auth.close();btn('account').onclick=async()=>{if(authBusy)return;if(identity.role==='guest'){openAuth();return}authBusy=true;authEpoch++;try{await setIdentity(await api<Identity>('logout','POST'))}catch(e){message(String(e))}finally{authBusy=false}};
+btn('verifyEmail').onclick=async()=>{
+ if(authBusy)return;authBusy=true;btn('verifyEmail').disabled=true;
+ try{const p=await api<{status:string}>('registration/verify-email','POST',JSON.stringify({code:input('emailVerificationCode').value}));input('emailVerificationCode').value='';el('authError').textContent=p.status==='pending'?'Email подтверждён. Дождитесь решения администратора.':'Email подтверждён. Теперь можно войти.'}
+ catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('verifyEmail').disabled=false}
+};
+btn('resendEmail').onclick=async()=>{
+ if(authBusy)return;authBusy=true;btn('resendEmail').disabled=true;
+ try{await api('registration/resend-email','POST',JSON.stringify({name:input('loginName').value,password:input('loginPassword').value}));el('authError').textContent='Новое письмо поставлено в очередь.'}
+ catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('resendEmail').disabled=false}
+};
+el<HTMLFormElement>('authForm').onsubmit=e=>{e.preventDefault();void authenticate(false)};btn('register').onclick=()=>void authenticate(true);btn('authClose').onclick=()=>auth.close();auth.addEventListener('close',()=>{captchaEpoch++;captchaID='';input('captchaAnswer').value='';input('registrationEmail').value='';input('emailVerificationCode').value='';el<HTMLAudioElement>('captchaAudio').removeAttribute('src');el<HTMLAudioElement>('captchaAudio').load()});btn('account').onclick=async()=>{if(authBusy)return;if(identity.role==='guest'){openAuth();return}authBusy=true;authEpoch++;try{await setIdentity(await api<Identity>('logout','POST'))}catch(e){message(String(e))}finally{authBusy=false}};
 function routePage(){
  const wantsAdmin=location.pathname==='/admin';if(location.pathname!=='/playlists'&&!wantsAdmin)el('listEditor').hidden=true;
  if(wantsAdmin&&identityReady&&identity.role==='listener'){window.history.replaceState(null,'','/');message('Раздел доступен только администратору.')}
@@ -1852,30 +1882,31 @@ btn('rightsExternal').onclick=async()=>{
 type ListenerView={name:string,status:string,created:number,updated:number};
 type InviteView={id:number,label:string,created:number,expires:number,usedBy:string,revoked:boolean};
 let usersEpoch=0,usersCursor='';
-const userStates:Record<string,string>={pending:'Ожидает подтверждения',active:'Активен',blocked:'Заблокирован',rejected:'Отклонён'};
+const userStates:Record<string,string>={email_pending:'Ожидает подтверждения email',pending:'Ожидает подтверждения',active:'Активен',blocked:'Заблокирован',rejected:'Отклонён'};
 async function refreshUsersSummary(){
  if(identity.role!=='admin')return;
  const owner=identity;try{const v=await api<{pending:number,queued:number,failed:number,smtpEnabled:boolean}>('admin/users/summary');if(owner===identity){btn('tabUsers').textContent='Пользователи'+(v.pending?' ('+v.pending+')':'');el('registrationMailStatus').textContent='Ожидают: '+v.pending+' · '+(v.smtpEnabled?'SMTP: в очереди '+v.queued+', ошибки '+v.failed:'SMTP-уведомления выключены')}}catch{}
 }
 setInterval(()=>{if(!document.hidden)void refreshUsersSummary()},30000);
 let registrationSettingsEpoch=0,registrationSettingsBusy=false;
+function lockRegistrationSettings(locked:boolean,emailAvailable=true){select('registrationMode').disabled=locked;btn('registrationSettingsSave').disabled=locked;input('registrationCaptcha').disabled=locked;input('registrationEmailVerify').disabled=locked||!emailAvailable&&!input('registrationEmailVerify').checked}
+function paintRegistrationSettings(p:RegistrationInfo){select('registrationMode').value=p.mode;input('registrationCaptcha').checked=p.captcha;input('registrationEmailVerify').checked=p.emailVerification;el('registrationEmailHint').textContent=p.emailAvailable?'':'Для проверки email настройте SMTP';lockRegistrationSettings(registrationSettingsBusy,p.emailAvailable)}
 async function loadUsersPage(){
- const owner=identity,epoch=++registrationSettingsEpoch;if(owner.role!=='admin')return;
- select('registrationMode').disabled=true;btn('registrationSettingsSave').disabled=true;
+ const owner=identity;if(owner.role!=='admin'||registrationSettingsBusy)return;const epoch=++registrationSettingsEpoch;
+ lockRegistrationSettings(true);
  el('registrationSettingsStatus').textContent='Загрузка…';
  try{
   const p=await api<RegistrationInfo>('admin/registration');
   if(owner!==identity||epoch!==registrationSettingsEpoch)return;
-  select('registrationMode').value=p.mode;el('registrationSettingsStatus').textContent='';
-  select('registrationMode').disabled=registrationSettingsBusy;btn('registrationSettingsSave').disabled=registrationSettingsBusy;
+  paintRegistrationSettings(p);el('registrationSettingsStatus').textContent='';
   await Promise.all([loadUsers(''),loadInvites(),refreshUsersSummary()])
  }catch(e){if(owner===identity&&epoch===registrationSettingsEpoch)el('registrationSettingsStatus').textContent=String(e)}
 }
 el<HTMLFormElement>('registrationSettingsForm').onsubmit=async e=>{
  e.preventDefault();const owner=identity;if(owner.role!=='admin'||registrationSettingsBusy||select('registrationMode').disabled)return;
- registrationSettingsBusy=true;const epoch=++registrationSettingsEpoch,mode=select('registrationMode').value;
- select('registrationMode').disabled=true;btn('registrationSettingsSave').disabled=true;el('registrationSettingsStatus').textContent='Сохранение…';
- try{const p=await api<RegistrationInfo>('admin/registration','PUT',JSON.stringify({mode}));if(owner!==identity||epoch!==registrationSettingsEpoch)return;select('registrationMode').value=p.mode;el('registrationSettingsStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity&&epoch===registrationSettingsEpoch)el('registrationSettingsStatus').textContent=String(e)}finally{registrationSettingsBusy=false;if(owner===identity){select('registrationMode').disabled=false;btn('registrationSettingsSave').disabled=false}}
+ registrationSettingsBusy=true;const epoch=++registrationSettingsEpoch,mode=select('registrationMode').value,captcha=input('registrationCaptcha').checked,emailVerification=input('registrationEmailVerify').checked;
+ lockRegistrationSettings(true);el('registrationSettingsStatus').textContent='Сохранение…';
+ try{const p=await api<RegistrationInfo>('admin/registration','PUT',JSON.stringify({mode,captcha,emailVerification}));if(owner!==identity||epoch!==registrationSettingsEpoch)return;registrationSettingsBusy=false;paintRegistrationSettings(p);el('registrationSettingsStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity&&epoch===registrationSettingsEpoch)el('registrationSettingsStatus').textContent=String(e)}finally{registrationSettingsBusy=false;if(owner===identity)lockRegistrationSettings(false,el('registrationEmailHint').textContent==='')}
 };
 function userDate(t:number){return t?new Date(t*1000).toLocaleString('ru-RU'):'До обновления'}
 async function loadUsers(after:string){

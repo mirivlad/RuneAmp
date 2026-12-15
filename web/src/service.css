@@ -517,3 +517,10 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service #inviteCode { width:min(100%,36rem); box-sizing:border-box; }
 #service #inviteCreated { padding:12px; border:1px solid var(--app-line); border-radius:8px; }
 #authDialog [hidden] { display:none !important; }
+
+#authDialog #registrationCaptchaBox { display:grid; gap:8px; margin:8px 0; }
+#authDialog #captchaImage { width:240px; max-width:100%; height:auto; border-radius:6px; background:white; }
+#authDialog #captchaAudio { max-width:100%; height:36px; }
+#authDialog #emailVerificationPanel { margin:8px 0; }
+#authDialog #emailVerificationPanel summary { cursor:pointer; }
+#authDialog { max-height:calc(100dvh - 32px); overflow:auto; }

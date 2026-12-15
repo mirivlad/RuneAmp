@@ -29,6 +29,10 @@ type Accounts struct {
 	attempts             int
 	slots                chan struct{}
 	registrationSlots    chan struct{}
+	captchaMu            sync.Mutex
+	captchaWindow        time.Time
+	captchaIssued        int
+	captchas             map[string]registrationCaptcha
 	registrationWindow   time.Time
 	registrationAttempts int
 	registrationPeers    map[string]registrationAttempt
@@ -127,6 +131,10 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 		got := key(p.Password, salt)
 		if subtle.ConstantTimeCompare(got, expected) != 1 || e != nil {
 			fail(w, 401, "Неверный логин или пароль")
+			return
+		}
+		if status == "email_pending" {
+			fail(w, 403, "Подтвердите адрес электронной почты")
 			return
 		}
 		if status != "active" {

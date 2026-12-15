@@ -692,6 +692,10 @@ func main() {
 	mux.HandleFunc("PATCH /api/personal-playlists", accounts.require("listener", renamePlaylist(a.db, accounts, false)))
 	mux.HandleFunc("DELETE /api/playlists", accounts.require("admin", a.deletePlaylist))
 	mux.HandleFunc("GET /api/registration", accounts.registrationInfo)
+	mux.HandleFunc("POST /api/registration/challenge", accounts.issueCaptcha)
+	mux.HandleFunc("GET /api/registration/challenge/{id}/{kind}", accounts.captchaMedia)
+	mux.HandleFunc("POST /api/registration/verify-email", accounts.verifyEmail)
+	mux.HandleFunc("POST /api/registration/resend-email", accounts.resendEmail)
 	mux.HandleFunc("GET /api/admin/registration", accounts.require("admin", accounts.registrationConfig))
 	mux.HandleFunc("PUT /api/admin/registration", accounts.require("admin", accounts.registrationConfig))
 	mux.HandleFunc("GET /api/admin/users", accounts.require("admin", accounts.users))
@@ -727,6 +731,7 @@ func main() {
 	server := &http.Server{Addr: env("RUNEAMP_LISTEN", ":8080"), Handler: guard(mux, "", ""), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	a.startRightsMail()
 	accounts.startRegistrationMail()
+	accounts.startEmailVerification()
 	a.resumeRightsSearch()
 	log.Printf("RuneAmp listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())

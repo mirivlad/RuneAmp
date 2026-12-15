@@ -199,6 +199,30 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await guest.reload();await guest.locator('#account').click();
  await guest.locator('#registrationHint').getByText('Регистрация отключена.').waitFor();
  assert(await guest.locator('#register').isHidden());
+ // Optional local CAPTCHA must be enforced at the server, not just by UI.
+ await admin.locator('#registrationMode').selectOption('open');
+ await admin.locator('#registrationCaptcha').check();
+ await admin.locator('#registrationSettingsSave').click();
+ await admin.waitForFunction(async()=>{const r=await fetch('/api/registration');const cfg=await r.json();return cfg.mode==='open'&&cfg.captcha});
+ const captchaGuest=await browser.newPage();captchaGuest.on('pageerror',e=>errors.push(String(e)));
+ await captchaGuest.goto(url+'/library');
+ await captchaGuest.locator('#account').click();
+ await captchaGuest.locator('#registrationCaptchaBox').waitFor({state:'visible'});
+ await captchaGuest.waitForFunction(()=>{const img=document.getElementById('captchaImage');return img.complete&&img.naturalWidth===240});
+ const imageSrc=await captchaGuest.locator('#captchaImage').getAttribute('src');
+ const audioSrc=await captchaGuest.locator('#captchaAudio').getAttribute('src');
+ assert((await captchaGuest.request.get(url+audioSrc)).ok());
+ await captchaGuest.locator('#loginName').fill('captcha-fixture');
+ await captchaGuest.locator('#loginPassword').fill(randomUUID());
+ await captchaGuest.locator('#captchaAnswer').fill('abc');
+ await captchaGuest.locator('#register').click();
+ await captchaGuest.locator('#authError').getByText(/CAPTCHA/).waitFor();
+ await captchaGuest.waitForFunction(src=>document.getElementById('captchaImage').getAttribute('src')!==src,imageSrc);
+ assert.equal((await captchaGuest.request.get(url+'/api/me').then(r=>r.json())).role,'guest');
+ await admin.locator('#registrationCaptcha').uncheck();
+ await admin.locator('#registrationMode').selectOption('disabled');
+ await admin.locator('#registrationSettingsSave').click();
+ await admin.waitForFunction(async()=>{const p=await fetch('/api/registration').then(r=>r.json());return p.mode==='disabled'&&!p.captcha});
  assert.deepEqual(errors,[]);
  console.log('PASS publication rights: default private, discovery, edit, policy, guest complaint, takedown, administrator playback');
  }finally{await browser?.close();if(server){server.kill();await Promise.race([new Promise(r=>server.once('exit',r)),delay(1000)])}fs.rmSync(root,{recursive:true,force:true})}
