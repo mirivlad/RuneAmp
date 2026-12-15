@@ -142,7 +142,7 @@ func TestRightsCatalogBackgroundImport(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
-func TestRightsZXPageErrorDetails(t *testing.T) {
+func TestRightsZXIdentityDoesNotFetchHTML(t *testing.T) {
 	a := providerApp(t)
 	if e := a.initZX(); e != nil {
 		t.Fatal(e)
@@ -156,10 +156,11 @@ func TestRightsZXPageErrorDetails(t *testing.T) {
 	}
 	c := archiveClient()
 	c.Transport = rightsTransport(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(""))}, nil
+		t.Fatal("unexpected ZX-Art HTML request")
+		return nil, errors.New("unexpected request")
 	})
 	h := a.zxArchiveLookup(context.Background(), c, sha)
-	if len(h) != 1 || h[0].Status != "error" || !strings.Contains(h[0].Text, "HTTP 403") {
+	if len(h) != 1 || h[0].Status != "identity" || h[0].Exact || h[0].License != "" || h[0].Source != rec.URL {
 		t.Fatal(h)
 	}
 }

@@ -349,11 +349,11 @@ func modArchiveLookupVerified(ctx context.Context, c *http.Client, key, md5sum, 
 
 // Reuse exact original hash from existing ZX-Art catalog; no extra scraping of
 // the whole archive. A metadata-only match is not proof of file identity.
-func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) []archiveHint {
-	return a.zxArchiveLookupMode(ctx, c, sha, true)
-}
-func (a *App) zxArchiveLookupMode(ctx context.Context, c *http.Client, sha string, online bool) []archiveHint {
-	rows, e := a.db.Query("SELECT record FROM zxart_catalog WHERE hash=? ORDER BY id LIMIT 6", sha)
+func (a *App) zxArchiveLookup(ctx context.Context, _ *http.Client, sha string) []archiveHint {
+	if sha == "" {
+		return []archiveHint{{Provider: "ZX-Art", Status: "not-found"}}
+	}
+	rows, e := a.db.QueryContext(ctx, "SELECT record FROM zxart_catalog WHERE hash=? ORDER BY id LIMIT 6", sha)
 	if e != nil {
 		return []archiveHint{{Provider: "ZX-Art", Status: "error"}}
 	}
@@ -379,7 +379,7 @@ func (a *App) zxArchiveLookupMode(ctx context.Context, c *http.Client, sha strin
 		records = records[:5]
 	}
 	for _, v := range records {
-		h := archiveHint{Provider: "ZX-Art", Source: v.URL, Status: "no-license"}
+		h := archiveHint{Provider: "ZX-Art", Source: v.URL, Author: v.Author, Status: "identity", Text: "По SHA-256 · происхождение, не разрешение на распространение"}
 		var license string
 		_ = json.Unmarshal(v.License, &license)
 		if license != "" {
@@ -388,25 +388,12 @@ func (a *App) zxArchiveLookupMode(ctx context.Context, c *http.Client, sha strin
 			h.Status = "review"
 			if h.License != "" {
 				h.Status = "candidate"
-				h.Exact = explicitArchiveLicense(license, h.License)
+				// The archive has no documented license authority/schema. Even
+				// an explicit field is a manual lead, never an automatic grant.
 				h.Author = v.Author
 			}
 		}
 
-		if h.Status == "no-license" && online {
-			if page, e := archiveGet(ctx, c, v.URL, 2<<20); e == nil {
-				candidate := modArchiveHint(string(page), v.URL)
-				candidate.Provider = "ZX-Art"
-				h = candidate
-			} else {
-				h.Status = "error"
-				h.Text = e.Error()
-				var status archiveHTTPError
-				if errors.As(e, &status) && (status.Code == 404 || status.Code == 410) {
-					h.Status = "not-found"
-				}
-			}
-		}
 		out = append(out, h)
 	}
 	return out

@@ -242,3 +242,35 @@ func TestRightsSearchPauseAndResume(t *testing.T) {
 		t.Fatal(s, e)
 	}
 }
+
+func TestAutomaticRightsTransportFailuresAreNotConflicts(t *testing.T) {
+	tr := Track{Name: "test.it", Path: "test.it", Source: "music"}
+	exact := archiveHint{Provider: "Mod Archive", License: "CC0-1.0", Exact: true, Status: "candidate", Source: "https://modarchive.org/test", Text: "Explicit grant"}
+	for _, status := range []string{"error", "backoff", "query-error", "not-configured", "not-found", "identity"} {
+		t.Run(status, func(t *testing.T) {
+			hints := []archiveHint{exact, {Provider: "Other archive", Status: status}}
+			v, ok := automaticRight(tr, nil, hints)
+			if !ok || v.License != "CC0-1.0" || v.Visibility != "private" {
+				t.Fatal(v, ok)
+			}
+			if _, ok := automaticRight(tr, nil, hints[1:]); ok {
+				t.Fatal("failure without grant assigned rights")
+			}
+		})
+	}
+	for _, h := range []archiveHint{
+		{Status: "candidate", License: "CC-BY-4.0"},
+		{Status: "review"},
+		{Status: "archive-only"},
+		{Status: "candidate", License: "reserved"},
+	} {
+		if _, ok := automaticRight(tr, nil, []archiveHint{exact, h}); ok {
+			t.Fatal("contradiction accepted", h)
+		}
+	}
+	// A failure carrying an actual conflicting license is not an excuse
+	// to disregard that license.
+	if _, ok := automaticRight(tr, nil, []archiveHint{exact, {Status: "error", License: "reserved"}}); ok {
+		t.Fatal("conflicting grant ignored")
+	}
+}

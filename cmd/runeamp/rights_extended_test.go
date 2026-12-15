@@ -73,7 +73,7 @@ func TestExternalLicenseHints(t *testing.T) {
 		t.Fatal(e)
 	}
 	hints = a.zxArchiveLookup(context.Background(), c, "hash")
-	if len(hints) != 1 || hints[0].License != "CC-BY-3.0" || calls != 2 {
+	if len(hints) != 1 || hints[0].License != "CC-BY-3.0" || hints[0].Exact || calls != 2 {
 		t.Fatal(hints, calls)
 	}
 	if h := a.zxArchiveLookup(context.Background(), c, "different"); len(h) != 1 || h[0].Status != "not-found" {
@@ -101,7 +101,7 @@ func TestZXLicenseCandidateVerification(t *testing.T) {
 	zc := &zxClient{client: c, origin: "https://zxart.ee"}
 	a.verifyZXRightsCandidates(context.Background(), Track{ID: "0123456789abcdef0123456789abcdef", Name: "test.pt3", Format: "pt3", Metadata: Metadata{Title: "Title"}}, sha, zc)
 	hints := a.zxArchiveLookup(context.Background(), c, sha)
-	if calls != 1 || len(hints) != 1 || hints[0].License != "CC-BY-3.0" {
+	if calls != 1 || len(hints) != 1 || hints[0].License != "CC-BY-3.0" || hints[0].Exact {
 		t.Fatal(calls, hints)
 	}
 	if e := a.initRights(); e != nil {

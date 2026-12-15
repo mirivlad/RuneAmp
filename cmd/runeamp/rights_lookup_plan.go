@@ -39,7 +39,7 @@ func (a *App) newRightsLookupPlan(c *http.Client, zc *zxClient) *rightsLookupPla
 		}
 		if p.ID == "zxart" {
 			plan.local = append(plan.local, rightsProvider{ID: "zxart-local", Name: "ZX-Art", Enabled: true, Local: true, Lookup: func(ctx context.Context, in rightsLookup) []archiveHint {
-				return a.zxArchiveLookupMode(ctx, nil, in.SHA, false)
+				return a.zxArchiveLookup(ctx, nil, in.SHA)
 			}})
 		}
 		switch p.ID {
@@ -194,11 +194,11 @@ func (p *rightsLookupPlan) lookupOnline(ctx context.Context, in rightsLookup, lo
 	} else {
 		first = p.wave(ctx, p.primary, in)
 	}
-	// The online ZX-Art lookup supersedes its local no-license/not-found
+	// A successful online ZX-Art lookup supersedes its local identity/not-found
 	// hints. Preserve all other local evidence, including conflicting grants.
 	zxOnline := false
 	for _, h := range first {
-		if h.Provider == "ZX-Art" {
+		if h.Provider == "ZX-Art" && (h.Status == "identity" || h.Status == "candidate" || h.Status == "review") {
 			zxOnline = true
 			break
 		}

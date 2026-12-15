@@ -391,7 +391,7 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 	key := os.Getenv("RUNEAMP_MODARCHIVE_API_KEY")
 	out := []rightsProvider{
 		{ID: "zxart", Name: "ZX-Art", Enabled: true, Lookup: func(ctx context.Context, in rightsLookup) []archiveHint {
-			return a.rightsArchiveCached("zx:"+in.SHA, func() []archiveHint {
+			return a.rightsArchiveCached("zx:identity-v2:"+in.SHA, func() []archiveHint {
 				h := a.zxArchiveLookup(ctx, c, in.SHA)
 				if len(h) == 1 && h[0].Status == "not-found" {
 					a.verifyZXRightsCandidates(ctx, in.Track, in.SHA, zc)

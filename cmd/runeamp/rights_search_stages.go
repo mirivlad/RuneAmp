@@ -221,7 +221,7 @@ func (a *App) finishRightsWork(ctx context.Context, w *rightsLocalWork, localOnl
 func (a *App) runRightsSearchStages(ctx context.Context) error {
 	_, _ = a.db.ExecContext(ctx, "DELETE FROM rights_archive_cache WHERE updated<?", time.Now().Add(-24*time.Hour).Unix())
 	c, zc := searchArchiveClient(), newZXClient()
-	// ZX-Art original downloads and HTML lookups share the same domain limit.
+	// ZX-Art original downloads use the shared domain limit.
 	zc.client.Transport = c.Transport
 	zc.delay = 0
 	return a.runRightsSearchWithPlan(ctx, a.newRightsLookupPlan(c, zc))

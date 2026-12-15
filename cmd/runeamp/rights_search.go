@@ -395,7 +395,10 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 		if h.License != "" {
 			licenses[h.License] = true
 		}
-		if h.Status == "review" || h.Status == "archive-only" || h.Status == "error" || h.Status == "backoff" || h.Status == "query-error" {
+		// Transport failures are not contradictory evidence. Keep them in
+		// the search journal, but they cannot invalidate a positive grant.
+		// An actual conflicting license above still vetoes the decision.
+		if h.Status == "review" || h.Status == "archive-only" {
 			return v, false
 		}
 	}
