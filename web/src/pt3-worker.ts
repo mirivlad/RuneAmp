@@ -15,7 +15,7 @@ worker.onmessage=async({data})=>{try{
   if(format===13&&!parts)throw Error('Не найден контейнер 02TS.');
   const modules=parts??[file];
   if(pt3&&modules.some(b=>!validSinglePT3(b)))throw Error('Неподдерживаемый или повреждённый PT3.');
-  const wasmUrl=new URL(data.wasmUrl);wasmUrl.searchParams.set("abi","4");
+  const wasmUrl=new URL(data.wasmUrl);wasmUrl.searchParams.set("abi",pt3?"5":"4");
   const response=await fetch(wasmUrl);if(!response.ok)throw Error('Модуль проигрывателя не найден.');
   const compiled=await WebAssembly.compile(await response.arrayBuffer());
   chips=[];
