@@ -123,7 +123,7 @@ func sceneRightsLookup(ctx context.Context, c *http.Client, in rightsLookup) []a
 	q := url.Values{"q": {fmt.Sprintf("%q", filename)}}
 	b, e := archiveGet(ctx, c, "https://files.scene.org/api/search/?"+q.Encode(), 2<<20)
 	if e != nil {
-		return providerStatus(name, "error")
+		return []archiveHint{{Provider: name, Status: "error", Text: e.Error()}}
 	}
 	var res struct {
 		Success bool
@@ -398,7 +398,7 @@ func csdbRightsLookup(ctx context.Context, c *http.Client, in rightsLookup) []ar
 		q := url.Values{"type": {kind}, "id": {strconv.FormatInt(id, 10)}, "depth": {"1"}}
 		b, e := archiveGet(ctx, c, "https://csdb.dk/webservice/?"+q.Encode(), 2<<20)
 		if e != nil {
-			return append(out, archiveHint{Provider: name, Source: h.Source, Status: "error"})
+			return append(out, archiveHint{Provider: name, Source: h.Source, Status: "error", Text: e.Error()})
 		}
 		var doc struct {
 			XMLName xml.Name
@@ -485,7 +485,7 @@ func ampRightsLookup(ctx context.Context, c *http.Client, in rightsLookup) []arc
 		src := "https://amp.dascene.net/" + kind + "/" + strconv.FormatInt(id, 10)
 		b, e := archiveGet(ctx, c, src, 1<<20)
 		if e != nil {
-			return append(out, archiveHint{Provider: name, Source: src, Status: "error"})
+			return append(out, archiveHint{Provider: name, Source: src, Status: "error", Text: e.Error()})
 		}
 		doc, e := html.Parse(bytes.NewReader(b))
 		if e != nil {

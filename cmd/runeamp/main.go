@@ -57,6 +57,8 @@ type App struct {
 	claimsEnabled      bool
 	rightsMailWake     chan struct{}
 	rightsLookupMu     sync.Mutex
+	rightsCatalogMu    sync.Mutex
+	rightsCatalogJob   rightsCatalogJob
 	rightsSearchMu     sync.Mutex
 	rightsSearchCancel context.CancelFunc
 	rightsCopyMu       sync.Mutex
@@ -630,6 +632,7 @@ func main() {
 	mux.HandleFunc("GET /api/admin/rights/providers", accounts.require("admin", a.rightsProvidersView))
 	mux.HandleFunc("PUT /api/admin/rights/providers", accounts.require("admin", a.rightsProvidersView))
 	mux.HandleFunc("POST /api/admin/rights/catalog", accounts.require("admin", a.rightsCatalogImport))
+	mux.HandleFunc("GET /api/admin/rights/catalog", accounts.require("admin", a.rightsCatalogStatus))
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		mux.HandleFunc(method+" /api/admin/rights/author-grants", accounts.require("admin", a.rightsAuthorGrants))
 		mux.HandleFunc(method+" /api/admin/rights/author-sites", accounts.require("admin", a.authorSitesAPI))

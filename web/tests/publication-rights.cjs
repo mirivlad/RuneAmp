@@ -19,7 +19,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const tracks=await admin.request.get(url+'/api/library').then(r=>r.json());assert.equal(tracks.length,2);
  const id=tracks.find(t=>t.name==='Alpha.mp3').id;
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
- await admin.goto(url+'/admin?tab=rights');
+ await admin.goto(url+'/admin?tab=rights&rights=manual');
  await admin.locator('#rightsResults').getByText(/Alpha.mp3/).waitFor();
  // Verify rendered layout at desktop and mobile widths in both themes.
  for(const width of [1280,390])for(const light of [true,false]){
@@ -52,7 +52,23 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await admin.locator('#rightsApply').click();
  await admin.locator('#rightsDialog').waitFor({state:'hidden'});
  admin.on('dialog',d=>d.accept());
+ // Deliberately hold the policy GET: a late response must not overwrite edits.
+ let releasePolicy,policyArrived;
+ const arrived=new Promise(resolve=>policyArrived=resolve);
+ const hold=new Promise(resolve=>releasePolicy=resolve);
+ await admin.route('**/api/admin/rights/policy',async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  policyArrived();await hold;await route.continue();
+ });
+ await admin.locator('#rightsTab-settings').click();await arrived;
+ try{
+  assert(await admin.locator('#rightsPolicy').isDisabled());
+  assert(await admin.locator('#saveRightsPolicy').isDisabled());
+  assert(await admin.locator('[id="rightsMatrix-guest-CC0-1.0"]').isDisabled());
+ }finally{releasePolicy()}
  await admin.locator('#rightsPolicy').selectOption('licensed');
+ await admin.unroute('**/api/admin/rights/policy');
+ assert(await admin.locator('[id="rightsMatrix-guest-CC-BY"]').isChecked());
  await admin.locator('#saveRightsPolicy').click();
  await admin.locator('#rightsStatus').getByText('Политика сохранена').waitFor();
  const publicTracks=await guest.request.get(url+'/api/library').then(r=>r.json());assert.equal(publicTracks.length,1);assert.equal(publicTracks[0].id,id);
@@ -80,6 +96,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
  assert.equal((await admin.request.get(url+'/api/media/'+id)).status(),200);
  await admin.locator('#tabRights').click();
+ await admin.locator('#rightsTab-automatic').click();
  await admin.locator('#rightsJobScope').selectOption('audio');
  await admin.locator('#rightsJobStart').click();
  await admin.locator('#rightsJobStatus').getByText(/Завершён.*Присвоено: 1/).waitFor({timeout:20000});
@@ -89,9 +106,10 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  assert.equal(details[beta].visibility,'private');
  assert.equal((await guest.request.get(url+'/api/media/'+beta)).status(),404);
  assert.equal((await guest.request.get(url+'/api/admin/rights/search')).status(),401);
- await admin.locator('#rightsJobReview summary').click();
+ await admin.locator('#rightsTab-journal').click();
  await admin.locator('#rightsJobReviewFilter').selectOption('applied');
  await admin.locator('#rightsJobReviewList strong').getByText(/Beta.mp3/).waitFor();
+ await admin.locator('#rightsTab-automatic').click();
  await admin.locator('#rightsJobStart').click();
  await admin.locator('#rightsJobStatus').getByText(/Завершён.*0 \/ 0/).waitFor({timeout:20000});
  await admin.reload();
@@ -100,10 +118,31 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const listener=await browser.newPage();
  assert((await listener.request.post(url+'/api/register',{headers,data:{name:'listener',password:randomUUID()}})).ok());
  assert((await admin.request.patch(url+'/api/admin/rights',{headers,data:{ids:[beta],license:'CC0-1.0',evidence:'Verified test fixture',credit:'',visibility:'inherit'}})).ok());
- await admin.locator('[id="rightsMatrix-guest-CC0-1.0"]').uncheck();
- await admin.locator('[id="rightsMatrix-listener-CC0-1.0"]').check();
+ // A disabled, initially unchecked checkbox is already the requested state
+ // for Playwright.uncheck(). Wait for the loaded matrix, not merely visibility.
+ const guestCC0=admin.locator('[id="rightsMatrix-guest-CC0-1.0"]');
+ const listenerCC0=admin.locator('[id="rightsMatrix-listener-CC0-1.0"]');
+ await admin.route('**/api/admin/rights/policy',async route=>{
+  if(route.request().method()==='GET')await delay(400);
+  await route.continue();
+ });
+ await admin.locator('#rightsTab-settings').click();
+ await admin.waitForFunction(()=>!document.getElementById('saveRightsPolicy').disabled);
+ assert(await guestCC0.isChecked(),'loaded guest policy must initially permit CC0');
+ assert(await listenerCC0.isChecked(),'loaded listener policy must initially permit CC0');
+ await guestCC0.uncheck();
+ await listenerCC0.check();
+ assert.equal(await guestCC0.isChecked(),false);
+ assert.equal(await listenerCC0.isChecked(),true);
+ const savedPolicyResponse=admin.waitForResponse(r=>r.url().endsWith('/api/admin/rights/policy')&&r.request().method()==='PUT');
  await admin.locator('#saveRightsPolicy').click();
+ const savedPolicy=await savedPolicyResponse;
+ assert(savedPolicy.ok(),await savedPolicy.text());
+ const matrix=await savedPolicy.json();
+ assert(!matrix.guest.licenses.includes('CC0-1.0'),JSON.stringify(matrix));
+ assert(matrix.listener.licenses.includes('CC0-1.0'),JSON.stringify(matrix));
  await admin.locator('#rightsStatus').getByText('Политика сохранена').waitFor();
+ await admin.unroute('**/api/admin/rights/policy');
  assert.equal((await guest.request.get(url+'/api/media/'+beta)).status(),404);
  assert.equal((await listener.request.get(url+'/api/media/'+beta)).status(),200);
  assert.equal((await listener.request.get(url+'/api/media/'+id)).status(),404);

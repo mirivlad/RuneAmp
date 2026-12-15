@@ -144,7 +144,7 @@ func searxRightsLookup(ctx context.Context, c *http.Client, endpoint string, t T
 	u.RawQuery = q.Encode()
 	b, e := archiveGet(ctx, c, u.String(), 2<<20)
 	if e != nil {
-		return status("error")
+		return []archiveHint{{Provider: "SearXNG", Status: "error", Text: e.Error()}}
 	}
 	var result struct {
 		Results      []struct{ URL, Title, Content string } `json:"results"`
@@ -189,7 +189,7 @@ func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHin
 	}
 	raw, e := archiveGet(ctx, c, "https://battleofthebits.com/api/v1/entry/search/"+url.PathEscape(title)+"/0/10", 2<<20)
 	if e != nil {
-		return status("error")
+		return []archiveHint{{Provider: "Battle of the Bits", Status: "error", Text: e.Error()}}
 	}
 	var entries []struct {
 		ID     string `json:"id"`
