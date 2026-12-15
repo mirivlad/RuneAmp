@@ -569,3 +569,13 @@ body #authDialog input:not([type=checkbox]) { width:100%; }
  #service #adminContent .admin-tabs button { flex:1 1 43%; font-size:13px; }
  #service #adminContent .section-head { flex-wrap:wrap; gap:8px; min-width:0; }
 }
+
+#service .rights-provider-row{padding:10px 0;border-bottom:1px solid var(--app-line);min-width:0;overflow-wrap:anywhere}
+#service .rights-provider-row label{display:flex;gap:8px;align-items:center;font-weight:600}
+#service .rights-provider-row p{margin:5px 0;color:var(--app-muted)}
+#service .rights-provider-row a{color:var(--app-accent);margin-right:12px}
+#service #rightsAuthorForm{display:grid;gap:10px;min-width:0}
+#service #rightsAuthorForm > label{display:grid;gap:5px;min-width:0}
+#service #rightsAuthorForm textarea,#service #rightsAuthorForm > label input{box-sizing:border-box;width:100%;min-width:0;padding:8px;background:var(--app-panel);color:var(--app-text);border:1px solid var(--app-line);border-radius:8px}
+#service #rightsAuthorForm > button{justify-self:start}
+#service #rightsCatalogFile{max-width:100%;min-width:0}

@@ -23,15 +23,16 @@ type rightsSearchStatus struct {
 	Skipped int    `json:"skipped"`
 }
 type rightsSearchResult struct {
-	Format   string             `json:"format"`
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	State    string             `json:"state"`
-	Hash     string             `json:"hash"`
-	Local    []licenseCandidate `json:"local"`
-	External []archiveHint      `json:"external"`
-	Updated  int64              `json:"updated"`
-	Error    string             `json:"error,omitempty"`
+	Format    string             `json:"format"`
+	LookupKey string             `json:"lookupKey,omitempty"`
+	ID        string             `json:"id"`
+	Name      string             `json:"name"`
+	State     string             `json:"state"`
+	Hash      string             `json:"hash"`
+	Local     []licenseCandidate `json:"local"`
+	External  []archiveHint      `json:"external"`
+	Updated   int64              `json:"updated"`
+	Error     string             `json:"error,omitempty"`
 }
 
 func (a *App) initRightsSearch() error {
@@ -99,6 +100,9 @@ func rightsScopeMatches(scope, format string) bool {
 }
 func (a *App) prepareRightsSearch() error { return a.prepareRightsSearchScope("all") }
 func (a *App) prepareRightsSearchScope(scope string) error {
+	return a.prepareRightsSearchOptions(scope, false)
+}
+func (a *App) prepareRightsSearchOptions(scope string, recheck bool) error {
 	if !validRightsScope(scope) {
 		return errors.New("Неизвестная область поиска")
 	}
@@ -122,14 +126,14 @@ func (a *App) prepareRightsSearchScope(scope string) error {
 	}
 	stmt, e := tx.Prepare(`INSERT INTO rights_search_queue(track_id)
  SELECT ? WHERE NOT EXISTS(SELECT 1 FROM publication_rights WHERE track_id=? AND license<>'unknown')
- AND NOT EXISTS(SELECT 1 FROM rights_search_results WHERE track_id=? AND retry>?)`)
+ AND (? OR NOT EXISTS(SELECT 1 FROM rights_search_results WHERE track_id=? AND retry>?))`)
 	if e != nil {
 		return e
 	}
 	defer stmt.Close()
 	now := time.Now().Unix()
 	for _, id := range ids {
-		if _, e = stmt.Exec(id, id, id, now); e != nil {
+		if _, e = stmt.Exec(id, id, recheck, id, now); e != nil {
 			return e
 		}
 	}
@@ -172,8 +176,9 @@ func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
 	defer a.rightsSearchMu.Unlock()
 	if r.Method == "POST" {
 		var p struct {
-			Action string
-			Scope  string
+			Action  string
+			Scope   string
+			Recheck bool
 		}
 		if !readQuery(w, r, &p, 4096) {
 			return
@@ -196,7 +201,7 @@ func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "Неизвестная область поиска")
 				return
 			}
-			if e = a.prepareRightsSearchScope(p.Scope); e == nil {
+			if e = a.prepareRightsSearchOptions(p.Scope, p.Recheck); e == nil {
 				a.launchRightsSearchLocked()
 			}
 		case "resume":
@@ -292,7 +297,7 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 		if h.License != "" {
 			licenses[h.License] = true
 		}
-		if h.Status == "review" || h.Status == "archive-only" || h.Status == "error" {
+		if h.Status == "review" || h.Status == "archive-only" || h.Status == "error" || h.Status == "backoff" {
 			return v, false
 		}
 	}
@@ -323,7 +328,7 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 			break
 		}
 	}
-	if v.License == "" || !validLicense(v.License) {
+	if v.License == "" || v.License == "unknown" || v.License == "reserved" || !validLicense(v.License) {
 		return v, false
 	}
 	if strings.HasPrefix(v.License, "CC-BY-") && author == "" {
@@ -339,6 +344,7 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 }
 func (a *App) runRightsSearch(ctx context.Context) error {
 	c, zc := searchArchiveClient(), newZXClient()
+	localCache := map[string]*licenseCandidate{}
 	for ctx.Err() == nil {
 		var id string
 		e := a.db.QueryRow("SELECT track_id FROM rights_search_queue WHERE state='pending' ORDER BY track_id LIMIT 1").Scan(&id)
@@ -366,8 +372,12 @@ func (a *App) runRightsSearch(ctx context.Context) error {
 			res.Error = "Файл недоступен"
 		} else {
 			res.Name = t.Name
-			res.Local = a.localRightsCandidates(t, map[string]*licenseCandidate{})
+			if len(localCache) > 12000 {
+				localCache = map[string]*licenseCandidate{}
+			}
+			res.Local = a.localRightsCandidates(t, localCache)
 			res.Format = t.Format
+			res.LookupKey = rightsDigest(t.Format + "\x00" + t.Path + "\x00" + t.Title + "\x00" + t.Author)
 			var md string
 			res.Hash, md, e = rightsFileHashes(ctx, t, f)
 			// A standalone exact sidecar can be evaluated locally. Generic
@@ -381,6 +391,14 @@ func (a *App) runRightsSearch(ctx context.Context) error {
 				err := a.db.QueryRow(`SELECT x.result FROM rights_search_results x JOIN rights_search_queue q ON q.track_id=x.track_id
                  WHERE x.hash=? AND q.state IN ('review','missing','applied') AND json_extract(x.result,'$.format')=? AND json_array_length(json_extract(x.result,'$.external'))>0 ORDER BY x.updated DESC LIMIT 1`, res.Hash, t.Format).Scan(&raw)
 				cached := err == nil && json.Unmarshal([]byte(raw), &old) == nil && !hasFailedHint(old.External)
+				if cached {
+					for _, p := range a.rightsProviderList(nil, nil) {
+						if p.Enabled && p.ID != "zxart" && p.ID != "modarchive" && p.ID != "modland" && old.LookupKey != res.LookupKey {
+							cached = false
+							break
+						}
+					}
+				}
 				if cached {
 					res.External = old.External
 				} else {
@@ -431,10 +449,10 @@ func (a *App) runRightsSearch(ctx context.Context) error {
 					err = errors.New("Файл изменился")
 				}
 			}
-			if err == nil && ctx.Err() == nil && !strings.HasPrefix(v.Evidence, "https://") {
+			if err == nil && ctx.Err() == nil {
 				latest := a.localRightsCandidates(t, map[string]*licenseCandidate{})
-				localRight, ok := automaticRight(t, latest, nil)
-				if !ok || localRight.Evidence != v.Evidence {
+				localRight, ok := automaticRight(t, latest, res.External)
+				if !ok || localRight.License != v.License || localRight.Evidence != v.Evidence {
 					err = errors.New("Локальная лицензия изменилась")
 				}
 			}
@@ -468,7 +486,7 @@ func hasReviewHint(hints []archiveHint) bool {
 }
 func hasFailedHint(hints []archiveHint) bool {
 	for _, h := range hints {
-		if h.Status == "error" || h.Status == "not-configured" {
+		if h.Status == "error" || h.Status == "backoff" {
 			return true
 		}
 	}

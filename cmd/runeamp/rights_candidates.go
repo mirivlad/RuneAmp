@@ -88,7 +88,18 @@ func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate)
 	out := []licenseCandidate{}
 	dir := path.Dir(t.Path)
 	stem := strings.TrimSuffix(t.Path, path.Ext(t.Path))
-	paths := []string{t.Path + ".license", stem + ".license", stem + ".nfo", path.Join(dir, "LICENSE"), path.Join(dir, "LICENSE.txt"), path.Join(dir, "COPYING"), path.Join(dir, "COPYING.txt"), path.Join(dir, "license.txt")}
+	paths := []string{t.Path + ".license", stem + ".license", stem + ".nfo", stem + ".txt"}
+	// Release documentation often lives beside a module or one folder above
+	// it. Keep ancestor search bounded, and treat these texts as candidates.
+	for i := 0; i < 3; i++ {
+		for _, name := range []string{"LICENSE", "LICENSE.txt", "COPYING", "COPYING.txt", "license.txt", "README", "README.txt", "README.TXT", "README.md", "readme.txt", "FILE_ID.DIZ", "file_id.diz", "RELEASE.NFO", "release.nfo", "readme.1st"} {
+			paths = append(paths, path.Join(dir, name))
+		}
+		if dir == "." || dir == "/" {
+			break
+		}
+		dir = path.Dir(dir)
+	}
 	seen := map[string]bool{}
 	for _, p := range paths {
 		if seen[p] {
@@ -114,6 +125,9 @@ func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate)
 			}
 			text := string(b)
 			license := detectLicense(text)
+			if formatInfo(t.Format).Family != "audio" {
+				license = retroLicenseHint(text)
+			}
 			if license == "" {
 				continue
 			}

@@ -59,6 +59,9 @@ func (a *App) initRights() error {
 		err = a.initAudienceRights()
 	}
 	if err == nil {
+		err = a.initRightsProviders()
+	}
+	if err == nil {
 		a.rightsEnabled = true
 	}
 	return err

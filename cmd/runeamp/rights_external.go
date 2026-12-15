@@ -162,7 +162,11 @@ func (t *rightsSearchTransport) RoundTrip(r *http.Request) (*http.Response, erro
 		case <-timer.C:
 		}
 	}
-	t.next = time.Now().Add(time.Second)
+	gap := time.Second
+	if r.URL.Hostname() == "battleofthebits.com" || strings.HasSuffix(r.URL.Path, "/search") {
+		gap = 5 * time.Second
+	}
+	t.next = time.Now().Add(gap)
 	return http.DefaultTransport.RoundTrip(r)
 }
 func searchArchiveClient() *http.Client {
@@ -388,7 +392,7 @@ func (a *App) rightsExternal(w http.ResponseWriter, r *http.Request) {
 	defer a.rightsLookupMu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	c := archiveClient()
+	c := searchArchiveClient()
 	zc := newZXClient()
 	_, _ = a.db.Exec("DELETE FROM rights_archive_cache WHERE updated<?", time.Now().Add(-24*time.Hour).Unix())
 	out := map[string][]archiveHint{}
@@ -444,27 +448,11 @@ func rightsFileHashes(ctx context.Context, t Track, f *os.File) (string, string,
 	return hex.EncodeToString(sha.Sum(nil)), hex.EncodeToString(md.Sum(nil)), nil
 }
 func (a *App) lookupRightsHashes(ctx context.Context, c *http.Client, zc *zxClient, t Track, sum, md5sum string) []archiveHint {
-	key := os.Getenv("RUNEAMP_MODARCHIVE_API_KEY")
-	hints := a.rightsArchiveCached("zx:"+sum, func() []archiveHint {
-		h := a.zxArchiveLookup(ctx, c, sum)
-		if len(h) == 1 && h[0].Status == "not-found" {
-			a.verifyZXRightsCandidates(ctx, t, sum, zc)
-			h = a.zxArchiveLookup(ctx, c, sum)
-		}
-		return h
-	})
-	if formatInfo(t.Format).Family == "tracker" {
-		mh := a.rightsArchiveCached("mod:verified-v1:"+sum+":"+strconv.FormatBool(key != ""), func() []archiveHint {
-			v := modArchiveLookupVerified(ctx, c, key, md5sum, sum, t.Size)
-			if key != "" {
-				select {
-				case <-ctx.Done():
-				case <-time.After(time.Second):
-				}
-			}
-			return v
-		})
-		hints = append(hints, mh...)
+	// Use the catalog's manually corrected and ZX-Art-enriched metadata
+	// for name-based sources. The underlying file hashes are still decisive.
+	tracks := []Track{t}
+	if e := a.applyMetadata(tracks); e == nil {
+		t = tracks[0]
 	}
-	return hints
+	return a.lookupRightsProviders(ctx, c, zc, rightsLookup{t, sum, md5sum})
 }
