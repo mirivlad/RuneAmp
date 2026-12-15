@@ -194,6 +194,10 @@ func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHin
 	}
 	raw, e := archiveGet(ctx, c, "https://battleofthebits.com/api/v1/entry/search/"+url.PathEscape(title)+"/0/10", 2<<20)
 	if e != nil {
+		var oversized archiveSizeError
+		if errors.As(e, &oversized) {
+			return []archiveHint{{Provider: "Battle of the Bits", Status: "query-error", Text: "Слишком широкий запрос; " + oversized.Error()}}
+		}
 		var status archiveHTTPError
 		if errors.As(e, &status) && status.Code == 400 {
 			return []archiveHint{{Provider: "Battle of the Bits", Status: "query-error", Text: "Архив отклонил запрос (HTTP 400); причина не подтверждена"}}
@@ -206,6 +210,7 @@ func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHin
 		Format string `json:"format_token"`
 		Author string `json:"authors_display"`
 		URL    string `json:"profile_url"`
+		Date   string `json:"datetime"`
 	}
 	if json.Unmarshal(raw, &entries) != nil {
 		return status("error")
@@ -223,10 +228,14 @@ func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHin
 			continue
 		}
 		u, e := url.Parse(v.URL)
-		if e != nil || !validRightsURL(v.URL) || u.Host != "battleofthebits.com" || !strings.HasPrefix(u.Path, "/arena/Entry/") {
+		if e != nil || !validRightsURL(v.URL) || u.Host != "battleofthebits.com" || !strings.HasPrefix(u.Path, "/arena/Entry/") || u.Port() != "" || path.Base(strings.TrimRight(u.Path, "/")) != v.ID {
 			continue
 		}
-		out = append(out, archiveHint{Provider: "Battle of the Bits", Source: v.URL, Author: trimRightsText(v.Author, 160), Status: "identity", Text: trimRightsText(v.Title+" — "+v.Author+" · Совпадение метаданных; проверьте оригинал и условия лицензии на странице работы", 1000)})
+		date := ""
+		if parsed, e := time.Parse("2006-01-02 15:04:05", v.Date); e == nil {
+			date = " · дата работы: " + parsed.Format("2006-01-02")
+		}
+		out = append(out, archiveHint{Provider: "Battle of the Bits", Source: v.URL, Author: trimRightsText(v.Author, 160), Status: "identity", Text: trimRightsText(v.Title+" — "+v.Author+date+" · Совпадение метаданных; проверьте оригинал и условия лицензии на странице работы", 1000)})
 		if len(out) >= 5 {
 			break
 		}

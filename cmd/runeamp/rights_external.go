@@ -188,6 +188,10 @@ func (e archiveHTTPError) Error() string {
 	return fmt.Sprintf("Архив вернул HTTP %d", e.Code)
 }
 
+type archiveSizeError struct{ Message string }
+
+func (e archiveSizeError) Error() string { return e.Message }
+
 type archiveNetworkError struct{ Message string }
 
 func (e archiveNetworkError) Error() string { return e.Message }
@@ -254,14 +258,14 @@ func archiveGet(ctx context.Context, c *http.Client, raw string, limit int64) ([
 		return nil, archiveHTTPError{resp.StatusCode}
 	}
 	if resp.ContentLength > limit {
-		return nil, fmt.Errorf("Размер ответа %d байт превышает лимит %d байт", resp.ContentLength, limit)
+		return nil, archiveSizeError{fmt.Sprintf("Размер ответа %d байт превышает лимит %d байт", resp.ContentLength, limit)}
 	}
 	b, e := io.ReadAll(io.LimitReader(catalogDownloadBody(ctx, resp.Body, resp.ContentLength), limit+1))
 	if e != nil {
 		return nil, archiveNetworkFailure(e)
 	}
 	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("Ответ превышает лимит %d байт", limit)
+		return nil, archiveSizeError{fmt.Sprintf("Ответ превышает лимит %d байт", limit)}
 	}
 	return b, nil
 }

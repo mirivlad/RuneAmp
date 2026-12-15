@@ -239,3 +239,31 @@ func TestRightsModlandRealSnapshot(t *testing.T) {
 	}
 	t.Logf("1000 real MD5 lookups in %s", time.Since(start))
 }
+
+func TestBattleOfBitsOversizeIsQuerySpecific(t *testing.T) {
+	a := providerApp(t)
+	calls := 0
+	c := &http.Client{Transport: rightsTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			resp := archiveResponse("")
+			resp.ContentLength = 3 << 20
+			return resp, nil
+		}
+		return archiveResponse(`[{"id":"12345","title":"ffipls","format_token":"nsf","authors_display":"HertzDevil","datetime":"2014-02-10 02:20:17","profile_url":"https://battleofthebits.com/arena/Entry/ffipls.nsf/12345/"}]`), nil
+	})}
+	tr := Track{Format: "nsf", Name: "ffipls.nsf"}
+	h := botbRightsLookup(context.Background(), c, tr)
+	if len(h) != 1 || h[0].Status != "query-error" {
+		t.Fatal(h)
+	}
+	a.providerStats("botb", h)
+	var until int64
+	if e := a.db.QueryRow("SELECT blocked_until FROM rights_provider_stats WHERE provider='botb'").Scan(&until); e != nil || until != 0 {
+		t.Fatal(until, e)
+	}
+	h = botbRightsLookup(context.Background(), c, tr)
+	if len(h) != 1 || h[0].Status != "identity" || h[0].Exact || h[0].License != "" || !strings.Contains(h[0].Text, "2014-02-10") {
+		t.Fatal(h)
+	}
+}
