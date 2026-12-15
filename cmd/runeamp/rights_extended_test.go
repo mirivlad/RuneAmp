@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -285,5 +290,88 @@ func TestModArchiveOriginalVerification(t *testing.T) {
 				t.Fatal("automatic", hints)
 			}
 		})
+	}
+}
+
+func TestModArchiveCCWithRegisteredArtist(t *testing.T) {
+	raw := "original tracker module"
+	sha := fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))
+	artist := `<h2><img src="artist.png"> Registered Artist(s):</h2><ul><li><a href="member.php?42">Artist</a></li></ul>`
+	lic := `<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">Attribution Non-commercial Share Alike license</a>`
+	for _, tc := range []struct {
+		name, page, original string
+		exact                bool
+	}{
+		{"exact", licenseHTML(lic) + artist, raw, true},
+		{"no-author", licenseHTML(lic), raw, false},
+		{"multiple-artists", licenseHTML(lic) + strings.Replace(artist, "</ul>", `<li><a href="member.php?43">Other</a></li></ul>`, 1), raw, false},
+		{"wrong-bytes", licenseHTML(lic) + artist, "different tracker bytes", false},
+		{"extra-condition", licenseHTML(lic+" not for redistribution") + artist, raw, false},
+		{"two-licenses", licenseHTML(lic) + licenseHTML(lic) + artist, raw, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &http.Client{Transport: rightsTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Host == "modarchive.org" {
+					return archiveResponse(tc.page), nil
+				}
+				if r.URL.Path == "/downloads.php" {
+					return archiveResponse(tc.original), nil
+				}
+				return archiveResponse(`<modarchive><module><id>42</id><md5>abc</md5></module></modarchive>`), nil
+			})}
+			h := modArchiveLookupVerified(context.Background(), c, "fixture", "abc", sha, int64(len(raw)))
+			if len(h) != 1 || h[0].Exact != tc.exact {
+				t.Fatal(h)
+			}
+			v, ok := automaticRight(Track{Name: "test.it"}, nil, h)
+			if ok != tc.exact {
+				t.Fatal(v, ok, h)
+			}
+			if ok && (v.License != "CC-BY-NC-SA-4.0" || v.Visibility != "private" || !strings.Contains(v.Credit, "Artist")) {
+				t.Fatal(v)
+			}
+		})
+	}
+}
+
+func TestModArchiveRealCardsAndOriginals(t *testing.T) {
+	dir := os.Getenv("RUNEAMP_TEST_IT_LICENSE_FIXTURES")
+	if dir == "" {
+		t.Skip("optional downloaded pages and modules")
+	}
+	for _, tc := range []struct{ id, license, author string }{
+		{"210408", "CC-BY-NC-SA-4.0", "Saga Musix"},
+		{"192017", "CC0-1.0", "K. Jose"},
+	} {
+		b, e := os.ReadFile(filepath.Join(dir, tc.id+".it"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		page, e := os.ReadFile(filepath.Join(dir, "modarchive-"+tc.id+".html"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		sum := fmt.Sprintf("%x", sha256.Sum256(b))
+		md := fmt.Sprintf("%x", md5.Sum(b))
+		c := &http.Client{Transport: rightsTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "modarchive.org" {
+				return archiveResponse(string(page)), nil
+			}
+			if r.URL.Path == "/downloads.php" {
+				return archiveResponse(string(b)), nil
+			}
+			return archiveResponse("<modarchive><module><id>" + tc.id + "</id><md5>" + md + "</md5></module></modarchive>"), nil
+		})}
+		h := modArchiveLookupVerified(context.Background(), c, "fixture", md, sum, int64(len(b)))
+		if len(h) != 1 || !h[0].Exact || h[0].License != tc.license || h[0].Author != tc.author {
+			t.Fatal(h)
+		}
+		tr := Track{Format: "it", Source: "music", Path: tc.id + ".it", Name: tc.id + ".it", Size: int64(len(b))}
+		local := embeddedRightsCandidates(tr, bytes.NewReader(b))
+		v, ok := automaticRight(tr, local, h)
+		t.Logf("real %s: card %s by %s, embedded + card automatic=%v (%s)", tc.id, h[0].License, h[0].Author, ok, v.License)
+		if ok {
+			t.Fatal("conflicting or ambiguous embedded evidence accepted", local, h)
+		}
 	}
 }

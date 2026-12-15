@@ -74,17 +74,30 @@ func explicitArchiveLicense(raw, license string) bool {
 }
 func modArchiveHint(page, source string) archiveHint {
 	h := archiveHint{Provider: "Mod Archive", Source: source, Status: "no-license"}
-	m := licenseSection.FindStringSubmatch(page)
-	if len(m) < 2 {
+	sections := licenseSection.FindAllStringSubmatch(page, 2)
+	if len(sections) == 0 {
 		return h
 	}
+	if len(sections) != 1 {
+		h.Status = "review"
+		h.Text = "Несколько разделов лицензии"
+		return h
+	}
+	m := sections[0]
 	h.Text = strings.Join(strings.Fields(html.UnescapeString(htmlTag.ReplaceAllString(m[1], " "))), " ")
 	// Preserve older CC versions as evidence, never silently upgrade them.
-	if link := licenseAnchor.FindStringSubmatch(m[1]); len(link) > 1 {
+	links := licenseAnchor.FindAllStringSubmatch(m[1], -1)
+	for _, link := range links {
 		h.Text += " " + html.UnescapeString(link[1])
+	}
+	if len(links) > 1 {
+		h.Status = "review"
+		return h
 	}
 	if len([]rune(h.Text)) > 1000 {
 		h.Text = string([]rune(h.Text)[:1000])
+		h.Status = "review"
+		return h
 	}
 	h.License = archiveLicense(h.Text)
 	if strings.Contains(strings.ToLower(h.Text), "mod archive distribution") {
@@ -94,12 +107,32 @@ func modArchiveHint(page, source string) archiveHint {
 	}
 	if h.License != "" {
 		h.Status = "candidate"
+		h.Author = modArchiveRegisteredAuthor(page)
 	} else {
 		h.Status = "review"
 	}
 	return h
 }
 
+// Only the registered artist section, not uploader, commenter or title.
+var modArchiveArtists = regexp.MustCompile(`(?is)<h2\b[^>]*>\s*<img\b[^>]*>\s*Registered Artist\(s\):\s*</h2>\s*<ul\b[^>]*>(.*?)</ul>`)
+var modArchiveArtistLink = regexp.MustCompile(`(?is)<a\b[^>]*href=["']member\.php\?[0-9]+["'][^>]*>([^<]+)</a>`)
+
+func modArchiveRegisteredAuthor(page string) string {
+	sections := modArchiveArtists.FindAllStringSubmatch(page, 2)
+	if len(sections) != 1 {
+		return ""
+	}
+	links := modArchiveArtistLink.FindAllStringSubmatch(sections[0][1], 2)
+	if len(links) != 1 {
+		return ""
+	}
+	a := strings.TrimSpace(html.UnescapeString(links[0][1]))
+	if a == "" || len([]rune(a)) > 160 || strings.ContainsAny(a, "\r\n\t") {
+		return ""
+	}
+	return a
+}
 func modArchiveExplicitPublicGrant(h archiveHint) bool {
 	if h.Status != "candidate" {
 		return false
@@ -112,6 +145,30 @@ func modArchiveExplicitPublicGrant(h archiveHint) bool {
 	if h.License == "CC0-1.0" {
 		return h.Text == "Licensed under the CC0 license https://creativecommons.org/publicdomain/zero/1.0/" ||
 			h.Text == "Licensed under the CC0 license https://creativecommons.org/publicdomain/zero/1.0"
+	}
+	if strings.HasPrefix(h.License, "CC-BY-") && h.Author != "" {
+		fields := strings.Fields(h.Text)
+		if len(fields) < 2 {
+			return false
+		}
+		u := fields[len(fields)-1]
+		if !explicitArchiveLicense(u, h.License) || !strings.HasPrefix(u, "https://creativecommons.org/licenses/") {
+			return false
+		}
+		// Require the precise archive template, not arbitrary prose containing
+		// a CC URL. No version inference or broad archive license.
+		label := strings.Join(fields[:len(fields)-1], " ")
+		for _, p := range []struct{ id, label string }{
+			{"CC-BY-NC-SA-", "Attribution Non-commercial Share Alike"},
+			{"CC-BY-SA-", "Attribution Share Alike"},
+			{"CC-BY-NC-", "Attribution Non-commercial"},
+			{"CC-BY-", "Attribution"},
+		} {
+			if strings.HasPrefix(h.License, p.id) {
+				version := strings.TrimPrefix(h.License, p.id)
+				return label == "Licensed under the "+p.label+" license" || label == "Licensed under the CC "+strings.TrimSuffix(strings.TrimPrefix(p.id, "CC-"), "-")+" "+version
+			}
+		}
 	}
 	return false
 }
@@ -288,7 +345,7 @@ func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) [
 	return modArchiveLookupVerified(ctx, c, key, md5sum, "", 0)
 }
 
-// MD5 locates the card; an explicit PD/CC0 grant is only exact after
+// MD5 locates the card; an explicit per-work grant is only exact after
 // comparing the SHA-256 of the original file. Never infer author or
 // permission from archive-only distribution terms.
 func modArchiveLookupVerified(ctx context.Context, c *http.Client, key, md5sum, sha string, size int64) []archiveHint {

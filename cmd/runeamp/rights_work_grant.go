@@ -130,3 +130,12 @@ func validITWorkGrant(t Track, h licenseCandidate) bool {
 	}
 	return strings.HasPrefix(h.License, "CC-BY-")
 }
+
+func hasITWorkDeclaration(t Track, hints []licenseCandidate) bool {
+	for _, h := range hints {
+		if validITWorkGrant(t, h) {
+			return true
+		}
+	}
+	return false
+}

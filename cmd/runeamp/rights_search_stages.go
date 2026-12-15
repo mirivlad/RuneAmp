@@ -128,7 +128,7 @@ func (a *App) prepareLocalRightsWork(ctx context.Context, id string, plan *right
 	if formatInfo(t.Format).Family != "audio" {
 		// Preserve the established per-file sidecar shortcut. Otherwise all
 		// selected local indexes and the structured ZX-Art cache are consulted.
-		if _, ok := automaticRight(t, w.Result.Local, nil); !ok {
+		if _, ok := automaticRight(t, w.Result.Local, nil); !ok || hasITWorkDeclaration(t, w.Result.Local) {
 			in, h := plan.lookupLocal(ctx, rightsLookup{Track: t, SHA: w.Result.Hash, MD5: w.MD5})
 			t = in.Track
 			w.Result.External = h
@@ -272,7 +272,7 @@ func (a *App) runRightsSearchWithPlan(ctx context.Context, plan *rightsLookupPla
 				return nil
 			}
 			_, auto := automaticRight(w.grantTrack(), w.Result.Local, w.Result.External)
-			if auto && w.Result.State != "failed" {
+			if auto && w.Result.State != "failed" && (localOnly || !hasITWorkDeclaration(w.grantTrack(), w.Result.Local) || !plan.hasOnline(w.Track.Format)) {
 				if e = a.finishRightsWork(ctx, &w, localOnly); e != nil {
 					return e
 				}
@@ -375,7 +375,7 @@ func (a *App) runRightsSearchWithPlan(ctx context.Context, plan *rightsLookupPla
 			return nil
 		}
 		_, auto := automaticRight(w.grantTrack(), w.Result.Local, w.Result.External)
-		if w.Result.Hash != "" && !auto && !localOnly {
+		if w.Result.Hash != "" && (!auto || hasITWorkDeclaration(w.grantTrack(), w.Result.Local)) && !localOnly {
 			for !a.rightsLookupMu.TryLock() {
 				select {
 				case <-ctx.Done():

@@ -401,7 +401,7 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 			})
 		}},
 		{ID: "modarchive", Name: "Mod Archive", Enabled: key != "", Lookup: func(ctx context.Context, in rightsLookup) []archiveHint {
-			return a.rightsArchiveCached("mod:verified-v1:"+in.SHA+":"+fmt.Sprint(key != ""), func() []archiveHint { return modArchiveLookupVerified(ctx, c, key, in.MD5, in.SHA, in.Track.Size) })
+			return a.rightsArchiveCached("mod:verified-v2:"+in.SHA+":"+fmt.Sprint(key != ""), func() []archiveHint { return modArchiveLookupVerified(ctx, c, key, in.MD5, in.SHA, in.Track.Size) })
 		}},
 	}
 	counts := map[string]int{}

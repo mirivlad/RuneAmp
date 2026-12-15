@@ -429,6 +429,10 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 	}
 	for _, h := range external {
 		if h.Exact && h.Status == "candidate" && h.License != "" && h.Source != "" {
+			if strings.HasPrefix(h.License, "CC-BY-") && author != "" && rightsKey(author) != rightsKey(h.Author) {
+				return publicationRight{Visibility: "private"}, false
+			}
+
 			v.License = h.License
 			v.Evidence = h.Source + " — " + h.Text
 			author = strings.TrimSpace(h.Author)

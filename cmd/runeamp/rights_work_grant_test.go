@@ -174,3 +174,42 @@ func TestRightsLibraryEmbeddedSample(t *testing.T) {
 	}
 	t.Logf("library sample: %d/%d files across selected formats, %d with rights language, %d recognized work-level declarations", examined, total, candidates, applied)
 }
+
+func TestITWorkDeclarationOnlineConflict(t *testing.T) {
+	for _, tc := range []struct{ name, license, status, want string }{
+		{"different-version", "CC-BY-NC-SA-4.0", "candidate", "unknown"},
+		{"same-version", "CC-BY-NC-SA-3.0", "candidate", "CC-BY-NC-SA-3.0"},
+		{"unrelated-failure", "", "error", "CC-BY-NC-SA-3.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := providerApp(t)
+			msg := "This work is (c) 2023 by Example Artist and is licensed under a\nCreative Commons Attribution-Noncommercial-Share Alike 3.0 License.\nhttps://creativecommons.org/licenses/by-nc-sa/3.0/"
+			b := itMessageFixture("Song", msg)
+			if e := a.roots["music"].WriteFile("song.it", b, 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e := a.scan(); e != nil {
+				t.Fatal(e)
+			}
+			if e := a.prepareRightsSearchMode("retro", true, false); e != nil {
+				t.Fatal(e)
+			}
+			calls := 0
+			plan := &rightsLookupPlan{app: a, primary: []rightsProvider{{ID: "modarchive", Name: "Mod Archive", Lookup: func(ctx context.Context, in rightsLookup) []archiveHint {
+				calls++
+				return []archiveHint{{Provider: "Mod Archive", License: tc.license, Status: tc.status, Exact: tc.license != "", Author: "Example Artist", Source: "https://modarchive.org/index.php?query=42"}}
+			}}}}
+			if e := a.runRightsSearchWithPlan(context.Background(), plan); e != nil {
+				t.Fatal(e)
+			}
+			c, e := a.publicationCatalog()
+			if e != nil {
+				t.Fatal(e)
+			}
+			v := c.right(trackID("music", "song.it"))
+			if calls != 1 || v.License != tc.want {
+				t.Fatal(calls, v, tc.want)
+			}
+		})
+	}
+}
