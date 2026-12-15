@@ -50,6 +50,7 @@ func embeddedRightsCandidates(t Track, r io.ReaderAt) []licenseCandidate {
 		tags = retroRightsTags(t, r)
 	}
 	out := []licenseCandidate{}
+	grant := readITWorkGrant(t, r)
 	seen := map[string]bool{}
 	for _, tag := range tags {
 		license := detectLicense(tag.Value)
@@ -68,6 +69,11 @@ func embeddedRightsCandidates(t Track, r io.ReaderAt) []licenseCandidate {
 				continue
 			}
 			license = "unknown"
+		}
+		// Evaluate the complete validated message before shortening the UI text.
+		if grant != nil && tag.Key == "IT song message" {
+			out = append(out, *grant)
+			continue
 		}
 		text := tag.Value
 		if len([]rune(text)) > 1000 {

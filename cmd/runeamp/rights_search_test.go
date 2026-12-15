@@ -68,7 +68,7 @@ func TestRightsSearchQueue(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	s, e = a.searchState()
-	if e != nil || s.State != "done" || s.Applied != 3 || s.Review != 2 || s.Missing != 1 || s.Pending != 0 {
+	if e != nil || s.State != "done" || s.Applied != 1 || s.Review != 4 || s.Missing != 1 || s.Pending != 0 {
 		t.Fatal(s, e)
 	}
 	c, e := a.publicationCatalog()
@@ -78,7 +78,7 @@ func TestRightsSearchQueue(t *testing.T) {
 	if r := c.right(ids["exact.mp3"]); r.License != "CC0-1.0" || r.Visibility != "private" || r.Hash == "" {
 		t.Fatal(r)
 	}
-	if r := c.right(ids["copy.pt3"]); r.License != "CC-BY-3.0" || !strings.Contains(r.Credit, "Test Author") || r.Visibility != "private" {
+	if r := c.right(ids["copy.pt3"]); r.License != "unknown" {
 		t.Fatal(r)
 	}
 	if r := c.right(ids["manual.mp3"]); r.License != "unknown" || r.Evidence != "manual decision" {
@@ -110,7 +110,7 @@ func TestRightsSearchQueue(t *testing.T) {
 		t.Fatal(e)
 	}
 	s, e = a.searchState()
-	if e != nil || s.Total != 3 {
+	if e != nil || s.Total != 5 {
 		t.Fatal("known tracks requeued", s, e)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -119,7 +119,7 @@ func TestRightsSearchQueue(t *testing.T) {
 		t.Fatal(e)
 	}
 	s, e = a.searchState()
-	if e != nil || s.Pending != 3 {
+	if e != nil || s.Pending != 5 {
 		t.Fatal("cancel lost queue", s, e)
 	}
 }

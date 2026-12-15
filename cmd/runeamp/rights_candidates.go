@@ -12,9 +12,10 @@ import (
 // These are unverified hints, not grants. A collection's LICENSE may cover
 // software rather than music, or a track may contain separately licensed samples.
 type licenseCandidate struct {
-	License string `json:"license"`
-	Source  string `json:"source"`
-	Text    string `json:"text"`
+	License        string `json:"license"`
+	Source         string `json:"source"`
+	Text           string `json:"text"`
+	DeclaredAuthor string `json:"declaredAuthor,omitempty"`
 }
 
 var ccURLPattern = regexp.MustCompile(`(?i)https?://creativecommons\.org/[^\s<>"']+`)

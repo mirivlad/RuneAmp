@@ -386,7 +386,7 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 	v := publicationRight{Visibility: "private"}
 	var licenses = map[string]bool{}
 	for _, h := range local {
-		if strings.Contains(h.Source, " [тег ") && (!explicitArchiveLicense(h.Text, h.License) || h.License == "unknown" || h.License == "reserved") {
+		if strings.Contains(h.Source, " [тег ") && !validITWorkGrant(t, h) && (!explicitArchiveLicense(h.Text, h.License) || h.License == "unknown" || h.License == "reserved") {
 			return v, false
 		}
 		licenses[h.License] = true
@@ -411,6 +411,12 @@ func automaticRight(t Track, local []licenseCandidate, external []archiveHint) (
 		title = t.Name
 	}
 	for _, h := range local {
+		if validITWorkGrant(t, h) {
+			v.License = h.License
+			v.Evidence = h.Source + " — " + h.Text
+			author = h.DeclaredAuthor
+			break
+		}
 		if h.Source != t.Source+"/"+t.Path+".license" {
 			continue
 		}
