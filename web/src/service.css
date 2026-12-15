@@ -579,3 +579,13 @@ body #authDialog input:not([type=checkbox]) { width:100%; }
 #service #rightsAuthorForm textarea,#service #rightsAuthorForm > label input{box-sizing:border-box;width:100%;min-width:0;padding:8px;background:var(--app-panel);color:var(--app-text);border:1px solid var(--app-line);border-radius:8px}
 #service #rightsAuthorForm > button{justify-self:start}
 #service #rightsCatalogFile{max-width:100%;min-width:0}
+
+#service .rights-workspace-tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--app-line);padding:0 0 12px;margin:12px 0 22px}
+#service .rights-workspace-tabs button{min-height:40px;padding:8px 14px;flex:0 1 auto}
+#service .rights-workspace-tabs button[aria-selected=true]{background:var(--app-hover);border-color:var(--app-accent);color:var(--app-accent);font-weight:600}
+#service .rights-workspace-pane{min-width:0;max-width:100%}
+#service .rights-workspace-pane > h3,#service #rightsProvidersPanel > h3{margin-top:0}
+#service .rights-workspace-pane > h3:not(:first-child),#service #rightsProvidersPanel > h3:not(:first-child){margin-top:24px;padding-top:16px;border-top:1px solid var(--app-line)}
+#service #rightsPane-automatic progress{width:100%;margin:16px 0 8px;display:block}
+#service #rightsPane-automatic .tools,#service #rightsPane-sources .tools,#service #rightsPane-authors .tools{justify-content:flex-start;flex-wrap:wrap}
+@media(max-width:600px){#service .rights-workspace-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#service .rights-workspace-tabs button{min-width:0;padding:8px 5px;font-size:13px}}

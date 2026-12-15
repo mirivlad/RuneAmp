@@ -255,17 +255,76 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 	}
 	return count, nil
 }
+
+type rightsCatalogJob struct {
+	State    string `json:"state"`
+	Provider string `json:"provider,omitempty"`
+	Count    int    `json:"count"`
+	Error    string `json:"error,omitempty"`
+}
+
+func (a *App) catalogJobState() rightsCatalogJob {
+	a.rightsCatalogMu.Lock()
+	defer a.rightsCatalogMu.Unlock()
+	v := a.rightsCatalogJob
+	if v.State == "" {
+		v.State = "idle"
+	}
+	return v
+}
+func (a *App) setCatalogJob(v rightsCatalogJob) {
+	a.rightsCatalogMu.Lock()
+	a.rightsCatalogJob = v
+	a.rightsCatalogMu.Unlock()
+}
+func (a *App) rightsCatalogStatus(w http.ResponseWriter, r *http.Request) {
+	respond(w, a.catalogJobState())
+}
+func downloadModlandCatalog(ctx context.Context, c *http.Client) ([]byte, error) {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		b, e := archiveGet(ctx, c, "https://ftp.modland.com/pub/documents/allmods_md5.zip", rightsCatalogMaxUpload)
+		if e == nil {
+			return b, nil
+		}
+		err = e
+		var ne archiveNetworkError
+		var status archiveHTTPError
+		retry := errors.As(e, &ne) || errors.As(e, &status) && status.Code >= 500
+		if !retry || ctx.Err() != nil || attempt == 1 {
+			break
+		}
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, archiveNetworkFailure(ctx.Err())
+		case <-timer.C:
+		}
+	}
+	return nil, err
+}
 func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 	id, kind := r.URL.Query().Get("provider"), r.URL.Query().Get("format")
 	if !validRightsCatalogKind(id, kind) {
 		fail(w, 400, "Неизвестный каталог или формат")
 		return
 	}
-	if !a.rightsSearchMu.TryLock() {
-		fail(w, 409, "Дождитесь окончания операции поиска")
+	download := r.URL.Query().Get("download") == "1"
+	if download && !(id == "modland" && kind == "modland" || id == "sndh" && kind == "sndh-zip") {
+		fail(w, 400, "Автозагрузка доступна для ModLand и настроенного SNDH ZIP")
 		return
 	}
-	defer a.rightsSearchMu.Unlock()
+	if !a.rightsSearchMu.TryLock() {
+		fail(w, 409, "Выполняется поиск или импорт каталога")
+		return
+	}
+	handed := false
+	defer func() {
+		if !handed {
+			a.rightsSearchMu.Unlock()
+		}
+	}()
 	if a.rightsSearchCancel != nil {
 		fail(w, 409, "Остановите задание поиска перед импортом")
 		return
@@ -283,42 +342,67 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "Выполняется другой поиск")
 		return
 	}
-	defer a.rightsLookupMu.Unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
-	defer cancel()
-	var b []byte
-	var e error
-	if r.URL.Query().Get("download") == "1" {
-		switch {
-		case id == "modland" && kind == "modland":
-			c := archiveClient()
-			c.Timeout = 90 * time.Second
-			b, e = archiveGet(ctx, c, "https://ftp.modland.com/pub/documents/allmods_md5.zip", rightsCatalogMaxUpload)
-		case id == "sndh" && kind == "sndh-zip":
-			b, e = downloadSNDHIndex(ctx)
-			if e != nil {
-				fail(w, 400, "SNDH: "+e.Error())
-				return
-			}
-		default:
-			fail(w, 400, "Автозагрузка доступна для ModLand и настроенного SNDH ZIP")
-			return
+	defer func() {
+		if !handed {
+			a.rightsLookupMu.Unlock()
 		}
-	} else {
+	}()
+	var b []byte
+	if !download {
 		limit := int64(rightsCatalogMaxUpload)
 		if kind == "sndh-zip" {
 			limit = sndhCatalogMaxUpload
 		}
+		var e error
 		b, e = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		if e != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(e, &tooLarge) {
+				fail(w, 413, fmt.Sprintf("Файл превышает лимит %d МиБ", limit>>20))
+			} else {
+				fail(w, 400, "Не удалось прочитать загруженный файл")
+			}
+			return
+		}
+		if len(b) == 0 {
+			fail(w, 400, "Файл каталога пуст")
+			return
+		}
 	}
-	if e != nil {
-		fail(w, 400, "Не удалось получить каталог (лимит 64 МиБ, SNDH ZIP — 192 МиБ)")
-		return
+	job := rightsCatalogJob{Provider: id, State: "indexing"}
+	if download {
+		job.State = "downloading"
 	}
-	count, e := a.importRightsCatalog(ctx, id, kind, b)
-	if e != nil {
-		fail(w, 400, "Импорт не выполнен: "+e.Error())
-		return
-	}
-	respond(w, map[string]any{"count": count, "provider": id})
+	a.setCatalogJob(job)
+	handed = true
+	go func() {
+		defer a.rightsSearchMu.Unlock()
+		defer a.rightsLookupMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+		defer cancel()
+		var e error
+		if download {
+			if id == "modland" {
+				c := archiveClient()
+				c.Timeout = 90 * time.Second
+				b, e = downloadModlandCatalog(ctx, c)
+			} else {
+				b, e = downloadSNDHIndex(ctx)
+			}
+			if e != nil {
+				a.setCatalogJob(rightsCatalogJob{State: "failed", Provider: id, Error: "Не удалось скачать каталог: " + e.Error()})
+				return
+			}
+		}
+		a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id})
+		count, e := a.importRightsCatalog(ctx, id, kind, b)
+		if e != nil {
+			a.setCatalogJob(rightsCatalogJob{State: "failed", Provider: id, Error: "Импорт не выполнен: " + e.Error()})
+			return
+		}
+		a.setCatalogJob(rightsCatalogJob{State: "done", Provider: id, Count: count})
+	}()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	respond(w, job)
 }

@@ -55,13 +55,13 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  console.log('PASS real decoding audit: MOD, M15, PT3, TurboSound, YM, SID: '+audit);
  await p.locator('#auditClose').click();
  await p.locator('#tabRights').click();
- await p.locator('#rightsProvidersPanel summary').click();
+ await p.locator('#rightsTab-sources').click();
  await p.locator('#rightsProvidersList').getByText('ModLand',{exact:true}).waitFor();
  p.on('dialog',d=>d.accept());
  const md5=createHash('md5').update(toneMOD()).digest('hex');
  await p.locator('#rightsCatalogFile').setInputFiles({name:'allmods_md5.txt',mimeType:'text/plain',buffer:Buffer.from(md5+' Protracker/Test Composer/tone.mod\n')});
  await p.locator('#rightsCatalogImport').click();
- await p.locator('#rightsCatalogStatus').getByText(/Импортировано 1 записей/).waitFor();
+ await p.locator('#rightsCatalogStatus').getByText(/Импортировано 1 записей/).waitFor().catch(async e=>{console.error('CATALOG',await p.locator('#rightsCatalogStatus').textContent(),await p.request.get(url+'/api/admin/rights/catalog').then(r=>r.text()),errors);throw e});
  const ml=p.getByRole('checkbox',{name:'Источник ModLand',exact:true});await p.waitForFunction(()=>Array.from(document.querySelectorAll('#rightsProvidersList input')).some(e=>e.getAttribute('aria-label')==='Источник ModLand'&&e.checked));
  await ml.uncheck();await p.locator('#rightsProvidersStatus').getByText('Настройки сохранены').waitFor();
  await p.waitForFunction(()=>{const e=Array.from(document.querySelectorAll('#rightsProvidersList input')).find(e=>e.getAttribute('aria-label')==='Источник ModLand');return e&&!e.checked&&!e.disabled});
@@ -71,7 +71,8 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  const sha=createHash('sha256').update(toneMOD()).digest('hex');
  const record={sha256:sha,filename:'tone.mod',url:'https://example.test/work',license:'CC-BY-4.0',evidence:'Fixture release notice, CC-BY-4.0'};
  await p.locator('#rightsCatalogFile').setInputFiles({name:'scene.jsonl',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(record)+'\n')});
- await p.locator('#rightsCatalogImport').click();await p.locator('#rightsCatalogStatus').getByText(/Импортировано 1 записей/).waitFor();
+ await p.locator('#rightsCatalogImport').click();await p.locator('#rightsCatalogStatus').getByText(/Импортировано 1 записей/).waitFor().catch(async e=>{console.error('CATALOG',await p.locator('#rightsCatalogStatus').textContent(),await p.request.get(url+'/api/admin/rights/catalog').then(r=>r.text()),errors);throw e});
+ await p.locator('#rightsTab-authors').click();
  await p.locator('#rightsAuthorName').fill('RuneAmp');await p.locator('#rightsAuthorFormat').fill('sid');await p.locator('#rightsAuthorLicense').selectOption('CC-BY-NC-4.0');
  await p.locator('#rightsAuthorSource').fill('https://example.test/permission');await p.locator('#rightsAuthorEvidence').fill('Fixture permission for specific SID recordings, subject to attribution.');
  await p.locator('#rightsAuthorForm button[type=submit]').click();await p.locator('#rightsAuthorList').getByText(/RuneAmp · sid/).waitFor();
@@ -79,10 +80,12 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.locator('#rightsAuthorSiteName').fill('RuneAmp');await p.locator('#rightsAuthorSiteURL').fill('https://artist.example.org/music');await p.locator('#rightsAuthorSiteForm button[type=submit]').click();
  await p.locator('#rightsAuthorSiteList').getByText('https://artist.example.org/music').waitFor();
  await p.locator('#rightsAuthorSiteList').getByRole('button',{name:'Удалить страницу'}).click();await p.locator('#rightsAuthorSiteList').getByText('Страницы не добавлены').waitFor();
+ await p.locator('#rightsTab-sources').click();
  await p.locator('#rightsCatalogProvider').selectOption('amp');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'amp-html');
  await p.locator('#rightsCatalogProvider').selectOption('sndh');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'sndh-zip');
  for(const name of ['Scene.org (API)','CSDb (XML)','AMP (карточки)']){const c=p.getByRole('checkbox',{name:'Источник '+name,exact:true});assert(await c.isEnabled());assert(!(await c.isChecked()))}
  // Actual UI and persisted catalog integration in a real background job.
+ await p.locator('#rightsTab-automatic').click();
  await p.locator('#rightsJobRecheck').check();await p.locator('#rightsJobScope').selectOption('retro');
  await p.locator('#rightsJobStart').click();
  await p.locator('#rightsJobStatus').getByText(/Завершён/).waitFor({timeout:30000});
@@ -91,7 +94,19 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  const review=await p.request.get(url+'/api/admin/rights/search/review?state=review').then(r=>r.json());
  assert(review.items.some(x=>x.name==='tone.mod'&&x.external.some(h=>h.provider==='ModLand'&&h.status==='identity')&&x.external.some(h=>h.provider==='Scene.org'&&h.license==='CC-BY-4.0')));
  await p.setViewportSize({width:390,height:800});
- for(const light of [false,true]){await p.evaluate(light=>document.body.classList.toggle('light',light),light);await check(...tabs[5])}
+ for(const light of [false,true]){
+  await p.evaluate(light=>document.body.classList.toggle('light',light),light);
+  for(const name of ['settings','manual','automatic','journal','sources','authors']){
+   await p.locator('#rightsTab-'+name).click();await p.locator('#rightsPane-'+name).waitFor({state:'visible'});
+   assert.equal(await p.locator('#rightsTab-'+name).getAttribute('aria-selected'),'true');
+   assert.equal(new URL(p.url()).searchParams.get('rights'),name);
+   assert.equal(await p.locator('.rights-workspace-pane:visible').count(),1);
+   await check(...tabs[5]);
+  }
+ }
+ await p.goBack();await p.locator('#rightsPane-sources').waitFor({state:'visible'});
+ await p.goForward();await p.locator('#rightsPane-authors').waitFor({state:'visible'});
+ await p.reload();await p.locator('#rightsPane-authors').waitFor({state:'visible'});
  await p.setViewportSize({width:1280,height:800});
  console.log('PASS provider administration, catalog import, source switches, author grant, retro background job, mobile layout');
  await p.goto(url+'/admin?tab=users');await check(...tabs[7]);await p.locator('#account').click();

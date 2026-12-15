@@ -19,7 +19,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const tracks=await admin.request.get(url+'/api/library').then(r=>r.json());assert.equal(tracks.length,2);
  const id=tracks.find(t=>t.name==='Alpha.mp3').id;
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
- await admin.goto(url+'/admin?tab=rights');
+ await admin.goto(url+'/admin?tab=rights&rights=manual');
  await admin.locator('#rightsResults').getByText(/Alpha.mp3/).waitFor();
  // Verify rendered layout at desktop and mobile widths in both themes.
  for(const width of [1280,390])for(const light of [true,false]){
@@ -52,6 +52,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await admin.locator('#rightsApply').click();
  await admin.locator('#rightsDialog').waitFor({state:'hidden'});
  admin.on('dialog',d=>d.accept());
+ await admin.locator('#rightsTab-settings').click();
  await admin.locator('#rightsPolicy').selectOption('licensed');
  await admin.locator('#saveRightsPolicy').click();
  await admin.locator('#rightsStatus').getByText('Политика сохранена').waitFor();
@@ -80,6 +81,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
  assert.equal((await admin.request.get(url+'/api/media/'+id)).status(),200);
  await admin.locator('#tabRights').click();
+ await admin.locator('#rightsTab-automatic').click();
  await admin.locator('#rightsJobScope').selectOption('audio');
  await admin.locator('#rightsJobStart').click();
  await admin.locator('#rightsJobStatus').getByText(/Завершён.*Присвоено: 1/).waitFor({timeout:20000});
@@ -89,9 +91,10 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  assert.equal(details[beta].visibility,'private');
  assert.equal((await guest.request.get(url+'/api/media/'+beta)).status(),404);
  assert.equal((await guest.request.get(url+'/api/admin/rights/search')).status(),401);
- await admin.locator('#rightsJobReview summary').click();
+ await admin.locator('#rightsTab-journal').click();
  await admin.locator('#rightsJobReviewFilter').selectOption('applied');
  await admin.locator('#rightsJobReviewList strong').getByText(/Beta.mp3/).waitFor();
+ await admin.locator('#rightsTab-automatic').click();
  await admin.locator('#rightsJobStart').click();
  await admin.locator('#rightsJobStatus').getByText(/Завершён.*0 \/ 0/).waitFor({timeout:20000});
  await admin.reload();
@@ -100,6 +103,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const listener=await browser.newPage();
  assert((await listener.request.post(url+'/api/register',{headers,data:{name:'listener',password:randomUUID()}})).ok());
  assert((await admin.request.patch(url+'/api/admin/rights',{headers,data:{ids:[beta],license:'CC0-1.0',evidence:'Verified test fixture',credit:'',visibility:'inherit'}})).ok());
+ await admin.locator('#rightsTab-settings').click();
  await admin.locator('[id="rightsMatrix-guest-CC0-1.0"]').uncheck();
  await admin.locator('[id="rightsMatrix-listener-CC0-1.0"]').check();
  await admin.locator('#saveRightsPolicy').click();

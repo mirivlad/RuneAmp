@@ -172,7 +172,10 @@ func (a *App) resumeRightsSearch() {
 	}
 }
 func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
-	a.rightsSearchMu.Lock()
+	if !a.rightsSearchMu.TryLock() {
+		fail(w, 409, "Выполняется импорт каталога или другая операция поиска")
+		return
+	}
 	defer a.rightsSearchMu.Unlock()
 	if r.Method == "POST" {
 		var p struct {

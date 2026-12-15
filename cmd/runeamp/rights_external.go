@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -122,28 +124,91 @@ type archiveXML struct {
 	Error   string          `xml:"error"`
 }
 
+type archiveHTTPError struct{ Code int }
+
+func (e archiveHTTPError) Error() string {
+	return fmt.Sprintf("Архив вернул HTTP %d", e.Code)
+}
+
+type archiveNetworkError struct{ Message string }
+
+func (e archiveNetworkError) Error() string { return e.Message }
+func archiveNetworkFailure(e error) error {
+	var dns *net.DNSError
+	var ne net.Error
+	var cert x509.UnknownAuthorityError
+	var host x509.HostnameError
+	switch {
+	case errors.Is(e, context.Canceled):
+		return archiveNetworkError{"Запрос отменён"}
+	case errors.Is(e, context.DeadlineExceeded):
+		return archiveNetworkError{"Истёк таймаут запроса"}
+	case errors.As(e, &dns):
+		return archiveNetworkError{"Не удалось разрешить DNS-имя архива"}
+	case errors.As(e, &cert) || errors.As(e, &host):
+		return archiveNetworkError{"Ошибка проверки TLS-сертификата архива"}
+	case errors.As(e, &ne) && ne.Timeout():
+		return archiveNetworkError{"Истёк сетевой таймаут"}
+	case errors.Is(e, io.ErrUnexpectedEOF):
+		return archiveNetworkError{"Архив прервал передачу данных"}
+	default:
+		return archiveNetworkError{"Ошибка сетевого соединения с архивом"}
+	}
+}
+
+// Known public archive redirects only. Never transfer API credentials or
+// follow arbitrary discovered URLs, downgrade TLS or access another origin.
+func archiveRedirect(r *http.Request, via []*http.Request) error {
+	if len(via) == 0 || len(via) > 4 || r.URL.Scheme != "https" || r.URL.User != nil || r.URL.Port() != "" || r.Method != "GET" {
+		return http.ErrUseLastResponse
+	}
+	first := via[0]
+	if first.Header.Get("Authorization") != "" || first.URL.Scheme != "https" || first.URL.User != nil || first.URL.Port() != "" {
+		return http.ErrUseLastResponse
+	}
+	from, to := first.URL.Hostname(), r.URL.Hostname()
+	switch from {
+	case "zxart.ee":
+		if to == from {
+			return nil
+		}
+	case "ftp.modland.com", "modland.com":
+		if to == "ftp.modland.com" || to == "modland.com" {
+			if r.URL.Path == "/pub/documents/allmods_md5.zip" && r.URL.RawQuery == "" {
+				return nil
+			}
+		}
+	}
+	return http.ErrUseLastResponse
+}
 func archiveGet(ctx context.Context, c *http.Client, raw string, limit int64) ([]byte, error) {
 	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	if e != nil {
-		return nil, e
+		return nil, errors.New("Некорректный адрес архива")
 	}
 	req.Header.Set("User-Agent", "RuneAmp rights lookup (+https://github.com/mirivlad/RuneAmp)")
 	resp, e := c.Do(req)
 	if e != nil {
-		return nil, errors.New("Архив недоступен")
+		return nil, archiveNetworkFailure(e)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("Архив HTTP %d", resp.StatusCode)
+		return nil, archiveHTTPError{resp.StatusCode}
+	}
+	if resp.ContentLength > limit {
+		return nil, fmt.Errorf("Размер ответа %d байт превышает лимит %d байт", resp.ContentLength, limit)
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if e != nil || int64(len(b)) > limit {
-		return nil, errors.New("Некорректный ответ архива")
+	if e != nil {
+		return nil, archiveNetworkFailure(e)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("Ответ превышает лимит %d байт", limit)
 	}
 	return b, nil
 }
 func archiveClient() *http.Client {
-	return &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Timeout: 12 * time.Second, CheckRedirect: archiveRedirect}
 }
 
 // Only the background worker uses this client, serially. Throttle actual
@@ -202,7 +267,7 @@ func modArchiveLookupVerified(ctx context.Context, c *http.Client, key, md5sum, 
 	q := url.Values{"key": {key}, "request": {"search"}, "type": {"hash"}, "query": {md5sum}}
 	b, e := archiveGet(ctx, c, "https://api.modarchive.org/xml-tools.php?"+q.Encode(), 2<<20)
 	if e != nil {
-		return status("error")
+		return []archiveHint{{Provider: "Mod Archive", Status: "error", Text: e.Error()}}
 	}
 	var x archiveXML
 	if xml.Unmarshal(b, &x) != nil || x.Error != "" {
@@ -222,7 +287,7 @@ func modArchiveLookupVerified(ctx context.Context, c *http.Client, key, md5sum, 
 		source := "https://modarchive.org/index.php?request=view_by_moduleid&query=" + strconv.FormatInt(m.ID, 10)
 		b, e := archiveGet(ctx, c, source, 2<<20)
 		if e != nil {
-			out = append(out, archiveHint{Provider: "Mod Archive", Source: source, Status: "error"})
+			out = append(out, archiveHint{Provider: "Mod Archive", Source: source, Status: "error", Text: e.Error()})
 			continue
 		}
 		h := modArchiveHint(string(b), source)
@@ -300,6 +365,11 @@ func (a *App) zxArchiveLookup(ctx context.Context, c *http.Client, sha string) [
 				h = candidate
 			} else {
 				h.Status = "error"
+				h.Text = e.Error()
+				var status archiveHTTPError
+				if errors.As(e, &status) && (status.Code == 404 || status.Code == 410) {
+					h.Status = "not-found"
+				}
 			}
 		}
 		out = append(out, h)

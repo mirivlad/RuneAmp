@@ -62,7 +62,7 @@ type zxClient struct {
 
 func newZXClient() *zxClient {
 	c := &http.Client{Timeout: 30 * time.Second}
-	c.CheckRedirect = func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+	c.CheckRedirect = archiveRedirect
 	return &zxClient{client: c, origin: zxOrigin, delay: time.Second}
 }
 func (c *zxClient) fetch(ctx context.Context, u string, limit int64) ([]byte, error) {
