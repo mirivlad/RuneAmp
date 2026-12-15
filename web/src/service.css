@@ -589,3 +589,6 @@ body #authDialog input:not([type=checkbox]) { width:100%; }
 #service #rightsPane-automatic progress{width:100%;margin:16px 0 8px;display:block}
 #service #rightsPane-automatic .tools,#service #rightsPane-sources .tools,#service #rightsPane-authors .tools{justify-content:flex-start;flex-wrap:wrap}
 @media(max-width:600px){#service .rights-workspace-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#service .rights-workspace-tabs button{min-width:0;padding:8px 5px;font-size:13px}}
+
+#service #rightsCatalogAdvanced{margin-top:20px;padding:12px;border:1px solid var(--app-line);border-radius:8px}
+#service #rightsCatalogAdvanced > summary{cursor:pointer;font-weight:600}

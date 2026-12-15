@@ -1773,7 +1773,7 @@ async function findRights(){
  const epoch=++rightsGeneration;el('rightsResultsStatus').textContent='Поиск…';
  try{const ts=await api<Track[]>('library/query','POST',JSON.stringify({query:input('rightsSearch').value,recursive:true,license:select('rightsFilter').value}));if(epoch!==rightsGeneration||identity.role!=='admin')return;rightsTracks=ts;rightsChosen.clear();rightsPage=0;renderRightsResults()}catch(e){if(epoch===rightsGeneration)el('rightsResultsStatus').textContent=String(e)}
 }
-type RightsJob={state:string,scope:string,error?:string,total:number,pending:number,applied:number,review:number,missing:number,failed:number,skipped:number};
+type RightsJob={state:string,scope:string,error?:string,catalog?:RightsCatalogJob,catalogWarnings?:string[],total:number,pending:number,applied:number,review:number,missing:number,failed:number,skipped:number};
 type RightsJobHint={author?:string,license?:string,source?:string,text?:string,status?:string,provider?:string};
 type RightsJobResult={id:string,name:string,state:string,updated:number,error?:string,local:RightsJobHint[]|null,external:RightsJobHint[]|null};
 let rightsJobCursor='',rightsJobEpoch=0,rightsJobBusy=false,rightsJobLastState='';
@@ -1782,6 +1782,9 @@ const rightsJobLabels:Record<string,string>={idle:'Не запущен',running:
 function paintRightsJob(s:RightsJob){
  const progress=el<HTMLProgressElement>('rightsJobProgress');progress.max=Math.max(1,s.total);progress.value=s.total-s.pending;
  el('rightsJobStatus').textContent=(rightsJobLabels[s.state]??s.state)+' · '+(s.total-s.pending)+' / '+s.total+' · Присвоено: '+s.applied+' · На проверку: '+s.review+' · Не найдено: '+s.missing+' · Ошибки: '+s.failed+' · Пропущено: '+s.skipped+(s.state!=='idle'?' · '+(rightsJobScopeLabels[s.scope]??s.scope):'')+(s.error?' · '+s.error:'');
+ if(s.catalog){const label=({modland:'ModLand',demozoo:'Demozoo',scene:'Scene.org',hvsc:'HVSC / STIL',sndh:'SNDH Archive'} as Record<string,string>)[s.catalog.provider??'']??s.catalog.provider??'';el('rightsJobStatus').textContent+=' · '+label+': '+(s.catalog.state==='downloading'?'скачивание каталога…':'индексация каталога…')}
+ if(s.catalogWarnings?.length)el('rightsJobStatus').textContent+=' · '+s.catalogWarnings.join(' · ');
+
  btn('rightsJobStart').disabled=rightsJobBusy||['running','paused'].includes(s.state);
  select('rightsJobScope').disabled=rightsJobBusy||['running','paused'].includes(s.state);input('rightsJobRecheck').disabled=select('rightsJobScope').disabled;if(['running','paused'].includes(s.state))select('rightsJobScope').value=s.scope;
  btn('rightsJobPause').disabled=rightsJobBusy||s.state!=='running';
@@ -2001,7 +2004,7 @@ btn('inviteCopy').onclick=()=>void copyShareURL(input('inviteCode').value,input(
 // Multi-source rights discovery. Configurable local catalogs stay on the
 // server; no arbitrary result URLs are requested by RuneAmp.
 function safeRightsSource(raw:string){try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!!u.hostname}catch{return false}}
-type RightsProviderView={id:string,name:string,enabled:boolean,available:boolean,local:boolean,count:number,updated:number,lookups:number,matches:number,candidates:number,errors:number,backoff:number};
+type RightsProviderView={id:string,name:string,enabled:boolean,available:boolean,local:boolean,official?:boolean,refreshError?:string,refreshAttempt?:number,count:number,updated:number,lookups:number,matches:number,candidates:number,errors:number,backoff:number};
 type RightsAuthorGrant={id:number,author:string,format:string,license:string,source:string,evidence:string,created:number};
 let rightsProviderEpoch=0,rightsAuthorEpoch=0,rightsProviderBusy=false,rightsAuthorBusy=false;
 function providerLink(url:string,label:string){const a=document.createElement('a');a.textContent=label;a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
@@ -2011,7 +2014,14 @@ function paintRightsProviders(rows:RightsProviderView[]){
   const row=document.createElement('article');row.className='rights-provider-row';
   const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=v.enabled;check.disabled=rightsProviderBusy||!v.available;check.setAttribute('aria-label','Источник '+v.name);label.append(check,' '+v.name);row.append(label);
   const p=document.createElement('p');p.textContent=(v.available?(v.enabled?'Включён':'Отключён'):'Не настроен')+(v.local?' · локальный':' · внешний')+(v.count?' · '+v.count.toLocaleString('ru-RU')+' записей':'')+(v.updated?' · '+new Date(v.updated*1000).toLocaleDateString('ru-RU'):'')+' · проверок '+v.lookups+' · совпадений '+v.matches+' · кандидатов '+v.candidates+' · ошибок '+v.errors+(v.backoff*1000>Date.now()?' · пауза до '+new Date(v.backoff*1000).toLocaleTimeString('ru-RU'):'');row.append(p);
-  check.onchange=async()=>{if(rightsProviderBusy||identity.role!=='admin')return;const owner=identity;rightsProviderBusy=true;check.disabled=true;try{const result=await api<RightsProviderView[]>('admin/rights/providers','PUT',JSON.stringify({id:v.id,enabled:check.checked}));if(owner!==identity)return;rightsProviderBusy=false;paintRightsProviders(result);el('rightsProvidersStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity){check.checked=v.enabled;el('rightsProvidersStatus').textContent=String(e)}}finally{rightsProviderBusy=false;check.disabled=!v.available}};
+  if(v.official){
+   const info=document.createElement('p');info.className='muted';
+   const stale=!v.updated||Date.now()-v.updated*1000>=7*86400000;
+   info.textContent=!v.count?'Каталог ещё не загружен'+(v.enabled?' — загрузится перед поиском':''):stale?'Каталог старше недели'+(v.enabled?' — обновится перед поиском':''):'Каталог актуален';
+   if(v.refreshError)info.textContent+=' · '+v.refreshError+(v.count?'; используется прежний индекс':'');
+   row.append(info)
+  }
+  check.onchange=async()=>{if(rightsProviderBusy||identity.role!=='admin')return;const owner=identity;rightsProviderBusy=true;box.querySelectorAll('input').forEach(c=>c.disabled=true);el('rightsProvidersStatus').textContent='Сохранение…';try{const result=await api<RightsProviderView[]>('admin/rights/providers','PUT',JSON.stringify({id:v.id,enabled:check.checked}));if(owner!==identity)return;rightsProviderBusy=false;paintRightsProviders(result);el('rightsProvidersStatus').textContent='Настройки сохранены'}catch(e){if(owner===identity){rightsProviderBusy=false;paintRightsProviders(rows);el('rightsProvidersStatus').textContent=String(e)}}finally{rightsProviderBusy=false}};
   box.append(row)
  }
 }
@@ -2046,8 +2056,8 @@ function paintRightsCatalog(v:RightsCatalogJob){
  if(v.state==='downloading')el('rightsCatalogStatus').textContent=label+': скачивание официального каталога…';
  else if(v.state==='indexing')el('rightsCatalogStatus').textContent=label+': индексация… Можно переключиться на другую вкладку.';
  else if(v.state==='done'){el('rightsCatalogStatus').textContent=label+': Импортировано '+v.count.toLocaleString('ru-RU')+' записей. Для повторного поиска используйте вкладку «Автоматика».';if(was!=='done')void loadRightsProviders()}
- else if(v.state==='failed')el('rightsCatalogStatus').textContent=label+': '+(v.error??'Ошибка импорта')+'; прежний каталог сохранён.';
- else el('rightsCatalogStatus').textContent='Импорт заменяет прежнюю версию выбранного каталога.';
+ else if(v.state==='failed'){el('rightsCatalogStatus').textContent=label+': '+(v.error??'Ошибка импорта')+'; прежний каталог сохранён.';if(was!=='failed')void loadRightsProviders()}
+ else el('rightsCatalogStatus').textContent='Выбранные официальные каталоги обновляются перед автоматическим поиском.';
 }
 async function refreshRightsCatalog(){
  if(identity.role!=='admin'||rightsCatalogSubmitting)return;
@@ -2055,7 +2065,7 @@ async function refreshRightsCatalog(){
  try{const v=await api<RightsCatalogJob>('admin/rights/catalog');if(owner===identity&&epoch===rightsCatalogEpoch&&!rightsCatalogSubmitting)paintRightsCatalog(v)}
  catch(e){if(owner===identity&&epoch===rightsCatalogEpoch)el('rightsCatalogStatus').textContent=String(e)}
 }
-setInterval(()=>{if(!document.hidden&&identity.role==='admin'&&rightsCatalogActive)void refreshRightsCatalog()},2000);
+setInterval(()=>{if(!document.hidden&&identity.role==='admin'&&(rightsCatalogActive||adminTab==='rights'&&rightsWorkspace==='sources'&&location.pathname==='/admin'))void refreshRightsCatalog()},2000);
 async function importRightsCatalog(download:boolean){
  if(identity.role!=='admin'||rightsProviderBusy||rightsCatalogActive||rightsCatalogSubmitting)return;
  const owner=identity,id=select('rightsCatalogProvider').value,format=download?({modland:'modland',sndh:'sndh-zip',demozoo:'demozoo-sql-gz',scene:'scene-list',hvsc:'stil'} as Record<string,string>)[id]:select('rightsCatalogFormat').value,file=input('rightsCatalogFile').files?.[0];

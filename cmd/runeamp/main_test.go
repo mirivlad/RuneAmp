@@ -25,7 +25,8 @@ func setup(t *testing.T) *App {
 		t.Cleanup(func() { r.Close() })
 		roots[k] = r
 	}
-	db, e := sql.Open("sqlite", filepath.Join(t.TempDir(), "test.db"))
+	dataDir := t.TempDir()
+	db, e := sql.Open("sqlite", filepath.Join(dataDir, "test.db"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -33,7 +34,7 @@ func setup(t *testing.T) *App {
 	if _, e = db.Exec("CREATE TABLE playlists(name TEXT PRIMARY KEY, ids TEXT NOT NULL)"); e != nil {
 		t.Fatal(e)
 	}
-	a := &App{roots: roots, tracks: map[string]Track{}, db: db, slots: make(chan struct{}, 2), uploadSlots: make(chan struct{}, 2)}
+	a := &App{dataDir: dataDir, roots: roots, tracks: map[string]Track{}, db: db, slots: make(chan struct{}, 2), uploadSlots: make(chan struct{}, 2)}
 	if e := a.initMetadata(); e != nil {
 		t.Fatal(e)
 	}

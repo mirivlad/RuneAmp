@@ -54,6 +54,7 @@ type Playlist struct {
 	IDs  []string `json:"ids"`
 }
 type App struct {
+	dataDir            string
 	claimsEnabled      bool
 	rightsMailWake     chan struct{}
 	rightsLookupMu     sync.Mutex
@@ -581,7 +582,7 @@ func main() {
 	if _, e = db.Exec("CREATE TABLE IF NOT EXISTS playlists(name TEXT PRIMARY KEY, ids TEXT NOT NULL)"); e != nil {
 		log.Fatal(e)
 	}
-	a := &App{roots: roots, db: db, slots: make(chan struct{}, 2), uploadSlots: make(chan struct{}, 2), musicWritable: os.Getenv("RUNEAMP_MUSIC_WRITABLE") == "1"}
+	a := &App{dataDir: data, roots: roots, db: db, slots: make(chan struct{}, 2), uploadSlots: make(chan struct{}, 2), musicWritable: os.Getenv("RUNEAMP_MUSIC_WRITABLE") == "1"}
 	accounts, err := newAccounts(db, env("RUNEAMP_USER", "admin"), pass)
 	if err != nil {
 		log.Fatal(err)

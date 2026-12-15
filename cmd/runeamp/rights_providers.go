@@ -31,6 +31,7 @@ func (a *App) initRightsProviders() error {
  CREATE TABLE IF NOT EXISTS rights_provider_switches(provider TEXT PRIMARY KEY,enabled INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS rights_provider_stats(provider TEXT PRIMARY KEY,lookups INTEGER NOT NULL DEFAULT 0,matches INTEGER NOT NULL DEFAULT 0,candidates INTEGER NOT NULL DEFAULT 0,errors INTEGER NOT NULL DEFAULT 0,last_attempt INTEGER NOT NULL DEFAULT 0,blocked_until INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS rights_catalog_state(provider TEXT PRIMARY KEY,updated INTEGER NOT NULL,count INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS rights_catalog_refresh(provider TEXT PRIMARY KEY,attempted INTEGER NOT NULL,error TEXT NOT NULL DEFAULT '');
  CREATE TABLE IF NOT EXISTS rights_catalog(provider TEXT NOT NULL,record_key TEXT NOT NULL,sha TEXT NOT NULL DEFAULT '',md5 TEXT NOT NULL DEFAULT '',filename TEXT NOT NULL DEFAULT '',title TEXT NOT NULL DEFAULT '',author TEXT NOT NULL DEFAULT '',format TEXT NOT NULL DEFAULT '',archive_path TEXT NOT NULL DEFAULT '',source TEXT NOT NULL,license TEXT NOT NULL DEFAULT '',evidence TEXT NOT NULL DEFAULT '',display_author TEXT NOT NULL DEFAULT '',PRIMARY KEY(provider,record_key));
  CREATE INDEX IF NOT EXISTS rights_catalog_sha ON rights_catalog(provider,sha) WHERE sha<>'';
  CREATE INDEX IF NOT EXISTS rights_catalog_md5 ON rights_catalog(provider,md5) WHERE md5<>'';
@@ -408,7 +409,7 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 	}
 	for _, p := range catalogProviders {
 		id := p.ID
-		out = append(out, rightsProvider{ID: id, Name: p.Name, Enabled: counts[id] > 0, Local: true, Lookup: func(_ context.Context, in rightsLookup) []archiveHint { return a.catalogRightsLookup(id, in) }})
+		out = append(out, rightsProvider{ID: id, Name: p.Name, Enabled: counts[id] > 0, Available: officialCatalogFormats[id] != "" || counts[id] > 0, Local: true, Lookup: func(_ context.Context, in rightsLookup) []archiveHint { return a.catalogRightsLookup(id, in) }})
 	}
 	var grants int
 	_ = a.db.QueryRow("SELECT count(*) FROM rights_author_grants").Scan(&grants)
@@ -503,6 +504,14 @@ func (a *App) lookupRightsProviders(ctx context.Context, c *http.Client, zc *zxC
 				continue
 			}
 		}
+		if p.Local && officialCatalogFormats[p.ID] != "" {
+			var n int
+			_ = a.db.QueryRow("SELECT count FROM rights_catalog_state WHERE provider=?", p.ID).Scan(&n)
+			if n == 0 {
+				out = append(out, archiveHint{Provider: p.Name, Status: "error", Text: "Локальный каталог ещё не загружен; запустите автообновление"})
+				continue
+			}
+		}
 		if !p.Local {
 			var until int64
 			if a.db.QueryRow("SELECT blocked_until FROM rights_provider_stats WHERE provider=?", p.ID).Scan(&until) == nil && until > time.Now().Unix() {
@@ -537,18 +546,21 @@ func (a *App) lookupRightsProviders(ctx context.Context, c *http.Client, zc *zxC
 }
 
 type rightsProviderView struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Enabled    bool   `json:"enabled"`
-	Local      bool   `json:"local"`
-	Count      int    `json:"count"`
-	Updated    int64  `json:"updated"`
-	Lookups    int64  `json:"lookups"`
-	Matches    int64  `json:"matches"`
-	Candidates int64  `json:"candidates"`
-	Errors     int64  `json:"errors"`
-	Backoff    int64  `json:"backoff"`
-	Available  bool   `json:"available"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Enabled        bool   `json:"enabled"`
+	Local          bool   `json:"local"`
+	Count          int    `json:"count"`
+	Updated        int64  `json:"updated"`
+	Lookups        int64  `json:"lookups"`
+	Matches        int64  `json:"matches"`
+	Candidates     int64  `json:"candidates"`
+	Errors         int64  `json:"errors"`
+	Backoff        int64  `json:"backoff"`
+	Available      bool   `json:"available"`
+	Official       bool   `json:"official"`
+	RefreshError   string `json:"refreshError,omitempty"`
+	RefreshAttempt int64  `json:"refreshAttempt,omitempty"`
 }
 
 func (a *App) rightsProvidersView(w http.ResponseWriter, r *http.Request) {
@@ -597,7 +609,8 @@ func (a *App) rightsProvidersView(w http.ResponseWriter, r *http.Request) {
 
 	out := []rightsProviderView{}
 	for _, p := range a.rightsProviderList(nil, nil) {
-		v := rightsProviderView{ID: p.ID, Name: p.Name, Enabled: p.Enabled, Available: p.Available, Local: p.Local}
+		v := rightsProviderView{ID: p.ID, Name: p.Name, Enabled: p.Enabled, Available: p.Available, Local: p.Local, Official: officialCatalogFormats[p.ID] != ""}
+		_ = a.db.QueryRow("SELECT attempted,error FROM rights_catalog_refresh WHERE provider=?", p.ID).Scan(&v.RefreshAttempt, &v.RefreshError)
 		_ = a.db.QueryRow("SELECT count,updated FROM rights_catalog_state WHERE provider=?", p.ID).Scan(&v.Count, &v.Updated)
 		if p.ID == "authors" {
 			_ = a.db.QueryRow("SELECT count(*) FROM rights_author_grants").Scan(&v.Count)

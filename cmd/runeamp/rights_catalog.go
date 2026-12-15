@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,9 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -265,6 +268,9 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 	if _, e = tx.ExecContext(ctx, "INSERT INTO rights_catalog_state(provider,updated,count) VALUES(?,?,?) ON CONFLICT(provider) DO UPDATE SET updated=excluded.updated,count=excluded.count", id, time.Now().Unix(), count); e != nil {
 		return 0, e
 	}
+	if _, e = tx.ExecContext(ctx, "DELETE FROM rights_catalog_refresh WHERE provider=?", id); e != nil {
+		return 0, e
+	}
 	if e = tx.Commit(); e != nil {
 		return 0, e
 	}
@@ -366,16 +372,28 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 	var dump *os.File
 	if !download && kind == "demozoo-sql-gz" {
 		var e error
-		dump, e = os.CreateTemp("", "runeamp-demozoo-*.sql.gz")
+		if r.ContentLength > demozooDumpMax {
+			fail(w, 413, "Дамп превышает 512 МиБ")
+			return
+		}
+		dump, e = a.createCatalogTemp(r.ContentLength)
 		if e != nil {
-			fail(w, 500, "Не удалось создать временный файл")
+			fail(w, 507, e.Error())
 			return
 		}
 		n, e := io.Copy(dump, http.MaxBytesReader(w, r.Body, demozooDumpMax))
 		if e != nil || n == 0 {
-			dump.Close()
-			os.Remove(dump.Name())
-			fail(w, 400, "Не удалось принять дамп Demozoo (до 512 МиБ)")
+			closeCatalogTemp(dump)
+			var large *http.MaxBytesError
+			if errors.As(e, &large) {
+				fail(w, 413, "Дамп превышает 512 МиБ")
+			} else if errors.Is(e, syscall.ENOSPC) {
+				fail(w, 507, catalogWriteError(e).Error())
+			} else if e != nil {
+				fail(w, 400, catalogWriteError(e).Error())
+			} else {
+				fail(w, 400, "Дамп пуст")
+			}
 			return
 		}
 	} else if !download {
@@ -410,48 +428,22 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 		defer a.rightsLookupMu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
+		if download {
+			_, _ = a.refreshOfficialCatalog(ctx, id, kind)
+			return
+		}
 		var e error
-		if kind == "demozoo-sql-gz" {
-			if download {
-				dump, e = downloadDemozooDump(ctx)
-			}
+		if dump != nil {
+			defer closeCatalogTemp(dump)
+			_, e = dump.Seek(0, io.SeekStart)
 			if e == nil {
-				defer os.Remove(dump.Name())
-				defer dump.Close()
-				_, e = dump.Seek(0, io.SeekStart)
-			}
-			if e == nil {
-				a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id})
 				b, e = demozooCatalogJSONL(ctx, dump)
 			}
 			if e != nil {
-				a.setCatalogJob(rightsCatalogJob{State: "failed", Provider: id, Error: "Demozoo: " + e.Error()})
+				a.setCatalogJob(rightsCatalogJob{State: "failed", Provider: id, Error: e.Error()})
 				return
 			}
 			kind = "jsonl"
-		} else if download {
-			if id == "modland" {
-				c := archiveClient()
-				c.Timeout = 90 * time.Second
-				b, e = downloadModlandCatalog(ctx, c)
-			} else if id == "hvsc" {
-				c := archiveClient()
-				c.Timeout = 90 * time.Second
-				b, e = archiveGet(ctx, c, "https://hvsc.brona.dk/HVSC/C64Music/DOCUMENTS/STIL.txt", rightsCatalogMaxUpload)
-				if e == nil && !bytes.Contains(b[:min(len(b), 8192)], []byte("STIL")) {
-					e = errors.New("ответ зеркала не является STIL.txt")
-				}
-			} else if id == "scene" {
-				c := archiveClient()
-				c.Timeout = 10 * time.Minute
-				b, e = archiveGet(ctx, c, sceneIndexURL, rightsCatalogMaxUpload)
-			} else {
-				b, e = downloadSNDHIndex(ctx)
-			}
-			if e != nil {
-				a.setCatalogJob(rightsCatalogJob{State: "failed", Provider: id, Error: "Не удалось скачать каталог: " + e.Error()})
-				return
-			}
 		}
 		a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id})
 		count, e := a.importRightsCatalog(ctx, id, kind, b)
@@ -466,14 +458,124 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 	respond(w, job)
 }
 
+var officialCatalogFormats = map[string]string{"modland": "modland", "sndh": "sndh-zip", "demozoo": "demozoo-sql-gz", "scene": "scene-list", "hvsc": "stil"}
+
 func officialCatalogKind(id, kind string) bool {
-	return id == "modland" && kind == "modland" || id == "sndh" && kind == "sndh-zip" || id == "demozoo" && kind == "demozoo-sql-gz" || id == "scene" && kind == "scene-list" || id == "hvsc" && kind == "stil"
+	return kind != "" && officialCatalogFormats[id] == kind
 }
 
-// Download the large dump to a private temporary file, not RAM. No SQL
-// statements are executed. The temporary file is removed after parsing.
-func downloadDemozooDump(ctx context.Context) (*os.File, error) {
-	c := archiveClient()
+// A single official import path serves both explicit refresh and the search
+// worker. The caller serializes it against other catalog/lookup operations.
+func (a *App) refreshOfficialCatalog(ctx context.Context, id, kind string) (count int, err error) {
+	if !officialCatalogKind(id, kind) {
+		return 0, errors.New("У источника нет официальной выгрузки")
+	}
+	a.setCatalogJob(rightsCatalogJob{State: "downloading", Provider: id})
+	defer func() {
+		job := rightsCatalogJob{State: "done", Provider: id, Count: count}
+		message := ""
+		if err != nil {
+			job.State = "failed"
+			job.Error = err.Error()
+			message = job.Error
+		}
+		a.setCatalogJob(job)
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			_, _ = a.db.Exec("INSERT INTO rights_catalog_refresh(provider,attempted,error) VALUES(?,?,?) ON CONFLICT(provider) DO UPDATE SET attempted=excluded.attempted,error=excluded.error", id, time.Now().Unix(), message)
+		}
+	}()
+	var b []byte
+	switch id {
+	case "demozoo":
+		dump, e := a.downloadDemozooDump(ctx, archiveClient())
+		if e != nil {
+			return 0, e
+		}
+		defer closeCatalogTemp(dump)
+		if _, e = dump.Seek(0, io.SeekStart); e != nil {
+			return 0, catalogWriteError(e)
+		}
+		a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id})
+		b, err = demozooCatalogJSONL(ctx, dump)
+		kind = "jsonl"
+	case "modland":
+		c := archiveClient()
+		c.Timeout = 90 * time.Second
+		b, err = downloadModlandCatalog(ctx, c)
+	case "hvsc":
+		c := archiveClient()
+		c.Timeout = 90 * time.Second
+		b, err = archiveGet(ctx, c, "https://hvsc.brona.dk/HVSC/C64Music/DOCUMENTS/STIL.txt", rightsCatalogMaxUpload)
+		if err == nil && !bytes.Contains(b[:min(len(b), 8192)], []byte("STIL")) {
+			err = errors.New("Ответ зеркала не является STIL.txt")
+		}
+	case "scene":
+		c := archiveClient()
+		c.Timeout = 10 * time.Minute
+		b, err = archiveGet(ctx, c, sceneIndexURL, rightsCatalogMaxUpload)
+	case "sndh":
+		b, err = downloadSNDHIndex(ctx)
+	}
+	if err != nil {
+		return 0, err
+	}
+	a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id})
+	return a.importRightsCatalog(ctx, id, kind, b)
+}
+
+func (a *App) createCatalogTemp(expected int64) (*os.File, error) {
+	if expected > demozooDumpMax {
+		return nil, errors.New("Дамп превышает 512 МиБ")
+	}
+	if a.dataDir == "" {
+		return nil, errors.New("Не задан каталог данных RuneAmp")
+	}
+	dir := filepath.Join(a.dataDir, "tmp")
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return nil, catalogWriteError(e)
+	}
+	var stat syscall.Statfs_t
+	if e := syscall.Statfs(dir, &stat); e != nil {
+		return nil, fmt.Errorf("Не удалось проверить место в каталоге данных: %w", e)
+	}
+	if expected <= 0 {
+		expected = demozooDumpMax
+	}
+	// Reserve additional space for SQLite, not merely the compressed download.
+	need := uint64(expected) + (64 << 20)
+	free := uint64(stat.Bavail) * uint64(stat.Bsize)
+	if free < need {
+		return nil, fmt.Errorf("Недостаточно места в каталоге данных: свободно %d МиБ, требуется не менее %d МиБ", free>>20, (need+(1<<20)-1)>>20)
+	}
+	f, e := os.CreateTemp(dir, "runeamp-demozoo-*.sql.gz")
+	if e != nil {
+		return nil, catalogWriteError(e)
+	}
+	return f, nil
+}
+func closeCatalogTemp(f *os.File) {
+	if f != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+	}
+}
+func catalogWriteError(e error) error {
+	if errors.Is(e, syscall.ENOSPC) {
+		return errors.New("Недостаточно места на диске (ENOSPC) при записи временного каталога")
+	}
+	if errors.Is(e, syscall.EDQUOT) {
+		return errors.New("Превышена дисковая квота при записи временного каталога")
+	}
+	if errors.Is(e, os.ErrPermission) || errors.Is(e, syscall.EROFS) {
+		return errors.New("Нет доступа на запись в каталог данных")
+	}
+	var pe *os.PathError
+	if errors.As(e, &pe) {
+		return fmt.Errorf("Ошибка временного файла: %w", e)
+	}
+	return archiveNetworkFailure(e)
+}
+func (a *App) downloadDemozooDump(ctx context.Context, c *http.Client) (*os.File, error) {
 	c.Timeout = 5 * time.Minute
 	req, e := http.NewRequestWithContext(ctx, "GET", demozooDumpURL, nil)
 	if e != nil {
@@ -488,18 +590,65 @@ func downloadDemozooDump(ctx context.Context) (*os.File, error) {
 	if resp.StatusCode != 200 {
 		return nil, archiveHTTPError{resp.StatusCode}
 	}
-	if resp.ContentLength > demozooDumpMax {
-		return nil, errors.New("дамп превышает 512 МиБ")
-	}
-	f, e := os.CreateTemp("", "runeamp-demozoo-*.sql.gz")
+	f, e := a.createCatalogTemp(resp.ContentLength)
 	if e != nil {
 		return nil, e
 	}
 	n, e := io.Copy(f, io.LimitReader(resp.Body, demozooDumpMax+1))
-	if e != nil || n > demozooDumpMax || n == 0 || resp.ContentLength >= 0 && n != resp.ContentLength {
-		f.Close()
-		os.Remove(f.Name())
-		return nil, errors.New("неполная загрузка дампа или превышен лимит 512 МиБ")
+	if e == nil {
+		switch {
+		case n > demozooDumpMax:
+			e = errors.New("Дамп превышает 512 МиБ")
+		case n == 0:
+			e = errors.New("Сервер вернул пустой дамп")
+		case resp.ContentLength >= 0 && n != resp.ContentLength:
+			e = fmt.Errorf("Неполная загрузка дампа: получено %d из %d байт", n, resp.ContentLength)
+		}
+	} else {
+		e = fmt.Errorf("Получено %d байт: %w", n, catalogWriteError(e))
+	}
+	if e != nil {
+		closeCatalogTemp(f)
+		return nil, e
 	}
 	return f, nil
+}
+
+const catalogFreshness = 7 * 24 * time.Hour
+
+type catalogRefreshFunc func(context.Context, string, string) (int, error)
+
+func (a *App) refreshSelectedCatalogs(ctx context.Context, refresh catalogRefreshFunc) (bool, error) {
+	changed := false
+	for _, p := range a.rightsProviderList(nil, nil) {
+		if e := ctx.Err(); e != nil {
+			return changed, e
+		}
+		kind := officialCatalogFormats[p.ID]
+		if kind == "" || !p.Enabled {
+			continue
+		}
+		var count int
+		var updated int64
+		e := a.db.QueryRow("SELECT count,updated FROM rights_catalog_state WHERE provider=?", p.ID).Scan(&count, &updated)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return changed, e
+		}
+		if count > 0 && updated >= time.Now().Add(-catalogFreshness).Unix() {
+			continue
+		}
+		jobCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+		_, e = refresh(jobCtx, p.ID, kind)
+		cancel()
+		if ctx.Err() != nil {
+			return changed, ctx.Err()
+		}
+		// Individual source errors must not abort the search. Error status is
+		// persisted by refreshOfficialCatalog; the old snapshot remains intact.
+		if e != nil {
+			continue
+		}
+		changed = true
+	}
+	return changed, nil
 }
