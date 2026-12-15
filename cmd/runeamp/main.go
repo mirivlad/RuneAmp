@@ -649,6 +649,7 @@ func main() {
 	mux.HandleFunc("POST /api/admin/rights/claims/release", accounts.require("admin", a.releaseClaim))
 	mux.HandleFunc("GET /api/library", a.library)
 	mux.HandleFunc("POST /api/library/resolve", a.resolveTracks)
+	mux.HandleFunc("GET /api/library/info/{id}", a.trackInfo)
 	mux.HandleFunc("POST /api/library/query", a.queryLibrary)
 	mux.HandleFunc("GET /api/library/tree", a.libraryTree)
 	mux.HandleFunc("GET /api/library/groups", a.libraryGroups)

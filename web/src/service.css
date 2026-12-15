@@ -600,3 +600,14 @@ body #authDialog input:not([type=checkbox]) { width:100%; }
 
 #service #rightsJobPhaseProgress{width:100%;height:12px;accent-color:var(--app-accent)}
 #service #rightsJobPhase[hidden],#service #rightsJobPhaseProgress[hidden]{display:none}
+
+#service .track-info-dialog #trackInfoFields{display:grid;grid-template-columns:minmax(80px,auto) minmax(0,1fr);gap:6px 12px;margin:0 0 14px}
+#service .track-info-dialog dd{margin:0;overflow-wrap:anywhere}
+#service .track-info-dialog dt{color:var(--app-muted,var(--app-text))}
+#service .track-info-dialog h4{margin:16px 0 6px}
+#service .track-info-source{padding:10px 0;border-bottom:1px solid var(--app-line);overflow-wrap:anywhere}
+#service .track-info-source p{margin:4px 0}
+#service .track-info-note{font-size:12px;margin:12px 0}
+#service .track-info-dialog .tools{margin-top:14px}
+.track-info{flex-shrink:0;white-space:nowrap}
+#playerWindow #queue .track-info{flex:0 0 26px;width:26px;min-width:0;padding:3px}

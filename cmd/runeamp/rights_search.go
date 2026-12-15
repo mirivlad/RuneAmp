@@ -59,6 +59,7 @@ func (a *App) initRightsSearch() error {
  CREATE TABLE IF NOT EXISTS rights_search_queue(track_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending');
  CREATE INDEX IF NOT EXISTS rights_search_queue_state ON rights_search_queue(state,track_id);
  CREATE TABLE IF NOT EXISTS rights_search_results(track_id TEXT PRIMARY KEY, state TEXT NOT NULL, hash TEXT NOT NULL, result TEXT NOT NULL, updated INTEGER NOT NULL, retry INTEGER NOT NULL, attempts INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS rights_track_provenance(track_id TEXT PRIMARY KEY, hash TEXT NOT NULL, sources TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS rights_search_results_state ON rights_search_results(state,updated);
  CREATE INDEX IF NOT EXISTS rights_search_results_hash ON rights_search_results(hash,updated);
  CREATE INDEX IF NOT EXISTS zxart_rights_filename ON zxart_catalog(lower(json_extract(record,'$.type')),lower(json_extract(record,'$.originalFileName'))) WHERE hash='';
@@ -571,9 +572,13 @@ func (a *App) saveRightsSearchResultTx(tx *sql.Tx, res *rightsSearchResult, v *p
 	}
 	res.Updated = time.Now().Unix()
 	var attempts int
-	err := tx.QueryRow("SELECT attempts FROM rights_search_results WHERE track_id=?", res.ID).Scan(&attempts)
+	var oldHash, oldRaw string
+	err := tx.QueryRow("SELECT attempts,hash,result FROM rights_search_results WHERE track_id=?", res.ID).Scan(&attempts, &oldHash, &oldRaw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if e = rememberTrackProvenance(tx, res, oldHash, oldRaw); e != nil {
+		return e
 	}
 	attempts++
 	delay := 7 * 24 * time.Hour

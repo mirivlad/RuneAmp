@@ -74,8 +74,21 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  const publicTracks=await guest.request.get(url+'/api/library').then(r=>r.json());assert.equal(publicTracks.length,1);assert.equal(publicTracks[0].id,id);
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),200);
  await guest.goto(url+'/library');
- await guest.locator('#reportRights').click();
- await guest.locator('#rightsReportID').fill(id);
+ const info=guest.locator('#rightsInfoDialog');
+ for(const width of [1280,390]){
+  await guest.setViewportSize({width,height:800});
+  await guest.locator('#library .track').filter({hasText:'Alpha.mp3'}).getByRole('button',{name:'Сведения: Alpha.mp3'}).click();
+  await info.locator('#rightsInfoCredit').getByText('Test author; test source').waitFor();
+  assert.equal(await info.locator('#rightsInfoLink').getAttribute('href'),'https://creativecommons.org/licenses/by/4.0/');
+  assert(await info.locator('#trackInfoEvidence').isHidden());
+  const rect=await info.evaluate(d=>({left:d.getBoundingClientRect().left,right:d.getBoundingClientRect().right,overflow:d.scrollWidth>d.clientWidth+1}));
+  assert(rect.left>=0&&rect.right<=width&&!rect.overflow,JSON.stringify(rect));
+  await info.locator('#rightsInfoClose').click();
+ }
+ await guest.locator('#library .track').filter({hasText:'Alpha.mp3'}).getByRole('button',{name:'Сведения: Alpha.mp3'}).click();
+ await info.locator('#rightsInfoCredit').getByText('Test author; test source').waitFor();
+ await info.locator('#trackInfoClaim').click();
+ assert.equal(await guest.locator('#rightsReportID').inputValue(),id);
  await guest.locator('#rightsReportContact').fill('author@example.test');
  await guest.locator('#rightsReportReason').fill('Test rights documentation');
  await guest.locator('#rightsReportSend').click();
@@ -95,6 +108,8 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await admin.locator('#rightsClaims').getByText(/Снято с публикации/).waitFor();
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
  assert.equal((await admin.request.get(url+'/api/media/'+id)).status(),200);
+ assert.equal((await guest.request.get(url+'/api/library/info/'+id)).status(),404);
+ assert.equal((await admin.request.get(url+'/api/library/info/'+id)).status(),200);
  await admin.locator('#tabRights').click();
  await admin.locator('#rightsTab-automatic').click();
  await admin.locator('#rightsJobScope').selectOption('audio');
