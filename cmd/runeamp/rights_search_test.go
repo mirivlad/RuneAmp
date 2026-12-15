@@ -157,7 +157,8 @@ func TestRightsSearchQueueLarge(t *testing.T) {
 	}
 	for i := 0; i < 100000; i++ {
 		id := fmt.Sprintf("%032x", i)
-		a.tracks[id] = Track{ID: id}
+		formats := []string{"mod", "xm", "it", "s3m", "pt3", "ts", "ay", "ym", "sid", "mp3"}
+		a.tracks[id] = Track{ID: id, Format: formats[i%len(formats)]}
 	}
 	start := time.Now()
 	if e := a.prepareRightsSearch(); e != nil {
@@ -168,6 +169,15 @@ func TestRightsSearchQueueLarge(t *testing.T) {
 		t.Fatal(s, e)
 	}
 	t.Logf("prepared 100000 physical IDs in %s", time.Since(start))
+	start = time.Now()
+	if e := a.prepareRightsSearchScope("retro"); e != nil {
+		t.Fatal(e)
+	}
+	s, e = a.searchState()
+	if e != nil || s.Total != 90000 || s.Pending != 90000 || s.Scope != "retro" {
+		t.Fatal(s, e)
+	}
+	t.Logf("prepared 90000 retro physical IDs out of 100000 in %s", time.Since(start))
 }
 
 func TestRightsSearchPauseAndResume(t *testing.T) {

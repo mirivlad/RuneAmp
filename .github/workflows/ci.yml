@@ -51,6 +51,10 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/publication-rights.cjs
       - name: Publication rights and layout regression (Firefox)
         run: RIGHTS_TEST_BROWSER=firefox PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/publication-rights.cjs
+      - name: Administrative navigation, layout and retro decoding (Chromium)
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/admin-layout.cjs
+      - name: Administrative navigation, layout and retro decoding (Firefox)
+        run: RIGHTS_TEST_BROWSER=firefox PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/admin-layout.cjs
       - name: Music sharing and playlist interaction regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/share-playback.cjs
       - name: Playlist card and row layout regression
