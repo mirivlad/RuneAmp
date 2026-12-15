@@ -1395,7 +1395,7 @@ function beginStation(station:Station,pool:Track[],preview:boolean,first?:Track)
  return state
 }
 function startSmartStation(station:Station,preview=false){
- if(preview){void loadRadio(()=>api<Track[]>('admin/stations/preview?tracks=1','POST',JSON.stringify(station)).then(ts=>ts.filter(t=>!taste.dislikes.includes(t.id))),pool=>{if(pool.length)beginStation(station,pool,true);else message('Нет подходящих композиций (с учётом дизлайков)')});return}
+ if(preview){void loadRadio(()=>api<Track[]>('admin/stations/preview?tracks=1&audience=admin','POST',JSON.stringify(station)).then(ts=>ts.filter(t=>!taste.dislikes.includes(t.id))),pool=>{if(pool.length)beginStation(station,pool,true);else message('Нет подходящих композиций (с учётом дизлайков)')});return}
  void startFastStation(station)
 }
 async function startFastStation(station:Station){
@@ -1409,7 +1409,7 @@ async function startFastStation(station:Station){
   const response=await fetch('/api/stations/'+encodeURIComponent(station.id)+'/start',{method:'POST',headers:{'X-RuneAmp-Request':'1','Content-Type':'application/json'},body:JSON.stringify({likes:taste.likes,dislikes:taste.dislikes,recent:taste.recent,plays:taste.plays}),signal:load.controller.signal});
   const pool=await readStationStream<Track>(response,header=>{
    if(fastLoad!==load||request!==radioRequest||owner!==identity){load.controller.abort();throw Error('Запрос отменён')}
-   if(!header.first){message('Нет подходящих композиций (с учётом дизлайков)');return}
+   if(!header.first){message('Нет доступных композиций: проверьте правила подборки, права доступа и дизлайки.');return}
    load.total=header.count;beginStation({...station,profile:normalizeShuffleProfile(header.profile)},[header.first],false,header.first);
    message('Загрузка очереди · '+header.count.toLocaleString('ru-RU')+' треков')
   });
@@ -1485,7 +1485,7 @@ function stationFormValue():Station{
 let stationPreviewEpoch=0,stationPreviewTimer:number|undefined;
 function renderStationPreview(){
  const epoch=++stationPreviewEpoch;window.clearTimeout(stationPreviewTimer);btn('stationTest').disabled=true;el('stationPreview').textContent='Подсчёт…';
- stationPreviewTimer=window.setTimeout(async()=>{try{const result=await api<{count:number}>('admin/stations/preview','POST',JSON.stringify(stationFormValue()));if(epoch!==stationPreviewEpoch||el('stationForm').hidden)return;el('stationPreview').textContent=result.count+' треков по правилам';btn('stationTest').disabled=!result.count||stationAdminBusy}catch(e){if(epoch===stationPreviewEpoch)el('stationPreview').textContent=String(e)}},150)
+ stationPreviewTimer=window.setTimeout(async()=>{try{const result=await api<{count:number,guestCount?:number,listenerCount?:number}>('admin/stations/preview?audience=admin','POST',JSON.stringify(stationFormValue()));if(epoch!==stationPreviewEpoch||el('stationForm').hidden)return;el('stationPreview').textContent=result.count+' треков для администратора'+(result.guestCount===undefined?'':' · гостям: '+result.guestCount+' · слушателям: '+result.listenerCount);btn('stationTest').disabled=!result.count||stationAdminBusy}catch(e){if(epoch===stationPreviewEpoch)el('stationPreview').textContent=String(e)}},150)
 }
 function editStation(s?:Station){
  if(identity.role!=='admin')return;
@@ -1500,9 +1500,9 @@ function editStation(s?:Station){
 async function loadAdminStations(){
  const epoch=++stationAdminEpoch;
  try{
-  await Promise.all([loadFormatCatalog(),ensureTree()]);const [items,counts]=await Promise.all([api<Station[]>('admin/stations'),api<Record<string,number>>('admin/stations/counts')]);if(epoch!==stationAdminEpoch||identity.role!=='admin')return;
+  await Promise.all([loadFormatCatalog(),ensureTree()]);const [items,counts]=await Promise.all([api<Station[]>('admin/stations'),api<Record<string,number>>('admin/stations/counts?audience=admin')]);if(epoch!==stationAdminEpoch||identity.role!=='admin')return;
   adminStations=items;el('stationAdminList').replaceChildren(...items.map((s,i)=>{
-   const r=infoRow(s.name,(s.public?(s.homeHidden?'Публичная · не на главной':'Публичная · на главной'):'Скрытая')+' · '+(counts[s.id]??0)+' треков');r.draggable=true;r.dataset.station=s.id;r.ondragstart=e=>{e.dataTransfer?.setData('text/plain',s.id)};r.ondragover=e=>{e.preventDefault()};r.ondrop=e=>{e.preventDefault();const id=e.dataTransfer?.getData('text/plain');if(id)void moveStation(id,i)};
+   const r=infoRow(s.name,(s.public?(s.homeHidden?'Публичная · не на главной':'Публичная · на главной'):'Скрытая')+' · '+(counts[s.id]??0)+' треков для администратора');r.draggable=true;r.dataset.station=s.id;r.ondragstart=e=>{e.dataTransfer?.setData('text/plain',s.id)};r.ondragover=e=>{e.preventDefault()};r.ondrop=e=>{e.preventDefault();const id=e.dataTransfer?.getData('text/plain');if(id)void moveStation(id,i)};
    const up=action('↑',()=>void moveStation(s.id,i-1)),down=action('↓',()=>void moveStation(s.id,i+1));up.disabled=i===0;down.disabled=i===items.length-1;up.title='Выше';down.title='Ниже';r.append(up,down,action('Изменить',()=>editStation(s)),action('Копировать',()=>editStation({...s,id:'',name:(s.name+' — копия').slice(0,120),order:0})),action('▶',()=>startSmartStation(s,true)),action('Удалить',()=>{if(confirm('Удалить станцию «'+s.name+'»?'))void deleteStation(s.id)}));return r
   }));
   if(!items.length)el('stationAdminList').textContent='Пока нет станций. Нажмите «Создать», задайте правила отбора и опубликуйте станцию.';

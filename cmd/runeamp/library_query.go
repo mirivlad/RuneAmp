@@ -372,9 +372,6 @@ func (a *App) stationTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	role := a.rightsRole(r)
-	if role == "admin" {
-		role = "guest"
-	}
 	ts, e := a.selectStationRole(s, role)
 	if e != nil {
 		fail(w, 500, "Ошибка метаданных")
@@ -583,7 +580,16 @@ func (a *App) stationPreview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Некорректные правила")
 		return
 	}
-	ts, e := a.selectStation(s)
+	// The admin editor can explicitly request its own playback selection.
+	// Keep the default public preview for existing callers.
+	var ts []Track
+	var e error
+	adminPreview := r.URL.Query().Get("audience") == "admin" && a.isRightsAdmin(r)
+	if adminPreview {
+		ts, e = a.selectStationRole(s, "admin")
+	} else {
+		ts, e = a.selectStation(s)
+	}
 	if e != nil {
 		fail(w, 500, "Ошибка метаданных")
 		return
@@ -592,7 +598,22 @@ func (a *App) stationPreview(w http.ResponseWriter, r *http.Request) {
 		sortTracks(ts)
 		respond(w, ts)
 	} else {
-		respond(w, map[string]int{"count": len(ts)})
+		counts := map[string]int{"count": len(ts)}
+		if adminPreview {
+			counts["guestCount"] = 0
+			counts["listenerCount"] = 0
+			if s.Public {
+				for _, t := range ts {
+					if !a.rightsEnabled || t.PublicAllowed {
+						counts["guestCount"]++
+					}
+					if !a.rightsEnabled || t.ListenerAllowed {
+						counts["listenerCount"]++
+					}
+				}
+			}
+		}
+		respond(w, counts)
 	}
 }
 func (a *App) stationCounts(w http.ResponseWriter, r *http.Request) {
@@ -628,10 +649,11 @@ func (a *App) stationCounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	counts := map[string]int{}
+	own := r.URL.Query().Get("audience") == "admin" && a.isRightsAdmin(r)
 	for _, s := range stations {
 		n := 0
 		for _, t := range ts {
-			if (!a.rightsEnabled || !s.Public || t.PublicAllowed) && stationMatches(t, s) {
+			if (own || !a.rightsEnabled || !s.Public || t.PublicAllowed) && stationMatches(t, s) {
 				n++
 			}
 		}
