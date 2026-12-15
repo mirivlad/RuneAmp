@@ -217,7 +217,7 @@ func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHin
 		if e != nil || !validRightsURL(v.URL) || u.Host != "battleofthebits.com" || !strings.HasPrefix(u.Path, "/arena/Entry/") {
 			continue
 		}
-		out = append(out, archiveHint{Provider: "Battle of the Bits", Source: v.URL, Author: trimRightsText(v.Author, 160), Status: "identity", Text: trimRightsText(v.Title+" — "+v.Author+" · Совпадение метаданных; проверьте оригинал и CC BY-NC-SA на странице работы (общие правила BotB с 2011 года)", 1000)})
+		out = append(out, archiveHint{Provider: "Battle of the Bits", Source: v.URL, Author: trimRightsText(v.Author, 160), Status: "identity", Text: trimRightsText(v.Title+" — "+v.Author+" · Совпадение метаданных; проверьте оригинал и условия лицензии на странице работы", 1000)})
 		if len(out) >= 5 {
 			break
 		}
@@ -287,6 +287,7 @@ func (a *App) catalogRightsLookup(id string, in rightsLookup) []archiveHint {
 	}
 	defer rows.Close()
 	out := []archiveHint{}
+	var siteHints []archiveHint
 	for rows.Next() {
 		var src, license, evidence, author, p, sha, md string
 		if e = rows.Scan(&src, &license, &evidence, &author, &p, &sha, &md); e != nil {
@@ -312,6 +313,17 @@ func (a *App) catalogRightsLookup(id string, in rightsLookup) []archiveHint {
 			h.Status = "review"
 		}
 		out = append(out, h)
+		if id == "demozoo" && author != "" && rightsKey(author) == rightsKey(in.Track.Author) {
+			for _, line := range strings.Split(evidence, "\n") {
+				raw, ok := strings.CutPrefix(line, "Сайт автора: ")
+				if !ok {
+					continue
+				}
+				if _, valid := authorPageURL(raw); valid && len(siteHints) < 3 {
+					siteHints = append(siteHints, archiveHint{Provider: name, Source: raw, Author: author, Status: "identity", Text: "Ссылка из профиля автора; подтвердите принадлежность перед анализом сайта"})
+				}
+			}
+		}
 	}
 	if rows.Err() != nil {
 		return fail
@@ -323,7 +335,7 @@ func (a *App) catalogRightsLookup(id string, in rightsLookup) []archiveHint {
 	if len(out) == 0 {
 		return []archiveHint{{Provider: name, Status: "not-found"}}
 	}
-	return out
+	return append(out, siteHints...)
 }
 
 type authorGrant struct {

@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -185,50 +185,152 @@ func ampCatalogJSONL(data []byte) ([]byte, error) {
 	return output.Bytes(), nil
 }
 func validRightsCatalogKind(id, kind string) bool {
-	return catalogProviderName(id) != "" && (kind == "jsonl" || kind == "modland" && id == "modland" || kind == "stil" && id == "hvsc" || kind == "sndh-zip" && id == "sndh" || kind == "amp-html" && id == "amp")
+	return catalogProviderName(id) != "" && (kind == "jsonl" || kind == "modland" && id == "modland" || kind == "stil" && id == "hvsc" || kind == "sndh-zip" && id == "sndh" || kind == "amp-html" && id == "amp" || kind == "demozoo-sql-gz" && id == "demozoo" || kind == "scene-list" && id == "scene" || kind == "botb-json" && id == "botb-index")
 }
 
-// SNDH publishes ZIP snapshots rather than a documented search API. An
-// operator supplies the current official HTTPS ZIP URL. No mirrors or
-// redirects are guessed, and robots.txt is checked before download.
-func downloadSNDHIndex(ctx context.Context) ([]byte, error) {
-	raw := strings.TrimSpace(os.Getenv("RUNEAMP_SNDH_INDEX_URL"))
-	u, ok := sameSite(raw, "sndh.atari.org")
-	if !ok || u.RawQuery != "" || !strings.EqualFold(path.Ext(u.Path), ".zip") {
-		return nil, errors.New("укажите официальный HTTPS URL ZIP в RUNEAMP_SNDH_INDEX_URL")
+// Select the highest year advertised on the official download page.
+// Only the full long-filename archive (not updates or ZX/CPC extras).
+var sndhFullZIP = regexp.MustCompile(`^files/sndh([0-9]{4})_lf\.zip$`)
+
+func latestSNDHZIP(data []byte) string {
+	doc, e := html.Parse(bytes.NewReader(data))
+	if e != nil {
+		return ""
 	}
-	c := authorPageClient()
-	c.Timeout = 180 * time.Second
-	robots := (&url.URL{Scheme: "https", Host: u.Host, Path: "/robots.txt"}).String()
-	b, media, status, e := authorHTTP(ctx, c, robots, 256<<10)
-	if e != nil || status != 200 && status != 404 && status != 410 {
-		return nil, errors.New("не удалось проверить robots.txt")
-	}
-	if status == 200 && (media != "text/plain" || !authorRobotsAllowed(string(b), u.EscapedPath())) {
-		return nil, errors.New("загрузка запрещена robots.txt")
-	}
-	// Respect a published crawl-delay or defer to manual import.
-	delay := 5 * time.Second
-	if status == 200 {
-		for _, line := range strings.Split(string(b), "\n") {
-			k, v, ok := strings.Cut(strings.SplitN(line, "#", 2)[0], ":")
-			if ok && strings.EqualFold(strings.TrimSpace(k), "crawl-delay") {
-				n, e := strconv.ParseFloat(strings.TrimSpace(v), 64)
-				if e == nil && n > 30 {
-					return nil, errors.New("crawl-delay превышает 30 секунд; используйте импорт ZIP")
-				}
-				if e == nil && n > delay.Seconds() {
-					delay = time.Duration(n * float64(time.Second))
+	best := 0
+	result := ""
+	var walk func(*html.Node, int)
+	walk = func(n *html.Node, depth int) {
+		if depth > 80 {
+			return
+		}
+		if n.Type == html.ElementNode && n.Data == "a" {
+			m := sndhFullZIP.FindStringSubmatch(nodeAttr(n, "href"))
+			if len(m) == 2 {
+				year, _ := strconv.Atoi(m[1])
+				if year > best {
+					best = year
+					result = "https://sndh.atari.org/" + m[0]
 				}
 			}
 		}
+		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+			walk(ch, depth+1)
+		}
 	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-timer.C:
+	walk(doc, 0)
+	return result
+}
+func downloadSNDHIndex(ctx context.Context) ([]byte, error) {
+	raw := strings.TrimSpace(os.Getenv("RUNEAMP_SNDH_INDEX_URL"))
+	c := authorPageClient()
+	c.Timeout = 180 * time.Second
+	b, media, status, e := authorHTTP(ctx, c, "https://sndh.atari.org/robots.txt", 256<<10)
+	if e != nil || status != 200 && status != 404 && status != 410 {
+		return nil, errors.New("не удалось проверить robots.txt")
+	}
+	if status == 200 && media != "text/plain" {
+		return nil, errors.New("некорректный robots.txt")
+	}
+	robots := ""
+	if status == 200 {
+		robots = string(b)
+	}
+	delay := 5 * time.Second
+	for _, line := range strings.Split(robots, "\n") {
+		k, v, ok := strings.Cut(strings.SplitN(line, "#", 2)[0], ":")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "crawl-delay") {
+			n, e := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			if e == nil && n > 30 {
+				return nil, errors.New("crawl-delay превышает 30 секунд; используйте импорт ZIP")
+			}
+			if e == nil && n > delay.Seconds() {
+				delay = time.Duration(n * float64(time.Second))
+			}
+		}
+	}
+	wait := func() error {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		}
+	}
+	if raw == "" {
+		if !authorRobotsAllowed(robots, "/download.php") {
+			return nil, errors.New("чтение страницы загрузок запрещено robots.txt")
+		}
+		if e = wait(); e != nil {
+			return nil, e
+		}
+		page, _, code, e := authorHTTP(ctx, c, "https://sndh.atari.org/download.php", 1<<20)
+		if e != nil || code != 200 {
+			return nil, errors.New("страница загрузок SNDH недоступна")
+		}
+		raw = latestSNDHZIP(page)
+		if raw == "" {
+			return nil, errors.New("не найден полный ZIP SNDH; используйте ручной импорт")
+		}
+	}
+	u, ok := sameSite(raw, "sndh.atari.org")
+	if !ok || u.RawQuery != "" || !strings.EqualFold(path.Ext(u.Path), ".zip") {
+		return nil, errors.New("нужен официальный HTTPS URL ZIP SNDH")
+	}
+	if !authorRobotsAllowed(robots, u.EscapedPath()) {
+		return nil, errors.New("загрузка запрещена robots.txt")
+	}
+	if e = wait(); e != nil {
+		return nil, e
 	}
 	return archiveGet(ctx, c, raw, sndhCatalogMaxUpload)
+}
+
+func botbCatalogJSONL(ctx context.Context, data []byte) ([]byte, error) {
+	var entries []struct {
+		Title  string
+		Format string `json:"format_token"`
+		Author string `json:"authors_display"`
+		URL    string `json:"profile_url"`
+	}
+	if e := json.Unmarshal(data, &entries); e != nil {
+		return nil, errors.New("ожидается массив записей официального BotB API")
+	}
+	if len(entries) > rightsCatalogMaxRows {
+		return nil, errors.New("слишком много записей BotB")
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	for _, v := range entries {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		u, ok := sameSite(v.URL, "battleofthebits.com")
+		if !ok || !strings.HasPrefix(u.Path, "/arena/Entry/") {
+			continue
+		}
+		f := strings.ToLower(v.Format)
+		family := formatInfo(f).Family
+		if family != "tracker" && family != "chiptune" {
+			continue
+		}
+		title := strings.TrimSpace(v.Title)
+		author := strings.TrimSpace(v.Author)
+		rec := rightsCatalogRecord{Title: strings.TrimSuffix(title, "."+f), Author: author, Format: f, URL: v.URL, Evidence: "Battle of the Bits: " + title + " — " + author}
+		if strings.EqualFold(path.Ext(title), "."+f) && !strings.ContainsAny(title, "/\\") {
+			rec.Filename = title
+		}
+		if !catalogRecordValid(rec) {
+			continue
+		}
+		if e := enc.Encode(rec); e != nil {
+			return nil, e
+		}
+	}
+	if out.Len() == 0 {
+		return nil, errors.New("BotB: нет поддерживаемых музыкальных записей")
+	}
+	return out.Bytes(), nil
 }

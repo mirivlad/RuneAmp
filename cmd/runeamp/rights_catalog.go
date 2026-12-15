@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -115,10 +116,24 @@ func (a *App) importRightsCatalog(ctx context.Context, id, kind string, data []b
 	if !validRightsCatalogKind(id, kind) {
 		return 0, errors.New("неизвестный каталог или формат")
 	}
-	if kind == "sndh-zip" || kind == "amp-html" {
+	if kind == "demozoo-sql-gz" || kind == "scene-list" {
+		var e error
+		if kind == "demozoo-sql-gz" {
+			data, e = demozooCatalogJSONL(ctx, bytes.NewReader(data))
+		} else {
+			data, e = sceneCatalogJSONL(ctx, bytes.NewReader(data))
+		}
+		if e != nil {
+			return 0, e
+		}
+		kind = "jsonl"
+	}
+	if kind == "sndh-zip" || kind == "amp-html" || kind == "botb-json" {
 		var e error
 		if kind == "sndh-zip" {
 			data, e = sndhCatalogJSONL(ctx, data)
+		} else if kind == "botb-json" {
+			data, e = botbCatalogJSONL(ctx, data)
 		} else {
 			data, e = ampCatalogJSONL(data)
 		}
@@ -311,8 +326,8 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	download := r.URL.Query().Get("download") == "1"
-	if download && !(id == "modland" && kind == "modland" || id == "sndh" && kind == "sndh-zip") {
-		fail(w, 400, "Автозагрузка доступна для ModLand и настроенного SNDH ZIP")
+	if download && !officialCatalogKind(id, kind) {
+		fail(w, 400, "У этого источника нет поддерживаемой официальной выгрузки")
 		return
 	}
 	if !a.rightsSearchMu.TryLock() {
@@ -348,7 +363,22 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	var b []byte
-	if !download {
+	var dump *os.File
+	if !download && kind == "demozoo-sql-gz" {
+		var e error
+		dump, e = os.CreateTemp("", "runeamp-demozoo-*.sql.gz")
+		if e != nil {
+			fail(w, 500, "Не удалось создать временный файл")
+			return
+		}
+		n, e := io.Copy(dump, http.MaxBytesReader(w, r.Body, demozooDumpMax))
+		if e != nil || n == 0 {
+			dump.Close()
+			os.Remove(dump.Name())
+			fail(w, 400, "Не удалось принять дамп Demozoo (до 512 МиБ)")
+			return
+		}
+	} else if !download {
 		limit := int64(rightsCatalogMaxUpload)
 		if kind == "sndh-zip" {
 			limit = sndhCatalogMaxUpload
@@ -378,14 +408,43 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer a.rightsSearchMu.Unlock()
 		defer a.rightsLookupMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
 		var e error
-		if download {
+		if kind == "demozoo-sql-gz" {
+			if download {
+				dump, e = downloadDemozooDump(ctx)
+			}
+			if e == nil {
+				defer os.Remove(dump.Name())
+				defer dump.Close()
+				_, e = dump.Seek(0, io.SeekStart)
+			}
+			if e == nil {
+				a.setCatalogJob(rightsCatalogJob{State: "indexing", Provider: id})
+				b, e = demozooCatalogJSONL(ctx, dump)
+			}
+			if e != nil {
+				a.setCatalogJob(rightsCatalogJob{State: "failed", Provider: id, Error: "Demozoo: " + e.Error()})
+				return
+			}
+			kind = "jsonl"
+		} else if download {
 			if id == "modland" {
 				c := archiveClient()
 				c.Timeout = 90 * time.Second
 				b, e = downloadModlandCatalog(ctx, c)
+			} else if id == "hvsc" {
+				c := archiveClient()
+				c.Timeout = 90 * time.Second
+				b, e = archiveGet(ctx, c, "https://hvsc.brona.dk/HVSC/C64Music/DOCUMENTS/STIL.txt", rightsCatalogMaxUpload)
+				if e == nil && !bytes.Contains(b[:min(len(b), 8192)], []byte("STIL")) {
+					e = errors.New("ответ зеркала не является STIL.txt")
+				}
+			} else if id == "scene" {
+				c := archiveClient()
+				c.Timeout = 10 * time.Minute
+				b, e = archiveGet(ctx, c, sceneIndexURL, rightsCatalogMaxUpload)
 			} else {
 				b, e = downloadSNDHIndex(ctx)
 			}
@@ -405,4 +464,42 @@ func (a *App) rightsCatalogImport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	respond(w, job)
+}
+
+func officialCatalogKind(id, kind string) bool {
+	return id == "modland" && kind == "modland" || id == "sndh" && kind == "sndh-zip" || id == "demozoo" && kind == "demozoo-sql-gz" || id == "scene" && kind == "scene-list" || id == "hvsc" && kind == "stil"
+}
+
+// Download the large dump to a private temporary file, not RAM. No SQL
+// statements are executed. The temporary file is removed after parsing.
+func downloadDemozooDump(ctx context.Context) (*os.File, error) {
+	c := archiveClient()
+	c.Timeout = 5 * time.Minute
+	req, e := http.NewRequestWithContext(ctx, "GET", demozooDumpURL, nil)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("User-Agent", "RuneAmp rights lookup (+https://github.com/mirivlad/RuneAmp)")
+	resp, e := c.Do(req)
+	if e != nil {
+		return nil, archiveNetworkFailure(e)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, archiveHTTPError{resp.StatusCode}
+	}
+	if resp.ContentLength > demozooDumpMax {
+		return nil, errors.New("дамп превышает 512 МиБ")
+	}
+	f, e := os.CreateTemp("", "runeamp-demozoo-*.sql.gz")
+	if e != nil {
+		return nil, e
+	}
+	n, e := io.Copy(f, io.LimitReader(resp.Body, demozooDumpMax+1))
+	if e != nil || n > demozooDumpMax || n == 0 || resp.ContentLength >= 0 && n != resp.ContentLength {
+		f.Close()
+		os.Remove(f.Name())
+		return nil, errors.New("неполная загрузка дампа или превышен лимит 512 МиБ")
+	}
+	return f, nil
 }
