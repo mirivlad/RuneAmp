@@ -1727,15 +1727,17 @@ async function findRights(){
  const epoch=++rightsGeneration;el('rightsResultsStatus').textContent='Поиск…';
  try{const ts=await api<Track[]>('library/query','POST',JSON.stringify({query:input('rightsSearch').value,recursive:true,license:select('rightsFilter').value}));if(epoch!==rightsGeneration||identity.role!=='admin')return;rightsTracks=ts;rightsChosen.clear();rightsPage=0;renderRightsResults()}catch(e){if(epoch===rightsGeneration)el('rightsResultsStatus').textContent=String(e)}
 }
-type RightsJob={state:string,error?:string,total:number,pending:number,applied:number,review:number,missing:number,failed:number,skipped:number};
+type RightsJob={state:string,scope:string,error?:string,total:number,pending:number,applied:number,review:number,missing:number,failed:number,skipped:number};
 type RightsJobHint={license?:string,source?:string,text?:string,status?:string,provider?:string};
 type RightsJobResult={id:string,name:string,state:string,updated:number,error?:string,local:RightsJobHint[]|null,external:RightsJobHint[]|null};
 let rightsJobCursor='',rightsJobEpoch=0,rightsJobBusy=false,rightsJobLastState='';
+const rightsJobScopeLabels:Record<string,string>={retro:'Трекеры и чиптюн',tracker:'Трекерные модули',chiptune:'Чиптюн',audio:'Обычные аудиофайлы',all:'Вся библиотека'};
 const rightsJobLabels:Record<string,string>={idle:'Не запущен',running:'Выполняется',paused:'Приостановлен',done:'Завершён',failed:'Ошибка',cancelled:'Отменён'};
 function paintRightsJob(s:RightsJob){
  const progress=el<HTMLProgressElement>('rightsJobProgress');progress.max=Math.max(1,s.total);progress.value=s.total-s.pending;
- el('rightsJobStatus').textContent=(rightsJobLabels[s.state]??s.state)+' · '+(s.total-s.pending)+' / '+s.total+' · Присвоено: '+s.applied+' · На проверку: '+s.review+' · Не найдено: '+s.missing+' · Ошибки: '+s.failed+' · Пропущено: '+s.skipped+(s.error?' · '+s.error:'');
+ el('rightsJobStatus').textContent=(rightsJobLabels[s.state]??s.state)+' · '+(s.total-s.pending)+' / '+s.total+' · Присвоено: '+s.applied+' · На проверку: '+s.review+' · Не найдено: '+s.missing+' · Ошибки: '+s.failed+' · Пропущено: '+s.skipped+(s.state!=='idle'?' · '+(rightsJobScopeLabels[s.scope]??s.scope):'')+(s.error?' · '+s.error:'');
  btn('rightsJobStart').disabled=rightsJobBusy||['running','paused'].includes(s.state);
+ select('rightsJobScope').disabled=rightsJobBusy||['running','paused'].includes(s.state);if(['running','paused'].includes(s.state))select('rightsJobScope').value=s.scope;
  btn('rightsJobPause').disabled=rightsJobBusy||s.state!=='running';
  btn('rightsJobResume').disabled=rightsJobBusy||!['paused','failed'].includes(s.state);
  btn('rightsJobCancel').disabled=rightsJobBusy||!['running','paused','failed'].includes(s.state);
@@ -1749,10 +1751,10 @@ async function refreshRightsJob(){
 }
 async function rightsJobAction(action:string){
  if(rightsJobBusy||identity.role!=='admin')return;
- rightsJobBusy=true;
+ rightsJobBusy=true;select('rightsJobScope').disabled=true;
  for(const id of ['rightsJobStart','rightsJobPause','rightsJobResume','rightsJobCancel'])btn(id).disabled=true;
  const owner=identity;
- try{const s=await api<RightsJob>('admin/rights/search','POST',JSON.stringify({action}));if(owner===identity){rightsJobBusy=false;paintRightsJob(s)}}catch(e){if(owner===identity)message(String(e))}finally{rightsJobBusy=false;if(owner===identity)void refreshRightsJob()}
+ try{const s=await api<RightsJob>('admin/rights/search','POST',JSON.stringify({action,scope:select('rightsJobScope').value}));if(owner===identity){rightsJobBusy=false;paintRightsJob(s)}}catch(e){if(owner===identity)message(String(e))}finally{rightsJobBusy=false;if(owner===identity)void refreshRightsJob()}
 }
 for(const [id,action] of [['rightsJobStart','start'],['rightsJobPause','pause'],['rightsJobResume','resume'],['rightsJobCancel','cancel']])btn(id).onclick=()=>void rightsJobAction(action);
 async function loadRightsJobReview(after:string){

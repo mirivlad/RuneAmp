@@ -47,12 +47,18 @@ func embeddedRightsCandidates(t Track, r io.ReaderAt) []licenseCandidate {
 	case "wav":
 		extractRIFF(r, t.Size, &m)
 	default:
-		return nil
+		tags = retroRightsTags(t, r)
 	}
 	out := []licenseCandidate{}
 	seen := map[string]bool{}
 	for _, tag := range tags {
 		license := detectLicense(tag.Value)
+		if formatInfo(t.Format).Family != "audio" {
+			license = retroLicenseHint(tag.Value)
+			if license == "" {
+				continue
+			}
+		}
 		lower := strings.ToLower(tag.Value)
 		if strings.Contains(lower, "all rights reserved") || strings.Contains(lower, "все права защищены") {
 			license = "reserved"

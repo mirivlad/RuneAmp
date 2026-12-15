@@ -12,6 +12,7 @@ import (
 
 type rightsSearchStatus struct {
 	State   string `json:"state"`
+	Scope   string `json:"scope"`
 	Error   string `json:"error,omitempty"`
 	Total   int    `json:"total"`
 	Pending int    `json:"pending"`
@@ -37,6 +38,9 @@ func (a *App) initRightsSearch() error {
 	_, e := a.db.Exec(`
  CREATE TABLE IF NOT EXISTS rights_search_job(id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL, error TEXT NOT NULL DEFAULT '');
  INSERT OR IGNORE INTO rights_search_job(id,state) VALUES(1,'idle');
+ CREATE TABLE IF NOT EXISTS rights_search_scope(id INTEGER PRIMARY KEY CHECK(id=1),scope TEXT NOT NULL);
+ INSERT OR IGNORE INTO rights_search_scope(id,scope) VALUES(1,'all');
+
  CREATE TABLE IF NOT EXISTS rights_search_queue(track_id TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'pending');
  CREATE INDEX IF NOT EXISTS rights_search_queue_state ON rights_search_queue(state,track_id);
  CREATE TABLE IF NOT EXISTS rights_search_results(track_id TEXT PRIMARY KEY, state TEXT NOT NULL, hash TEXT NOT NULL, result TEXT NOT NULL, updated INTEGER NOT NULL, retry INTEGER NOT NULL, attempts INTEGER NOT NULL);
@@ -49,7 +53,7 @@ func (a *App) initRightsSearch() error {
 }
 func (a *App) searchState() (rightsSearchStatus, error) {
 	var s rightsSearchStatus
-	e := a.db.QueryRow("SELECT state,error FROM rights_search_job WHERE id=1").Scan(&s.State, &s.Error)
+	e := a.db.QueryRow("SELECT j.state,j.error,s.scope FROM rights_search_job j JOIN rights_search_scope s ON j.id=s.id WHERE j.id=1").Scan(&s.State, &s.Error, &s.Scope)
 	if e != nil {
 		return s, e
 	}
@@ -86,12 +90,26 @@ func (a *App) searchSetState(state, msg string) error {
 	_, e := a.db.Exec("UPDATE rights_search_job SET state=?,error=? WHERE id=1", state, msg)
 	return e
 }
-func (a *App) prepareRightsSearch() error {
+func validRightsScope(s string) bool {
+	return s == "all" || s == "retro" || s == "tracker" || s == "chiptune" || s == "audio"
+}
+func rightsScopeMatches(scope, format string) bool {
+	family := formatInfo(format).Family
+	return scope == "all" || scope == family || scope == "retro" && (family == "tracker" || family == "chiptune")
+}
+func (a *App) prepareRightsSearch() error { return a.prepareRightsSearchScope("all") }
+func (a *App) prepareRightsSearchScope(scope string) error {
+	if !validRightsScope(scope) {
+		return errors.New("Неизвестная область поиска")
+	}
+
 	// Snapshot physical IDs, not virtual subsongs. No file or network IO in the transaction.
 	a.mu.RLock()
 	ids := make([]string, 0, len(a.tracks))
-	for id := range a.tracks {
-		ids = append(ids, id)
+	for id, t := range a.tracks {
+		if rightsScopeMatches(scope, t.Format) {
+			ids = append(ids, id)
+		}
 	}
 	a.mu.RUnlock()
 	tx, e := a.db.Begin()
@@ -114,6 +132,9 @@ func (a *App) prepareRightsSearch() error {
 		if _, e = stmt.Exec(id, id, id, now); e != nil {
 			return e
 		}
+	}
+	if _, e = tx.Exec("UPDATE rights_search_scope SET scope=? WHERE id=1", scope); e != nil {
+		return e
 	}
 	if _, e = tx.Exec("UPDATE rights_search_job SET state='running',error='' WHERE id=1"); e != nil {
 		return e
@@ -150,7 +171,10 @@ func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
 	a.rightsSearchMu.Lock()
 	defer a.rightsSearchMu.Unlock()
 	if r.Method == "POST" {
-		var p struct{ Action string }
+		var p struct {
+			Action string
+			Scope  string
+		}
 		if !readQuery(w, r, &p, 4096) {
 			return
 		}
@@ -165,7 +189,14 @@ func (a *App) rightsSearchControl(w http.ResponseWriter, r *http.Request) {
 				fail(w, 409, "Поиск уже запущен или приостановлен")
 				return
 			}
-			if e = a.prepareRightsSearch(); e == nil {
+			if p.Scope == "" {
+				p.Scope = "all"
+			}
+			if !validRightsScope(p.Scope) {
+				fail(w, 400, "Неизвестная область поиска")
+				return
+			}
+			if e = a.prepareRightsSearchScope(p.Scope); e == nil {
 				a.launchRightsSearchLocked()
 			}
 		case "resume":

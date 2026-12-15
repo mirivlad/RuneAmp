@@ -80,6 +80,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  assert.equal((await guest.request.get(url+'/api/media/'+id)).status(),404);
  assert.equal((await admin.request.get(url+'/api/media/'+id)).status(),200);
  await admin.locator('#tabRights').click();
+ await admin.locator('#rightsJobScope').selectOption('audio');
  await admin.locator('#rightsJobStart').click();
  await admin.locator('#rightsJobStatus').getByText(/Завершён.*Присвоено: 1/).waitFor({timeout:20000});
  const beta=tracks.find(t=>t.name==='Beta.mp3').id;

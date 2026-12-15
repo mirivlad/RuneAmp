@@ -97,6 +97,22 @@ func modArchiveHint(page, source string) archiveHint {
 	return h
 }
 
+func modArchiveExplicitPublicGrant(h archiveHint) bool {
+	if h.Status != "candidate" {
+		return false
+	}
+	if h.License == "public-domain" {
+		return h.Text == "Licensed under the Public Domain license" ||
+			h.Text == "Licensed under the Public Domain license https://creativecommons.org/licenses/publicdomain/" ||
+			h.Text == "Licensed under the Public Domain license https://creativecommons.org/publicdomain/mark/1.0/"
+	}
+	if h.License == "CC0-1.0" {
+		return h.Text == "Licensed under the CC0 license https://creativecommons.org/publicdomain/zero/1.0/" ||
+			h.Text == "Licensed under the CC0 license https://creativecommons.org/publicdomain/zero/1.0"
+	}
+	return false
+}
+
 type archiveModule struct {
 	ID  int64  `xml:"id"`
 	MD5 string `xml:"md5"`
@@ -155,6 +171,13 @@ func searchArchiveClient() *http.Client {
 	return c
 }
 func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) []archiveHint {
+	return modArchiveLookupVerified(ctx, c, key, md5sum, "", 0)
+}
+
+// MD5 locates the card; an explicit PD/CC0 grant is only exact after
+// comparing the SHA-256 of the original file. Never infer author or
+// permission from archive-only distribution terms.
+func modArchiveLookupVerified(ctx context.Context, c *http.Client, key, md5sum, sha string, size int64) []archiveHint {
 	status := func(s string) []archiveHint { return []archiveHint{{Provider: "Mod Archive", Status: s}} }
 	if key == "" {
 		return status("not-configured")
@@ -176,6 +199,7 @@ func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) [
 		}
 		seen[m.ID] = true
 		if len(out) >= 5 {
+			out = append(out, archiveHint{Provider: "Mod Archive", Status: "review", Text: "Более пяти карточек для одного MD5"})
 			break
 		}
 		source := "https://modarchive.org/index.php?request=view_by_moduleid&query=" + strconv.FormatInt(m.ID, 10)
@@ -184,7 +208,24 @@ func modArchiveLookup(ctx context.Context, c *http.Client, key, md5sum string) [
 			out = append(out, archiveHint{Provider: "Mod Archive", Source: source, Status: "error"})
 			continue
 		}
-		out = append(out, modArchiveHint(string(b), source))
+		h := modArchiveHint(string(b), source)
+		if sha != "" && size > 0 && size <= 16<<20 && strings.EqualFold(m.MD5, md5sum) && modArchiveExplicitPublicGrant(h) {
+			// The archive publishes this direct download URL on its own pages.
+			// No redirects, no keys in download URLs, and no files written to disk.
+			raw, e := archiveGet(ctx, c, "https://api.modarchive.org/downloads.php?moduleid="+strconv.FormatInt(m.ID, 10), size)
+			if e == nil && int64(len(raw)) == size {
+				sum := sha256.Sum256(raw)
+				if hex.EncodeToString(sum[:]) == sha {
+					h.Exact = true
+				} else {
+					h.Status = "review"
+					h.Text += " — SHA-256 оригинала не совпадает"
+				}
+			} else {
+				h.Text += " — оригинал не удалось подтвердить"
+			}
+		}
+		out = append(out, h)
 	}
 	if len(out) == 0 {
 		return status("not-found")
@@ -413,8 +454,8 @@ func (a *App) lookupRightsHashes(ctx context.Context, c *http.Client, zc *zxClie
 		return h
 	})
 	if formatInfo(t.Format).Family == "tracker" {
-		mh := a.rightsArchiveCached("mod:"+sum+":"+strconv.FormatBool(key != ""), func() []archiveHint {
-			v := modArchiveLookup(ctx, c, key, md5sum)
+		mh := a.rightsArchiveCached("mod:verified-v1:"+sum+":"+strconv.FormatBool(key != ""), func() []archiveHint {
+			v := modArchiveLookupVerified(ctx, c, key, md5sum, sum, t.Size)
 			if key != "" {
 				select {
 				case <-ctx.Done():
