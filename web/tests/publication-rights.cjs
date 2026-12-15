@@ -52,8 +52,23 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-rights-e2e-')),delay=ms
  await admin.locator('#rightsApply').click();
  await admin.locator('#rightsDialog').waitFor({state:'hidden'});
  admin.on('dialog',d=>d.accept());
- await admin.locator('#rightsTab-settings').click();
+ // Deliberately hold the policy GET: a late response must not overwrite edits.
+ let releasePolicy,policyArrived;
+ const arrived=new Promise(resolve=>policyArrived=resolve);
+ const hold=new Promise(resolve=>releasePolicy=resolve);
+ await admin.route('**/api/admin/rights/policy',async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  policyArrived();await hold;await route.continue();
+ });
+ await admin.locator('#rightsTab-settings').click();await arrived;
+ try{
+  assert(await admin.locator('#rightsPolicy').isDisabled());
+  assert(await admin.locator('#saveRightsPolicy').isDisabled());
+  assert(await admin.locator('[id="rightsMatrix-guest-CC0-1.0"]').isDisabled());
+ }finally{releasePolicy()}
  await admin.locator('#rightsPolicy').selectOption('licensed');
+ await admin.unroute('**/api/admin/rights/policy');
+ assert(await admin.locator('[id="rightsMatrix-guest-CC-BY"]').isChecked());
  await admin.locator('#saveRightsPolicy').click();
  await admin.locator('#rightsStatus').getByText('Политика сохранена').waitFor();
  const publicTracks=await guest.request.get(url+'/api/library').then(r=>r.json());assert.equal(publicTracks.length,1);assert.equal(publicTracks[0].id,id);
