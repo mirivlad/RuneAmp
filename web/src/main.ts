@@ -2022,15 +2022,21 @@ async function loadRightsProviders(){
 btn('rightsProvidersRefresh').onclick=()=>void loadRightsProviders();
 function catalogSelection(){
  const id=select('rightsCatalogProvider').value,fmt=select('rightsCatalogFormat');
- for(const opt of Array.from(fmt.options))opt.disabled=opt.value!=='jsonl'&&!(id==='modland'&&opt.value==='modland')&&!(id==='hvsc'&&opt.value==='stil')&&!(id==='amp'&&opt.value==='amp-html')&&!(id==='sndh'&&opt.value==='sndh-zip');
- fmt.value=id==='modland'?'modland':id==='hvsc'?'stil':id==='amp'?'amp-html':id==='sndh'?'sndh-zip':'jsonl';btn('rightsCatalogDownload').disabled=rightsProviderBusy||!['modland','sndh'].includes(id)
+ for(const opt of Array.from(fmt.options))opt.disabled=opt.value!=='jsonl'&&!(id==='modland'&&opt.value==='modland')&&!(id==='hvsc'&&opt.value==='stil')&&!(id==='amp'&&opt.value==='amp-html')&&!(id==='sndh'&&opt.value==='sndh-zip')&&!(id==='demozoo'&&opt.value==='demozoo-sql-gz')&&!(id==='scene'&&opt.value==='scene-list')&&!(id==='botb-index'&&opt.value==='botb-json');
+ fmt.value=id==='modland'?'modland':id==='hvsc'?'stil':id==='amp'?'amp-html':id==='sndh'?'sndh-zip':id==='demozoo'?'demozoo-sql-gz':id==='scene'?'scene-list':id==='botb-index'?'botb-json':'jsonl';btn('rightsCatalogDownload').disabled=rightsProviderBusy||!['modland','sndh','demozoo','scene','hvsc'].includes(id)
+ const help:Record<string,string>={modland:'Официальный индекс MD5. Можно скачать автоматически.',demozoo:'Официальный SQL.GZ, до 512 МиБ. API-ключ не нужен. Индексируются музыкальные произведения и ссылки.',scene:'Официальный ls-lR, список файлов, без скачивания музыки.',sndh:'Официальный полный ZIP SNDH. Можно скачать автоматически.',hvsc:'Скачать STIL.txt с официально указанного зеркала HVSC или импортировать DOCUMENTS/STIL.txt из своей коллекции.',amp:'Импорт сохранённой HTML-таблицы AMP. Официальная выгрузка пока не проверена.',csdb:'Прямой XML-провайдер работает по ID; готовая полная выгрузка не подтверждена.', 'botb-index':'Прямой API-провайдер доступен отдельно. Можно импортировать JSON-массив записей API без преобразования; полный дамп не подтверждён.'};
+ el('rightsCatalogHelp').textContent=help[id]??'JSONL — пользовательский каталог.';
+ const urls:Record<string,string>={modland:'https://ftp.modland.com/pub/documents/allmods_md5.zip',demozoo:'https://data.demozoo.org/demozoo-export.sql.gz',scene:'https://archive.scene.org/ls-lR.gz',sndh:'https://sndh.atari.org/download.php',hvsc:'https://hvsc.c64.org/downloads',amp:'https://amp.dascene.net/download.php',csdb:'https://csdb.dk/webservice/','botb-index':'https://battleofthebits.com/api/v1/documentation/index'};
+ if(urls[id])el('rightsCatalogHelp').append(' ',providerLink(urls[id],'Официальный источник'));
+
+
 }
 select('rightsCatalogProvider').onchange=catalogSelection;catalogSelection();
 type RightsCatalogJob={state:string,provider?:string,count:number,error?:string};
 let rightsCatalogActive=false,rightsCatalogSubmitting=false,rightsCatalogEpoch=0,rightsCatalogLastState='';
 function catalogControls(){
  const busy=rightsCatalogActive||rightsCatalogSubmitting||rightsProviderBusy;
- btn('rightsCatalogImport').disabled=busy;btn('rightsCatalogDownload').disabled=busy||!['modland','sndh'].includes(select('rightsCatalogProvider').value);
+ btn('rightsCatalogImport').disabled=busy;btn('rightsCatalogDownload').disabled=busy||!['modland','sndh','demozoo','scene','hvsc'].includes(select('rightsCatalogProvider').value);
  select('rightsCatalogProvider').disabled=busy;select('rightsCatalogFormat').disabled=busy;input('rightsCatalogFile').disabled=busy
 }
 function paintRightsCatalog(v:RightsCatalogJob){
@@ -2052,7 +2058,7 @@ async function refreshRightsCatalog(){
 setInterval(()=>{if(!document.hidden&&identity.role==='admin'&&rightsCatalogActive)void refreshRightsCatalog()},2000);
 async function importRightsCatalog(download:boolean){
  if(identity.role!=='admin'||rightsProviderBusy||rightsCatalogActive||rightsCatalogSubmitting)return;
- const owner=identity,id=select('rightsCatalogProvider').value,format=download?(id==='sndh'?'sndh-zip':'modland'):select('rightsCatalogFormat').value,file=input('rightsCatalogFile').files?.[0];
+ const owner=identity,id=select('rightsCatalogProvider').value,format=download?({modland:'modland',sndh:'sndh-zip',demozoo:'demozoo-sql-gz',scene:'scene-list',hvsc:'stil'} as Record<string,string>)[id]:select('rightsCatalogFormat').value,file=input('rightsCatalogFile').files?.[0];
  if(!download&&!file){el('rightsCatalogStatus').textContent='Выберите файл каталога';return}
  if(!confirm('Заменить текущий локальный каталог выбранного источника?'))return;
  rightsCatalogSubmitting=true;rightsCatalogEpoch++;catalogControls();el('rightsCatalogStatus').textContent=download?'Запуск загрузки…':'Передача файла…';

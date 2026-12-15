@@ -157,7 +157,7 @@ func sceneRightsLookup(ctx context.Context, c *http.Client, in rightsLookup) []a
 	// Linked releases identified by Demozoo are more specific than arbitrary
 	// zip names. ZIP downloads are opt-in through this provider.
 	seen := map[string]bool{}
-	for _, h := range in.Refs {
+	for _, h := range archiveReferences(in.Refs) {
 		u, ok := sameSite(h.Source, "files.scene.org")
 		if !ok || !strings.HasPrefix(u.Path, "/view/") {
 			continue
@@ -351,7 +351,7 @@ func demoRightsLookup(ctx context.Context, c *http.Client, key string, t Track, 
 	return out
 }
 
-var fixedArchiveRefRE = regexp.MustCompile(`https://(?:csdb\.dk|amp\.dascene\.net)/[^\s<>"']+`)
+var fixedArchiveRefRE = regexp.MustCompile(`https://(?:csdb\.dk|amp\.dascene\.net|files\.scene\.org)/[^\s<>"']+`)
 
 func archiveReferences(hints []archiveHint) []archiveHint {
 	out := append([]archiveHint(nil), hints...)

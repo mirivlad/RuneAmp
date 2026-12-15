@@ -67,7 +67,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.waitForFunction(()=>{const e=Array.from(document.querySelectorAll('#rightsProvidersList input')).find(e=>e.getAttribute('aria-label')==='Источник ModLand');return e&&!e.checked&&!e.disabled});
  await ml.check();
  await p.waitForFunction(async()=>{const p=await fetch('/api/admin/rights/providers').then(r=>r.json());return p.find(x=>x.id==='modland').enabled});
- await p.locator('#rightsCatalogProvider').selectOption('scene');
+ await p.locator('#rightsCatalogProvider').selectOption('scene');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'scene-list');await p.locator('#rightsCatalogFormat').selectOption('jsonl');
  const sha=createHash('sha256').update(toneMOD()).digest('hex');
  const record={sha256:sha,filename:'tone.mod',url:'https://example.test/work',license:'CC-BY-4.0',evidence:'Fixture release notice, CC-BY-4.0'};
  await p.locator('#rightsCatalogFile').setInputFiles({name:'scene.jsonl',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(record)+'\n')});
@@ -81,6 +81,14 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
  await p.locator('#rightsAuthorSiteList').getByText('https://artist.example.org/music').waitFor();
  await p.locator('#rightsAuthorSiteList').getByRole('button',{name:'Удалить страницу'}).click();await p.locator('#rightsAuthorSiteList').getByText('Страницы не добавлены').waitFor();
  await p.locator('#rightsTab-sources').click();
+ await p.locator('#rightsCatalogProvider').selectOption('demozoo');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'demozoo-sql-gz');assert(await p.locator('#rightsCatalogDownload').isEnabled());
+ const dump=['COPY public.demoscene_nick (id, releaser_id, name) FROM stdin;','1\t100\tRuneAmp','\\.','COPY public.productions_production (id, title, supertype) FROM stdin;','10\ttone\tmusic','\\.','COPY public.productions_production_author_nicks (production_id, nick_id) FROM stdin;','10\t1','\\.','COPY public.productions_productionlink (link_class, parameter, production_id) FROM stdin;','SceneOrgFile\t/music/test/tone.mod\t10','\\.','-- PostgreSQL database dump complete',''].join('\n');
+ await p.locator('#rightsCatalogFile').setInputFiles({name:'demozoo-export.sql.gz',mimeType:'application/gzip',buffer:require('node:zlib').gzipSync(dump)});
+ await p.locator('#rightsCatalogImport').click();
+ await p.locator('#rightsCatalogStatus').getByText(/Demozoo: Импортировано 1 записей/).waitFor();
+ await p.locator('#rightsCatalogProvider').selectOption('hvsc');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'stil');assert(await p.locator('#rightsCatalogDownload').isEnabled());
+
+ await p.locator('#rightsCatalogProvider').selectOption('botb-index');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'botb-json');
  await p.locator('#rightsCatalogProvider').selectOption('amp');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'amp-html');
  await p.locator('#rightsCatalogProvider').selectOption('sndh');assert.equal(await p.locator('#rightsCatalogFormat').inputValue(),'sndh-zip');
  for(const name of ['Scene.org (API)','CSDb (XML)','AMP (карточки)']){const c=p.getByRole('checkbox',{name:'Источник '+name,exact:true});assert(await c.isEnabled());assert(!(await c.isChecked()))}
