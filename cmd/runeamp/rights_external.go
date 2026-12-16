@@ -296,9 +296,9 @@ func rightsRequestDomain(host string) string {
 }
 func rightsRequestGap(domain, path string) time.Duration {
 	switch domain {
-	case "demozoo.org":
+	case "demozoo.org", "battleofthebits.com":
 		return 10 * time.Second
-	case "scene.org", "csdb.dk", "amp.dascene.net", "battleofthebits.com":
+	case "scene.org", "csdb.dk", "amp.dascene.net":
 		return 5 * time.Second
 	}
 	if strings.HasSuffix(path, "/search") {
@@ -340,9 +340,13 @@ func (t *rightsSearchTransport) RoundTrip(r *http.Request) (*http.Response, erro
 	}
 	return base.RoundTrip(r)
 }
+
+// Share per-host clocks across simultaneous search runs and manual lookups.
+var globalRightsSearchTransport = &rightsSearchTransport{}
+
 func searchArchiveClient() *http.Client {
 	c := archiveClient()
-	c.Transport = &rightsSearchTransport{}
+	c.Transport = globalRightsSearchTransport
 	return c
 }
 

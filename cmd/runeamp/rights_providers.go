@@ -247,7 +247,17 @@ func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHin
 		if parsed, e := time.Parse("2006-01-02 15:04:05", v.Date); e == nil {
 			date = " · дата работы: " + parsed.Format("2006-01-02")
 		}
-		out = append(out, archiveHint{Provider: "Battle of the Bits", Source: v.URL, Author: trimRightsText(v.Author, 160), Status: "identity", Text: trimRightsText(v.Title+" — "+v.Author+date+" · Совпадение метаданных; проверьте оригинал и условия лицензии на странице работы", 1000)})
+		h := archiveHint{Provider: "Battle of the Bits", Source: v.URL, Author: trimRightsText(v.Author, 160), Status: "identity", Text: trimRightsText(v.Title+" — "+v.Author+date+" · Совпадение метаданных; проверьте оригинал и условия лицензии на странице работы", 1000)}
+		if cookiePath := os.Getenv("RUNEAMP_BOTB_COOKIE_FILE"); cookiePath != "" {
+			license, err := botbCardLicense(ctx, c, v.URL, cookiePath)
+			if err != nil {
+				out = append(out, h, archiveHint{Provider: "Battle of the Bits", Status: "error", Text: err.Error()})
+				return out
+			}
+			h.Status, h.License = "review", license
+			h.Text = trimRightsText(v.Title+" — "+v.Author+date+" · Лицензия карточки "+license+"; идентичность оригинала не подтверждена", 1000)
+		}
+		out = append(out, h)
 		if len(out) >= 5 {
 			break
 		}
@@ -448,7 +458,7 @@ func (a *App) rightsProviderList(c *http.Client, zc *zxClient) []rightsProvider 
 	out = append(out, rightsProvider{ID: "authors", Name: "Разрешения авторов", Enabled: grants > 0, Local: true, Lookup: func(_ context.Context, in rightsLookup) []archiveHint { return a.authorRightsLookup(in) }})
 	out = append(out, rightsProvider{ID: "botb", Name: "Battle of the Bits", Enabled: os.Getenv("RUNEAMP_RIGHTS_BOTB") == "1", Lookup: func(ctx context.Context, in rightsLookup) []archiveHint {
 		title, author, file := rightsSearchTerms(in.Track)
-		return a.rightsArchiveCached("botb:"+rightsDigest(title+"\x00"+author+"\x00"+file+"\x00"+in.Track.Format), func() []archiveHint { return botbRightsLookup(ctx, c, in.Track) })
+		return a.rightsArchiveCached("botb:v2:"+fmt.Sprint(os.Getenv("RUNEAMP_BOTB_COOKIE_FILE") != "")+":"+rightsDigest(title+"\x00"+author+"\x00"+file+"\x00"+in.Track.Format), func() []archiveHint { return botbRightsLookup(ctx, c, in.Track) })
 	}})
 	out = append(out, a.directRightsProviders(c)...)
 	var siteCount int
