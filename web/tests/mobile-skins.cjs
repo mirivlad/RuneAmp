@@ -36,7 +36,7 @@ try{
   await p.locator('#'+button).click();
   const dialog=p.locator('#rightsInfoDialog');
   await dialog.locator('#rightsInfoTitle').getByText('Information fixture').waitFor();
-  await dialog.locator('#trackInfoSources').getByText('ModLand').waitFor();
+  assert.equal(await dialog.locator('#trackInfoSources').count(),0);
   const rect=await dialog.evaluate(d=>({left:d.getBoundingClientRect().left,right:d.getBoundingClientRect().right,width:innerWidth,overflow:d.scrollWidth>d.clientWidth+1}));
   assert(rect.left>=0&&rect.right<=rect.width&&!rect.overflow,JSON.stringify(rect));
   await dialog.locator('#rightsInfoClose').click();

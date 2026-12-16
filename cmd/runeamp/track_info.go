@@ -133,6 +133,18 @@ func (a *App) trackInfo(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка метаданных")
 		return
 	}
+	if a.simpleAccessOnly {
+		respond(w, struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Metadata
+			Format string `json:"format"`
+			Size   int64  `json:"size"`
+			Songs  int    `json:"songs,omitempty"`
+			Song   int    `json:"song,omitempty"`
+		}{t.ID, t.Name, meta[0].Metadata, t.Format, t.Size, t.Songs, t.Song})
+		return
+	}
 	v := trackInfoView{ID: t.ID, Name: t.Name, Metadata: meta[0].Metadata, Format: t.Format, Size: t.Size, Songs: t.Songs, Song: t.Song, License: "unknown", State: "unchecked", Sources: []trackInfoSource{}}
 	if !a.rightsEnabled {
 		respond(w, v)

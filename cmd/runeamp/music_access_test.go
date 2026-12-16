@@ -104,3 +104,42 @@ func TestMusicAccessTrackUpdatesPreserveOldData(t *testing.T) {
 		t.Fatal(license, evidence, visibility, hash, credit)
 	}
 }
+
+func TestSimpleAccessMigrationDefaultsPrivate(t *testing.T) {
+	a := setup(t)
+	if err := a.initRights(); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("a", 32)
+	if _, err := a.db.Exec("INSERT INTO publication_rights(track_id,license,evidence,visibility,sha256,credit) VALUES(?,'CC0-1.0','old','registered','hash','credit')", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.initSimpleAccess(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := a.publicationCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := Track{ID: id, Source: "music", Path: "test.pt3"}
+	if !c.simpleAccess || c.allowedTrack(tr, "guest") || c.allowedTrack(tr, "listener") || !c.allowedTrack(tr, "admin") {
+		t.Fatal("unsafe default", c)
+	}
+	if _, err = a.db.Exec("UPDATE music_access_config SET visibility='public'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.initSimpleAccess(); err != nil {
+		t.Fatal(err)
+	}
+	c, err = a.publicationCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.allowedTrack(tr, "guest") || !c.allowedTrack(tr, "listener") {
+		t.Fatal("restriction lost")
+	}
+	var evidence string
+	if err = a.db.QueryRow("SELECT evidence FROM publication_rights WHERE track_id=?", id).Scan(&evidence); err != nil || evidence != "old" {
+		t.Fatal(evidence, err)
+	}
+}

@@ -67,6 +67,7 @@ type App struct {
 	rightsCopyMu       sync.Mutex
 	accounts           *Accounts
 	rightsEnabled      bool
+	simpleAccessOnly   bool
 	roots              map[string]*os.Root
 	mu                 sync.RWMutex
 	scanMu             sync.Mutex
@@ -590,10 +591,7 @@ func main() {
 		log.Fatal(err)
 	}
 	a.accounts = accounts
-	if e = a.initRights(); e != nil {
-		log.Fatal(e)
-	}
-	if e = a.initClaims(); e != nil {
+	if e = a.initSimpleAccess(); e != nil {
 		log.Fatal(e)
 	}
 	if e = a.initIDs(); e != nil {
@@ -617,42 +615,13 @@ func main() {
 	if e = a.scan(); e != nil {
 		log.Fatal(e)
 	}
-	if e = a.initRightsSearch(); e != nil {
-		log.Fatal(e)
-	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
-	mux.HandleFunc("POST /api/admin/rights/search", accounts.require("admin", a.rightsSearchControl))
-	mux.HandleFunc("GET /api/admin/rights/search/review", accounts.require("admin", a.rightsSearchReview))
 	mux.HandleFunc("GET /api/admin/music-access", accounts.require("admin", a.musicAccessPolicy))
 	mux.HandleFunc("PUT /api/admin/music-access", accounts.require("admin", a.musicAccessPolicy))
 	mux.HandleFunc("PATCH /api/admin/music-access/tracks", accounts.require("admin", a.musicAccessTracks))
-	mux.HandleFunc("GET /api/admin/rights/folder", accounts.require("admin", a.folderRights))
-	mux.HandleFunc("PUT /api/admin/rights/folder", accounts.require("admin", a.folderRights))
-	mux.HandleFunc("GET /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
-	mux.HandleFunc("PUT /api/admin/rights/policy", accounts.require("admin", a.rightsPolicy))
-	mux.HandleFunc("PATCH /api/admin/rights", accounts.require("admin", a.rightsEdit))
-	mux.HandleFunc("POST /api/admin/rights/details", accounts.require("admin", a.rightsDetails))
-	mux.HandleFunc("POST /api/admin/rights/candidates", accounts.require("admin", a.rightsCandidates))
-	mux.HandleFunc("POST /api/admin/rights/external", accounts.require("admin", a.rightsExternal))
-	mux.HandleFunc("GET /api/admin/rights/providers", accounts.require("admin", a.rightsProvidersView))
-	mux.HandleFunc("PUT /api/admin/rights/providers", accounts.require("admin", a.rightsProvidersView))
-	mux.HandleFunc("POST /api/admin/rights/catalog", accounts.require("admin", a.rightsCatalogImport))
-	mux.HandleFunc("GET /api/admin/rights/catalog", accounts.require("admin", a.rightsCatalogStatus))
-	for _, method := range []string{"GET", "POST", "DELETE"} {
-		mux.HandleFunc(method+" /api/admin/rights/author-grants", accounts.require("admin", a.rightsAuthorGrants))
-		mux.HandleFunc(method+" /api/admin/rights/author-sites", accounts.require("admin", a.authorSitesAPI))
-	}
-
-	for _, method := range []string{"GET", "POST", "DELETE"} {
-		mux.HandleFunc(method+" /api/admin/rights/trusted", accounts.require("admin", a.trustedManifestAPI))
-	}
-	mux.HandleFunc("POST /api/rights/claims", a.submitClaim)
-	mux.HandleFunc("GET /api/admin/rights/claims", accounts.require("admin", a.rightsClaims))
-	mux.HandleFunc("GET /api/admin/rights/summary", accounts.require("admin", a.rightsSummary))
-	mux.HandleFunc("PATCH /api/admin/rights/claims", accounts.require("admin", a.resolveClaim))
-	mux.HandleFunc("POST /api/admin/rights/claims/copies", accounts.require("admin", a.claimCopies))
-	mux.HandleFunc("POST /api/admin/rights/claims/release", accounts.require("admin", a.releaseClaim))
+	mux.HandleFunc("POST /api/admin/music-access/details", accounts.require("admin", a.musicAccessDetails))
+	mux.HandleFunc("GET /api/admin/music-access/folder", accounts.require("admin", a.folderRights))
+	mux.HandleFunc("PUT /api/admin/music-access/folder", accounts.require("admin", a.folderRights))
 	mux.HandleFunc("GET /api/library", a.library)
 	mux.HandleFunc("POST /api/library/resolve", a.resolveTracks)
 	mux.HandleFunc("GET /api/library/info/{id}", a.trackInfo)
@@ -750,7 +719,6 @@ func main() {
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, filepath.Join(web, "index.html")) })
 	mux.Handle("/", http.FileServer(http.Dir(web)))
 	server := &http.Server{Addr: env("RUNEAMP_LISTEN", ":8080"), Handler: guard(mux, "", ""), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
-	a.startRightsMail()
 	accounts.startRegistrationMail()
 	accounts.startEmailVerification()
 	// License searches are no longer resumed at startup.

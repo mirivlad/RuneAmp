@@ -86,6 +86,26 @@ func (a *App) publicationCatalog() (publicationCatalog, error) {
 	if e = loadAudienceRights(tx, &c, nil); e != nil {
 		return c, e
 	}
+	if c.simpleAccess {
+		rows, err := tx.Query("SELECT track_id,visibility FROM publication_rights")
+		if err != nil {
+			return c, err
+		}
+		for rows.Next() {
+			var id, vis string
+			if err = rows.Scan(&id, &vis); err != nil {
+				rows.Close()
+				return c, err
+			}
+			c.records[id] = publicationRight{Visibility: vis}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return c, err
+		}
+		return c, tx.Commit()
+	}
 	rows, e := tx.Query(`SELECT p.policy,coalesce(r.track_id,''),coalesce(r.license,''),coalesce(r.evidence,''),coalesce(r.visibility,''),coalesce(r.sha256,''),coalesce(r.credit,'') FROM publication_policy p LEFT JOIN publication_rights r ON 1=1 WHERE p.id=1`)
 	if e != nil {
 		return c, e
@@ -203,8 +223,13 @@ func (a *App) filterRightsRole(ts []Track, role string) ([]Track, error) {
 	var buf []byte
 	for _, t := range ts {
 		v := c.right(t.ID)
-		t.License = v.License
-		t.LicenseCredit = v.Credit
+		if !c.simpleAccess {
+			t.License = v.License
+			t.LicenseCredit = v.Credit
+		} else {
+			t.License = ""
+			t.LicenseCredit = ""
+		}
 		t.PublicAllowed, t.ListenerAllowed = a.trackAudienceFlags(c, t, &buf)
 		if role == "admin" || role == "listener" && t.ListenerAllowed || role == "guest" && t.PublicAllowed {
 			out = append(out, t)
@@ -247,6 +272,14 @@ func (a *App) mayServe(r *http.Request, t Track, f *os.File) bool {
 	defer tx.Rollback()
 	if e = loadAudienceRights(tx, &c, &t); e != nil {
 		return false
+	}
+	if c.simpleAccess {
+		var vis string
+		if e = tx.QueryRow("SELECT COALESCE((SELECT visibility FROM publication_rights WHERE track_id=?),'inherit')", id).Scan(&vis); e != nil {
+			return false
+		}
+		c.records[id] = publicationRight{Visibility: vis}
+		return c.allowedTrack(t, role) && tx.Commit() == nil
 	}
 	var v publicationRight
 	e = tx.QueryRow(`SELECT p.policy,coalesce(r.license,'unknown'),coalesce(r.evidence,''),coalesce(r.visibility,'inherit'),coalesce(r.sha256,''),coalesce(r.credit,'') FROM publication_policy p LEFT JOIN publication_rights r ON r.track_id=? WHERE p.id=1`, id).Scan(&c.policy, &v.License, &v.Evidence, &v.Visibility, &v.Hash, &v.Credit)

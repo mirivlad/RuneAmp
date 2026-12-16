@@ -88,7 +88,8 @@ func TestPublicationRights(t *testing.T) {
 	if ts, e := a.selectStation(Station{Public: true, License: "CC-BY-4.0"}); e != nil || len(ts) != 1 {
 		t.Fatal(ts, e)
 	}
-	if ts, e := a.selectStation(Station{Public: true, License: "CC0-1.0"}); e != nil || len(ts) != 0 {
+	// Legacy station license filters no longer affect selection.
+	if ts, e := a.selectStation(Station{Public: true, License: "CC0-1.0"}); e != nil || len(ts) != 1 {
 		t.Fatal(ts, e)
 	}
 	if v, e := a.resolveShare(shareRecord{Kind: "track", Target: id}); e != nil || len(v.Tracks) != 1 {

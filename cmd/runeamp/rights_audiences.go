@@ -110,31 +110,33 @@ func loadAudienceRights(q rightsQuerier, c *publicationCatalog, track *Track) er
 	if err := q.QueryRow("SELECT enabled,visibility FROM music_access_config WHERE id=1").Scan(&c.simpleAccess, &c.accessDefault); err != nil {
 		return err
 	}
-	c.audiences = map[string]audiencePolicy{}
-	rows, e := q.Query("SELECT role,config FROM publication_audiences")
-	if e != nil {
-		return e
-	}
-	for rows.Next() {
-		var role, raw string
-		var p audiencePolicy
-		if e = rows.Scan(&role, &raw); e != nil {
-			rows.Close()
+	if !c.simpleAccess {
+		c.audiences = map[string]audiencePolicy{}
+		rows, e := q.Query("SELECT role,config FROM publication_audiences")
+		if e != nil {
 			return e
 		}
-		if e = json.Unmarshal([]byte(raw), &p); e != nil || !validAudience(p) {
-			rows.Close()
+		for rows.Next() {
+			var role, raw string
+			var p audiencePolicy
+			if e = rows.Scan(&role, &raw); e != nil {
+				rows.Close()
+				return e
+			}
+			if e = json.Unmarshal([]byte(raw), &p); e != nil || !validAudience(p) {
+				rows.Close()
+				return &invalidRightsConfig{}
+			}
+			c.audiences[role] = p
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		if len(c.audiences) != 2 {
 			return &invalidRightsConfig{}
 		}
-		c.audiences[role] = p
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return e
-	}
-	if len(c.audiences) != 2 {
-		return &invalidRightsConfig{}
 	}
 	c.folders = map[string]folderRight{}
 	query := "SELECT source,path,visibility,recursive FROM publication_folders"
@@ -150,7 +152,7 @@ func loadAudienceRights(q rightsQuerier, c *publicationCatalog, track *Track) er
 		}
 		query += ")"
 	}
-	rows, e = q.Query(query, args...)
+	rows, e := q.Query(query, args...)
 	if e != nil {
 		return e
 	}

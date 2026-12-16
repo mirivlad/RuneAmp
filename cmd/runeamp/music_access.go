@@ -128,3 +128,53 @@ func (a *App) musicAccessTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, map[string]int{"updated": len(records)})
 }
+
+// initSimpleAccess is the production startup path. An inactive old policy
+// becomes private, not an implicit grant of access. Historical records remain.
+func (a *App) initSimpleAccess() error {
+	if _, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS publication_rights(track_id TEXT PRIMARY KEY,license TEXT NOT NULL,evidence TEXT NOT NULL,visibility TEXT NOT NULL,sha256 TEXT NOT NULL,credit TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS publication_folders(source TEXT NOT NULL,path TEXT NOT NULL,visibility TEXT NOT NULL,recursive INTEGER NOT NULL,PRIMARY KEY(source,path));`); err != nil {
+		return err
+	}
+	initial := env("RUNEAMP_INITIAL_MUSIC_ACCESS", "private")
+	if initial != "public" && initial != "registered" {
+		initial = "private"
+	}
+	if _, err := a.db.Exec("CREATE TABLE IF NOT EXISTS music_access_config(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL DEFAULT 1,visibility TEXT NOT NULL DEFAULT 'private')"); err != nil {
+		return err
+	}
+	if _, err := a.db.Exec("INSERT OR IGNORE INTO music_access_config(id,enabled,visibility) VALUES(1,1,?)", initial); err != nil {
+		return err
+	}
+	if _, err := a.db.Exec("UPDATE music_access_config SET enabled=1,visibility='private' WHERE enabled=0"); err != nil {
+		return err
+	}
+	a.simpleAccessOnly = true
+	a.rightsEnabled = true
+	return nil
+}
+
+func (a *App) musicAccessDetails(w http.ResponseWriter, r *http.Request) {
+	var ids []string
+	if !readQuery(w, r, &ids, 1<<20) {
+		return
+	}
+	if len(ids) == 0 || len(ids) > 1000 {
+		fail(w, 400, "Некорректный список треков")
+		return
+	}
+	c, err := a.publicationCatalog()
+	if err != nil {
+		fail(w, 500, "Ошибка доступа")
+		return
+	}
+	out := map[string]string{}
+	for _, id := range ids {
+		if _, _, ok := splitSongID(id); !ok {
+			fail(w, 400, "Некорректный трек")
+			return
+		}
+		out[id] = c.right(id).Visibility
+	}
+	respond(w, out)
+}
