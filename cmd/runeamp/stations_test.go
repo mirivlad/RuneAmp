@@ -41,7 +41,7 @@ func TestStationCRUDAndVisibility(t *testing.T) {
 	if w := save(s); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	if got := list(false); len(got) != 1 || got[0].Name != "Updated" {
+	if got := list(false); len(got) != 0 {
 		t.Fatal(got)
 	}
 	s.Folder = "../escape"
@@ -106,9 +106,9 @@ func TestStationOrderingAndLegacyConfig(t *testing.T) {
 		t.Fatal("invalid order accepted")
 	}
 	w = httptest.NewRecorder()
-	a.stationList(false)(w, httptest.NewRequest("GET", "/api/stations", nil))
+	a.stationList(true)(w, httptest.NewRequest("GET", "/api/stations", nil))
 	var out []Station
-	if json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out) != 2 || out[0].ID != s.ID || !out[0].HomeHidden || !out[0].ShowEmpty || out[1].Name != legacy.Name || out[1].HomeHidden {
+	if json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out) != 2 || out[0].ID != s.ID || !out[0].HomeHidden || out[0].ShowEmpty || out[1].Name != legacy.Name || out[1].HomeHidden {
 		t.Fatal(w.Body.String())
 	}
 	// Reopening never inserts preset stations.

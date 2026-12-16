@@ -42,9 +42,8 @@ func (a *App) initStations() error {
 	return e
 }
 func stationValid(s *Station) bool {
-	if s.License != "" && !validLicense(s.License) {
-		return false
-	}
+	s.License = ""
+	s.ShowEmpty = false
 	for _, p := range []*string{&s.Name, &s.Description, &s.Query, &s.Folder, &s.Author, &s.Platform, &s.Chip, &s.Group, &s.Year, &s.Art, &s.Color, &s.Family, &s.ThemeSlot} {
 		*p = strings.TrimSpace(*p)
 		if len(*p) > 512 || strings.IndexFunc(*p, unicode.IsControl) >= 0 {
@@ -120,6 +119,32 @@ func (a *App) stationList(admin bool) http.HandlerFunc {
 		if rows.Err() != nil {
 			fail(w, 500, "Ошибка БД")
 			return
+		}
+		rows.Close()
+		if !admin {
+			tracks, err := a.filterRightsRole(a.trackSnapshot(), a.rightsRole(r))
+			if err != nil {
+				fail(w, 500, "Ошибка доступа")
+				return
+			}
+			if err = a.applyMetadata(tracks); err != nil {
+				fail(w, 500, "Ошибка метаданных")
+				return
+			}
+			visible := out[:0]
+			for _, station := range out {
+				for _, track := range tracks {
+					if stationMatches(track, station) {
+						visible = append(visible, station)
+						break
+					}
+				}
+			}
+			out = visible
+		}
+		for i := range out {
+			out[i].License = ""
+			out[i].ShowEmpty = false
 		}
 		sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
 		respond(w, out)

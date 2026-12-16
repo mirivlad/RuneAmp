@@ -38,6 +38,7 @@ func TestStationPlaybackUsesAuthenticatedAudience(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) { ac.auth(w, r, false) })
 	mux.HandleFunc("POST /register", func(w http.ResponseWriter, r *http.Request) { ac.auth(w, r, true) })
+	mux.HandleFunc("GET /stations", a.stationList(false))
 	mux.HandleFunc("GET /stations/{id}/tracks", a.stationTracks)
 	mux.HandleFunc("POST /stations/{id}/start", a.stationStart)
 	mux.HandleFunc("POST /preview", ac.require("admin", a.stationPreview))
@@ -117,6 +118,11 @@ func TestStationPlaybackUsesAuthenticatedAudience(t *testing.T) {
 		cookie *http.Cookie
 		count  int
 	}{{nil, 0}, {listener, 1}, {admin, 2}} {
+		w = call("GET", "/stations", "", v.cookie)
+		var stations []Station
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &stations) != nil || (len(stations) > 0) != (v.count > 0) {
+			t.Fatal(w.Code, w.Body.String())
+		}
 		w = call("GET", "/stations/test/tracks", "", v.cookie)
 		var tracks []Track
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &tracks) != nil || len(tracks) != v.count {

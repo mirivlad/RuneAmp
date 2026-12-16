@@ -1480,7 +1480,7 @@ async function loadPublicStations(){
  stationsRequest=(async()=>{try{publicStations=await api<Station[]>('stations');stationsReady=true;stationsError='';renderPublicStations()}catch(e){stationsError=String(e);renderPublicStations()}finally{stationsRequest=undefined}})();return stationsRequest
 }
 function stationFormValue():Station{
- return {id:stationEditing,name:input('stationName').value.trim(),description:input('stationDescription').value.trim(),public:input('stationPublic').checked,query:input('stationQuery').value.trim(),folder:input('stationFolder').value.trim(),formats:Array.from(el('stationFormats').querySelectorAll<HTMLInputElement>('input:checked')).map(e=>e.value),author:input('stationAuthor').value.trim(),platform:input('stationPlatform').value.trim(),chip:input('stationChip').value.trim(),group:input('stationGroup').value.trim(),year:input('stationYear').value.trim(),license:select('stationLicense').value,profile:normalizeShuffleProfile(select('stationProfile').value),family:select('stationFamily').value,art:input('stationArt').value.trim(),color:select('stationColor').value,homeHidden:!input('stationHome').checked,showEmpty:input('stationShowEmpty').checked,order:stationEditingOrder,themeSlot:select('stationThemeSlot').value}
+ return {id:stationEditing,name:input('stationName').value.trim(),description:input('stationDescription').value.trim(),public:input('stationPublic').checked,query:input('stationQuery').value.trim(),folder:input('stationFolder').value.trim(),formats:Array.from(el('stationFormats').querySelectorAll<HTMLInputElement>('input:checked')).map(e=>e.value),author:input('stationAuthor').value.trim(),platform:input('stationPlatform').value.trim(),chip:input('stationChip').value.trim(),group:input('stationGroup').value.trim(),year:input('stationYear').value.trim(),profile:normalizeShuffleProfile(select('stationProfile').value),family:select('stationFamily').value,art:input('stationArt').value.trim(),color:select('stationColor').value,homeHidden:!input('stationHome').checked,order:stationEditingOrder,themeSlot:select('stationThemeSlot').value}
 }
 let stationPreviewEpoch=0,stationPreviewTimer:number|undefined;
 function renderStationPreview(){
@@ -1491,7 +1491,7 @@ function editStation(s?:Station){
  if(identity.role!=='admin')return;
  stationEditing=s?.id??'';stationEditingOrder=s?.order??0;el('stationGenerator').hidden=true;
  for(const key of ['name','description','query','folder','author','platform','chip','group','year'] as const)input('station'+key[0].toUpperCase()+key.slice(1)).value=s?.[key]??'';
- select('stationLicense').value=s?.license??'';input('stationPublic').checked=s?.public??true;input('stationHome').checked=!s?.homeHidden;input('stationShowEmpty').checked=!!s?.showEmpty;input('stationArt').value=s?.art??'';select('stationColor').value=s?.color??'';select('stationFamily').replaceChildren(new Option('Все',''),...[...new Set([...supportedFamilies(),...Object.keys(familyNames),...(s?.family?[s.family]:[])])].map(f=>new Option(familyNames[f]??f,f)));select('stationFamily').value=s?.family??'';select('stationThemeSlot').value=s?.themeSlot??'';select('stationProfile').value=s?.profile??'balanced';
+ input('stationPublic').checked=s?.public??true;input('stationHome').checked=!s?.homeHidden;input('stationArt').value=s?.art??'';select('stationColor').value=s?.color??'';select('stationFamily').replaceChildren(new Option('Все',''),...[...new Set([...supportedFamilies(),...Object.keys(familyNames),...(s?.family?[s.family]:[])])].map(f=>new Option(familyNames[f]??f,f)));select('stationFamily').value=s?.family??'';select('stationThemeSlot').value=s?.themeSlot??'';select('stationProfile').value=s?.profile??'balanced';
  const fs=[...new Set([...supportedFormats(),...library.map(t=>t.format),...(s?.formats??[])])].sort();
  el('stationFormats').replaceChildren(...fs.map(f=>{const label=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=f;c.checked=s?.formats.includes(f)??false;label.append(c,f.toUpperCase());return label}));
  el('stationFolderOptions').replaceChildren(...[...folderIndex.keys()].slice(0,2000).map(f=>new Option(f,f)));
@@ -1666,7 +1666,7 @@ async function loadSharedQueue(){
 // Publication rights: use the existing server library, selection and account API.
 const rightsLicenses=['unknown','reserved','public-domain','CC0-1.0',...['CC-BY-','CC-BY-SA-','CC-BY-NC-','CC-BY-NC-SA-'].flatMap(p=>['4.0','3.0','2.5','2.0','1.0'].map(v=>p+v)),'permission'];
 const rightsLabel=(v:string)=>({unknown:'Неизвестно',reserved:'Все права защищены','public-domain':'Общественное достояние',permission:'Разрешение правообладателя'} as Record<string,string>)[v]??v;
-for(const id of ['rightsLicense','rightsFilter','stationLicense'])select(id).append(...rightsLicenses.map(v=>new Option(rightsLabel(v),v)));
+for(const id of ['rightsLicense','rightsFilter'])select(id).append(...rightsLicenses.map(v=>new Option(rightsLabel(v),v)));
 type RightInfo={license:string,evidence:string,visibility:string,credit:string};
 type RightClaim={id:number,trackId:string,contact:string,reason:string,state:string,created:number,decision?:string,hidden?:number};
 type RightsSummary={pending:number,queued:number,failed:number,smtpEnabled:boolean};

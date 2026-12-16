@@ -319,9 +319,6 @@ func stationStaticMatch(t Track, s Station) bool {
 	return true
 }
 func stationMatches(t Track, s Station) bool {
-	if s.License != "" && s.License != t.License {
-		return false
-	}
 	if !stationStaticMatch(t, s) {
 		return false
 	}
