@@ -753,7 +753,7 @@ func main() {
 	a.startRightsMail()
 	accounts.startRegistrationMail()
 	accounts.startEmailVerification()
-	a.resumeRightsSearch()
+	// License searches are no longer resumed at startup.
 	log.Printf("RuneAmp listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

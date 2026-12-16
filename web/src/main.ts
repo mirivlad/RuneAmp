@@ -164,7 +164,7 @@ function libraryTrackActions(t:Track){
  const items:ServiceAction[]=[{label:'Слушать',run:()=>startRadio([t],false)},{label:'В очередь',run:()=>add([t])},{label:'Поделиться',run:()=>openShare({kind:'track',target:t.id,title:t.name,track:t})}];
  if(identity.role!=='guest')items.push({label:'В плейлист',run:()=>void openAppend([t.id])});
  if(!taste.likes.includes(t.id))items.push({label:'В избранное',run:()=>rate(t,true)});
- if(identity.role==='admin')items.push({label:'Редактировать метаданные',run:()=>openMetadata([t.id])},{label:'Лицензии и публичность',run:()=>void openRights([t])});
+ if(identity.role==='admin')items.push({label:'Редактировать метаданные',run:()=>openMetadata([t.id])},{label:'Доступ к музыке',run:()=>void openRights([t])});
  if(!t.file&&t.source!=='local')items.push({label:'Сведения о композиции',run:()=>showRightsInfo(t)},{label:'Сообщить о нарушении авторских прав',run:()=>openRightsReport(t.id,t)});
  showServiceActions(t.name,items);
 }
@@ -697,7 +697,7 @@ btn('userNewList').onclick=()=>openEditor();btn('newList').onclick=()=>openEdito
 btn('editorSave').onclick=async()=>{if(identity.role==='guest')return;const scope=editorOriginal?editorScope:select('editorScope').value==='public'?'public':'personal';if(scope==='public'&&identity.role!=='admin')return;const name=input('editorName').value.trim();if(!name){message('Введите название');return}if(!editorOriginal&&saved.some(p=>p.scope===scope&&p.name===name)&&!confirm('Заменить существующий плейлист?'))return;btn('editorSave').disabled=true;const owner=identity;try{await api(scope==='public'?'playlists':'personal-playlists','PUT',JSON.stringify({name,ids:editorIDs}));if(owner!==identity)return;await fetchSaved();el('listEditor').hidden=true;message('Плейлист сохранён')}catch(e){message(String(e))}finally{btn('editorSave').disabled=false}};
 type FolderEntry={name:string,path:string,directory:boolean,format?:string,size?:number,indexed:boolean,music:boolean};
 let adminFolderTracks:Track[]=[],writable=false,browseGeneration=0,adminDir='.',adminTab='library',adminAnchor='',adminEntries:FolderEntry[]=[],adminSelected=new Map<string,{source:string,entry:FolderEntry}>(),moveClipboard:{source:string,entry:FolderEntry}[]=[],fileBusy=false;
-function showAdminTab(){const v=new URLSearchParams(location.search).get('tab');adminTab=v&&['library','playlists','stations','skins','themes','rights','claims','users'].includes(v)?v:'library';for(const [name,id,tab] of [['library','adminLibrary','tabLibrary'],['playlists','adminPlaylistTab','tabLists'],['stations','adminStations','tabStations'],['skins','adminSkins','tabSkins'],['themes','adminThemes','tabThemes'],['rights','adminRights','tabRights'],['claims','adminClaims','tabClaims'],['users','adminUsers','tabUsers']]){el(id).hidden=adminTab!==name;btn(tab).setAttribute('aria-selected',String(adminTab===name));if(adminTab===name)btn(tab).setAttribute('aria-current','page');else btn(tab).removeAttribute('aria-current');btn(tab).setAttribute('aria-controls',id)}if(adminTab!=='users'){input('inviteCode').value='';el('inviteCreated').hidden=true}if(adminTab==='library')void browseFolder();if(adminTab==='stations')void loadAdminStations();if(adminTab==='skins')void loadAdminSkins();if(adminTab==='themes')void loadAdminThemes();if(adminTab==='rights')void loadRightsPage();if(adminTab==='claims')void loadRightsClaims();if(adminTab==='users')void loadUsersPage()}
+function showAdminTab(){const v=new URLSearchParams(location.search).get('tab');adminTab=v&&['library','playlists','stations','skins','themes','rights','claims','users'].includes(v)?v:'library';for(const [name,id,tab] of [['library','adminLibrary','tabLibrary'],['playlists','adminPlaylistTab','tabLists'],['stations','adminStations','tabStations'],['skins','adminSkins','tabSkins'],['themes','adminThemes','tabThemes'],['rights','adminMusicAccess','tabRights'],['claims','adminClaims','tabClaims'],['users','adminUsers','tabUsers']]){el(id).hidden=adminTab!==name;btn(tab).setAttribute('aria-selected',String(adminTab===name));if(adminTab===name)btn(tab).setAttribute('aria-current','page');else btn(tab).removeAttribute('aria-current');btn(tab).setAttribute('aria-controls',id)}if(adminTab!=='users'){input('inviteCode').value='';el('inviteCreated').hidden=true}if(adminTab==='library')void browseFolder();if(adminTab==='stations')void loadAdminStations();if(adminTab==='skins')void loadAdminSkins();if(adminTab==='themes')void loadAdminThemes();if(adminTab==='rights')void loadMusicAccess();if(adminTab==='claims')void loadRightsClaims();if(adminTab==='users')void loadUsersPage()}
 for(const [id,name] of [['tabLibrary','library'],['tabLists','playlists'],['tabStations','stations'],['tabSkins','skins'],['tabThemes','themes'],['tabRights','rights'],['tabClaims','claims'],['tabUsers','users']])btn(id).onclick=()=>{adminTab=name;navigate('/admin?tab='+name)};
 type AdminTheme={id:string,name:string};
 let themeBusy=false;
@@ -751,7 +751,7 @@ function renderAdminEntries(){
    {label:'В очередь',run:()=>void withAdminTracks([{source,entry:e}],add),disabled:fileBusy||(!e.directory&&!e.indexed)},
    {label:'В плейлист',run:()=>void withAdminTracks([{source,entry:e}],ts=>void openAppend(ts.map(x=>x.id))),disabled:fileBusy||(!e.directory&&!e.indexed)},
    ...(t?[{label:'Редактировать метаданные',run:()=>openMetadata([t.id]),disabled:fileBusy}]:[]),
-   ...(e.directory?[{label:'Публикация и доступ папки',run:()=>void openFolderRights(source,e.path),disabled:fileBusy}]:[]),{label:'Лицензии и публичность',run:()=>void withAdminTracks([{source,entry:e}],ts=>void openRights(ts)),disabled:fileBusy||(!e.directory&&!e.indexed)},
+   ...(e.directory?[{label:'Публикация и доступ папки',run:()=>void openFolderRights(source,e.path),disabled:fileBusy}]:[]),{label:'Доступ к музыке',run:()=>void withAdminTracks([{source,entry:e}],ts=>void openRights(ts)),disabled:fileBusy||(!e.directory&&!e.indexed)},
    {label:'Переименовать',run:()=>void renameEntry(source,e),disabled:!can},
    {label:'Переместить',run:()=>{moveClipboard=[{source,entry:e}];updateFileTools();el('deleteStatus').textContent='Откройте папку назначения и нажмите «Переместить сюда»'},disabled:!can},
    {label:'Удалить',run:()=>void deleteMusic(source,e),disabled:!can,danger:true}
@@ -1868,8 +1868,8 @@ async function openRights(ts:Track[]){
 }
 btn('rightsCancel').onclick=()=>el<HTMLDialogElement>('rightsDialog').close();
 el<HTMLFormElement>('rightsForm').onsubmit=async e=>{
- e.preventDefault();if(rightsEditing.length>1&&!confirm('Заменить лицензию и публичность всех выбранных треков?'))return;
- btn('rightsApply').disabled=true;try{await api('admin/rights','PATCH',JSON.stringify({ids:rightsEditing.map(t=>t.id),license:select('rightsLicense').value,visibility:select('rightsVisibility').value,evidence:el<HTMLTextAreaElement>('rightsEvidence').value,credit:el<HTMLTextAreaElement>('rightsCredit').value}));el<HTMLDialogElement>('rightsDialog').close();await fetchLibrary();if(adminTab==='rights'&&rightsWorkspace==='manual')await findRights();else if(adminTab==='rights'&&rightsWorkspace==='journal')await loadRightsJobReview('')}catch(e){el('rightsEditStatus').textContent=String(e)}finally{btn('rightsApply').disabled=false}
+ e.preventDefault();if(rightsEditing.length>1&&!confirm('Изменить доступ ко всем выбранным трекам?'))return;
+ btn('rightsApply').disabled=true;try{await api('admin/music-access/tracks','PATCH',JSON.stringify({ids:rightsEditing.map(t=>t.id),visibility:select('rightsVisibility').value}));el<HTMLDialogElement>('rightsDialog').close();await fetchLibrary();if(adminTab==='rights'&&rightsWorkspace==='manual')await findRights();else if(adminTab==='rights'&&rightsWorkspace==='journal')await loadRightsJobReview('')}catch(e){el('rightsEditStatus').textContent=String(e)}finally{btn('rightsApply').disabled=false}
 };
 const claimState:Record<string,string>={pending:'Ожидает рассмотрения',hide:'Снято с публикации',dismiss:'Отклонено',released:'Ограничение снято'};
 async function refreshRightsSummary(){
@@ -1941,9 +1941,7 @@ function paintTrackInfo(v:TrackInfoView){
  const fields=el('trackInfoFields');fields.replaceChildren();
  const values:[string,string|undefined][]=[['Файл',v.name],['Автор',v.author||'Не установлен'],['Группа',v.group],['Год',v.year],['Формат',v.format.toUpperCase()],['Платформа',v.platform],['Чип',v.chip],['Размер',v.size.toLocaleString('ru-RU')+' Б'],['Подтрек',v.song?String(v.song)+' / '+v.songs:undefined]];
  for(const [key,value] of values){if(!value)continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=value;fields.append(dt,dd)}
- const lic=v.license||'unknown';el('rightsInfoLicense').textContent=rightsLabel(lic);el('rightsInfoCredit').textContent=v.credit||v.author||'Атрибуция не указана';
- const link=el<HTMLAnchorElement>('rightsInfoLink');const cc=lic==='CC0-1.0'?'https://creativecommons.org/publicdomain/zero/1.0/':/^CC-BY(?:-NC-SA|-NC|-SA)?-(?:1\.0|2\.0|2\.5|3\.0|4\.0)$/.test(lic)?'https://creativecommons.org/licenses/'+lic.slice(3,-4).toLowerCase()+'/'+lic.slice(-3)+'/':'';link.hidden=!cc;if(cc)link.href=cc;else link.removeAttribute('href');
- const evidence=el('trackInfoEvidence');evidence.hidden=!v.evidence;evidence.textContent=v.evidence?'Основание: '+v.evidence:'';
+ el('rightsInfoLicense').textContent='';el('rightsInfoCredit').textContent='';el<HTMLAnchorElement>('rightsInfoLink').hidden=true;el('trackInfoEvidence').hidden=true;
  const states:Record<string,string>={unchecked:'Поиск ещё не выполнен',identified:'Найдены сведения о происхождении; лицензия не подтверждена',missing:'Сведения не найдены',review:'Требует проверки',licensed:'Лицензия указана',applied:'Лицензия указана',failed:'Ошибка проверки',deferred:'Проверка отложена',skipped:'Пропущено'};
  el('trackInfoStatus').textContent=(states[v.state]??'Сведения требуют проверки')+(v.updated?' · '+new Date(v.updated*1000).toLocaleString('ru-RU'):'');
  const box=el('trackInfoSources');box.replaceChildren();
@@ -1956,7 +1954,7 @@ function paintTrackInfo(v:TrackInfoView){
 async function showRightsInfo(t:Track){
  clearTrackInfo();const epoch=++trackInfoEpoch;const owner=identity;trackInfoTarget=t;
  const d=el<HTMLDialogElement>('rightsInfoDialog'),local=!!t.file||t.source==='local';
- if(local)paintTrackInfo({...t,license:'unknown',state:'unchecked',sources:[]});btn('trackInfoClaim').hidden=local;btn('trackInfoClaim').disabled=true;d.showModal();
+ if(local)paintTrackInfo({...t,license:'unknown',state:'unchecked',sources:[]});btn('trackInfoClaim').hidden=true;btn('trackInfoClaim').disabled=true;d.showModal();
  if(local){el('trackInfoStatus').textContent='Локальный файл: сведения сервера отсутствуют';return}
  el('trackInfoStatus').textContent='Загрузка сведений…';const controller=new AbortController();trackInfoAbort=controller;
  try{const info=await api<TrackInfoView>('library/info/'+encodeURIComponent(t.id),'GET',undefined,controller.signal);if(epoch!==trackInfoEpoch||owner!==identity||!d.open)return;paintTrackInfo(info);btn('trackInfoClaim').disabled=false}
@@ -2227,3 +2225,8 @@ el<HTMLFormElement>('rightsAuthorSiteForm').onsubmit=async e=>{
  const owner=identity;rightsSiteBusy=true;
  try{const data=await api<RightsAuthorSitesPage>('admin/rights/author-sites','POST',JSON.stringify({author:input('rightsAuthorSiteName').value,url:input('rightsAuthorSiteURL').value}));if(owner===identity){paintRightsAuthorSites(data);el<HTMLFormElement>('rightsAuthorSiteForm').reset();el('rightsAuthorSiteStatus').textContent='Страница сохранена; она будет проверена при поиске треков автора.'}}catch(e){if(owner===identity)el('rightsAuthorSiteStatus').textContent=String(e)}finally{rightsSiteBusy=false;void loadRightsProviders()}
 };
+
+async function loadMusicAccess(){
+ try { const p=await api<{enabled:boolean,visibility:string}>('admin/music-access'); select('musicAccessVisibility').value=p.visibility; el('musicAccessStatus').textContent=p.enabled?'': 'Выберите и сохраните общий уровень доступа; до этого действуют прежние настройки.'; } catch(e){el('musicAccessStatus').textContent=String(e)}
+}
+el<HTMLFormElement>('musicAccessForm').onsubmit=async e=>{e.preventDefault();try{await api('admin/music-access','PUT',JSON.stringify({visibility:select('musicAccessVisibility').value}));el('musicAccessStatus').textContent='Настройки сохранены';await fetchLibrary()}catch(err){el('musicAccessStatus').textContent=String(err)}};
