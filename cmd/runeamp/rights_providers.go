@@ -192,10 +192,19 @@ func searxRightsLookup(ctx context.Context, c *http.Client, endpoint string, t T
 func botbRightsLookup(ctx context.Context, c *http.Client, t Track) []archiveHint {
 	status := func(s string) []archiveHint { return []archiveHint{{Provider: "Battle of the Bits", Status: s}} }
 	title, author, filename := rightsSearchTerms(t)
-	if len([]rune(title)) < 3 {
+	// The BotB path-based search rejects encoded question marks (HTTP 400)
+	// and percent signs can trigger HTTP 500. Normalize only the query;
+	// identity matching below still compares the original title and filename.
+	query := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r == '?' || r == '%' || r == '#' {
+			return ' '
+		}
+		return r
+	}, title)), " ")
+	if len([]rune(strings.ReplaceAll(query, " ", ""))) < 3 {
 		return status("not-found")
 	}
-	raw, e := archiveGet(ctx, c, "https://battleofthebits.com/api/v1/entry/search/"+url.PathEscape(title)+"/0/10", 2<<20)
+	raw, e := archiveGet(ctx, c, "https://battleofthebits.com/api/v1/entry/search/"+url.PathEscape(query)+"/0/10", 2<<20)
 	if e != nil {
 		var oversized archiveSizeError
 		if errors.As(e, &oversized) {

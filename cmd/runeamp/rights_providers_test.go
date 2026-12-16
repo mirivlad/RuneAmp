@@ -267,3 +267,41 @@ func TestBattleOfBitsOversizeIsQuerySpecific(t *testing.T) {
 		t.Fatal(h)
 	}
 }
+
+// Optional integration test against the public Battle of the Bits API. The
+// API supplies identity only: a metadata match does not establish a license.
+func TestBattleOfBitsLiveIdentity(t *testing.T) {
+	if os.Getenv("RUNEAMP_TEST_BOTB_LIVE") != "1" {
+		t.Skip("optional live BotB integration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	tr := Track{Format: "nsf", Name: "ffipls.nsf", Path: "ffipls.nsf", Metadata: Metadata{Title: "ffipls", Author: "HertzDevil"}}
+	hints := botbRightsLookup(ctx, archiveClient(), tr)
+	if len(hints) != 1 || hints[0].Status != "identity" || hints[0].Author != "HertzDevil" || hints[0].Exact || hints[0].License != "" || !strings.Contains(hints[0].Source, "/12345/") {
+		t.Fatalf("unexpected live BotB result: %+v", hints)
+	}
+	if _, ok := automaticRight(tr, nil, hints); ok {
+		t.Fatal("metadata-only result must not grant rights")
+	}
+	t.Logf("live API identity: %s (%s)", hints[0].Source, hints[0].Text)
+}
+
+func TestBattleOfBitsSanitizesSearchOnly(t *testing.T) {
+	for _, tc := range []struct{ title, query string }{{"a?bc", "a bc"}, {"100% pure", "100 pure"}, {"hey#there", "hey there"}} {
+		t.Run(tc.title, func(t *testing.T) {
+			tr := Track{Format: "nsf", Name: tc.title + ".nsf", Metadata: Metadata{Title: tc.title}}
+			c := &http.Client{Transport: rightsTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/api/v1/entry/search/"+tc.query+"/0/10" {
+					t.Fatalf("unexpected query %s", r.URL.Path)
+				}
+				body, _ := json.Marshal([]map[string]string{{"id": "12345", "title": tc.title + ".nsf", "format_token": "nsf", "profile_url": "https://battleofthebits.com/arena/Entry/song/12345/"}, {"id": "12346", "title": tc.query + ".nsf", "format_token": "nsf", "profile_url": "https://battleofthebits.com/arena/Entry/song/12346/"}})
+				return archiveResponse(string(body)), nil
+			})}
+			hints := botbRightsLookup(context.Background(), c, tr)
+			if len(hints) != 1 || hints[0].Status != "identity" || !strings.Contains(hints[0].Source, "/12345/") {
+				t.Fatal(hints)
+			}
+		})
+	}
+}
