@@ -27,7 +27,7 @@ func (a *Accounts) startRegistrationMail() {
 	if !registrationNotifyEnabled() {
 		return
 	}
-	c := rightsMailConfig()
+	c := mailConfig()
 	if !c.enabled() || c.validate() != nil {
 		log.Print("RuneAmp registration: SMTP not configured; notifications disabled")
 		return

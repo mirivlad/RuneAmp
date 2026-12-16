@@ -145,7 +145,7 @@ func (a *App) stationStart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	role := a.rightsRole(r)
+	role := a.accessRole(r)
 	ts, e := a.selectStationRole(s, role)
 	if e != nil {
 		fail(w, 500, "Ошибка метаданных")

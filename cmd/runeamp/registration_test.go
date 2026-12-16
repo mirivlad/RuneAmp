@@ -20,10 +20,7 @@ func TestRegistrationModesAndModeration(t *testing.T) {
 		t.Fatal(e)
 	}
 	app.accounts = ac
-	if e = app.initRights(); e != nil {
-		t.Fatal(e)
-	}
-	if e = app.initClaims(); e != nil {
+	if e = app.initSimpleAccess(); e != nil {
 		t.Fatal(e)
 	}
 	mux := http.NewServeMux()
@@ -38,7 +35,6 @@ func TestRegistrationModesAndModeration(t *testing.T) {
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		mux.HandleFunc(method+" /admin/invites", ac.require("admin", ac.invites))
 	}
-	mux.HandleFunc("POST /claim", app.submitClaim)
 	peer := 1
 	call := func(method, path, body string, c *http.Cookie, code int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -140,15 +136,7 @@ func TestRegistrationModesAndModeration(t *testing.T) {
 		t.Fatal(m, e)
 	}
 	mode("disabled")
-	// Disabling registration must not disable anonymous copyright complaints.
-	if e = app.roots["music"].WriteFile("test.mp3", []byte("fixture"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	if e = app.scan(); e != nil {
-		t.Fatal(e)
-	}
-	id := trackID("music", "test.mp3")
-	call("POST", "/claim", fmt.Sprintf(`{"trackId":%q,"contact":"author@example.test","reason":"Test documentation"}`, id), nil, 200)
+
 }
 func TestRegistrationRateAndHoneypot(t *testing.T) {
 	app := setup(t)

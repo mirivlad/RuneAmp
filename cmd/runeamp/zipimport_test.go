@@ -70,7 +70,7 @@ func TestNestedZIPImport(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	var report zipReport
-	if e := json.Unmarshal(w.Body.Bytes(), &report); e != nil || report.Path != "ZX/Collection" || report.Archives != 3 || report.Tracks != 5 || report.Duplicates != 3 || report.Skipped != 5 {
+	if e := json.Unmarshal(w.Body.Bytes(), &report); e != nil || report.Path != "ZX/Collection" || report.Archives != 3 || report.Tracks != 5 || report.Duplicates != 3 || report.Skipped != 4 || report.Documents != 1 {
 		t.Fatal(w.Body.String(), e)
 	}
 	for p, want := range map[string]string{"Pack/same.pt3": "first version", "Pack/Deep/song.PT2": "pt2", "Pack/Deep/other.stp": "stp", "Else/same.pt3": "different folder", "plain.mp3": "mp3"} {

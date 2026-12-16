@@ -60,8 +60,8 @@ test('catalog drives station generation, future formats and exact rule deduplica
  assert.equal(stationVisible({...c64.station,homeHidden:true},tracks,true),false);
  assert.equal(stationVisible({...c64.station,homeHidden:true},tracks,false),true);
  assert.equal(stationVisible(c64.station,[],true),false);
- assert.equal(stationVisible({...c64.station,showEmpty:true},[],true),true);
- assert.equal(stationVisible({...c64.station,public:false,showEmpty:true},tracks,false),false);
+ assert.equal(stationVisible(c64.station,[],true),false);
+ assert.equal(stationVisible({...c64.station,public:false},tracks,false),false);
  assert.deepEqual(stationCandidates([],'format',[]),[]);
  setFormatCatalog([]);
 });

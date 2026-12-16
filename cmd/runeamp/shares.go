@@ -98,12 +98,12 @@ func (a *App) resolveShareRole(s shareRecord, role string) (shareView, error) {
 	}
 	a.mu.RUnlock()
 	var e error
-	v.Tracks, e = a.filterRightsRole(v.Tracks, role)
+	v.Tracks, e = a.filterAccessRole(v.Tracks, role)
 	v.complete = len(v.Tracks) == len(ids)
 	if e != nil {
 		return v, e
 	}
-	if a.rightsEnabled && len(v.Tracks) == 0 {
+	if a.accessEnabled && len(v.Tracks) == 0 {
 		return v, sql.ErrNoRows
 	}
 	if s.Kind == "track" {
@@ -316,12 +316,12 @@ func (a *App) shareGet(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "Ссылка недоступна")
 		return
 	}
-	role := a.rightsRole(r)
+	role := a.accessRole(r)
 	if role == "admin" {
 		role = "listener"
 	}
 	v, e := a.resolveShareRole(s, role)
-	if e != nil && a.isRightsAdmin(r) {
+	if e != nil && a.isAccessAdmin(r) {
 		v, e = a.resolveShare(s)
 	}
 	if e != nil {

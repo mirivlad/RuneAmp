@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-func TestStationPlaybackUsesAuthenticatedAudience(t *testing.T) {
-	t.Setenv("RUNEAMP_INITIAL_PUBLICATION_POLICY", "private")
+func TestStationSimpleAccessAudience(t *testing.T) {
+	t.Setenv("RUNEAMP_INITIAL_MUSIC_ACCESS", "private")
 	a := setup(t)
 	a.db.SetMaxOpenConns(1)
 	ac, e := newAccounts(a.db, "admin", "password123")
@@ -17,7 +17,7 @@ func TestStationPlaybackUsesAuthenticatedAudience(t *testing.T) {
 		t.Fatal(e)
 	}
 	a.accounts = ac
-	for _, init := range []func() error{a.initRights, a.initClaims, a.initStations} {
+	for _, init := range []func() error{a.initSimpleAccess, a.initStations} {
 		if e = init(); e != nil {
 			t.Fatal(e)
 		}
@@ -38,6 +38,7 @@ func TestStationPlaybackUsesAuthenticatedAudience(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) { ac.auth(w, r, false) })
 	mux.HandleFunc("POST /register", func(w http.ResponseWriter, r *http.Request) { ac.auth(w, r, true) })
+	mux.HandleFunc("GET /stations", a.stationList(false))
 	mux.HandleFunc("GET /stations/{id}/tracks", a.stationTracks)
 	mux.HandleFunc("POST /stations/{id}/start", a.stationStart)
 	mux.HandleFunc("POST /preview", ac.require("admin", a.stationPreview))
@@ -101,15 +102,15 @@ func TestStationPlaybackUsesAuthenticatedAudience(t *testing.T) {
 	if w = call("GET", "/stations/test/tracks?audience=admin", "", nil); w.Code != 200 || w.Body.String() != "[]\n" {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	// A track licensed for listeners only is neither exposed to guests nor
+	// A track available for listeners only is neither exposed to guests nor
 	// excluded for authenticated listeners.
 	w = httptest.NewRecorder()
-	a.rightsPolicy(w, httptest.NewRequest("PUT", "/policy", strings.NewReader(`{"guest":{"licenses":[]},"listener":{"licenses":["CC0-1.0"]}}`)))
+	a.musicAccessPolicy(w, httptest.NewRequest("PUT", "/policy", strings.NewReader(`{"visibility":"registered"}`)))
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	w = httptest.NewRecorder()
-	a.rightsEdit(w, httptest.NewRequest("PATCH", "/rights", strings.NewReader(`{"ids":["`+trackID("music", "one.pt3")+`"],"license":"CC0-1.0","visibility":"registered","evidence":"fixture"}`)))
+	a.musicAccessTracks(w, httptest.NewRequest("PATCH", "/access", strings.NewReader(`{"ids":["`+trackID("music", "two.pt3")+`"],"visibility":"private"}`)))
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -117,6 +118,11 @@ func TestStationPlaybackUsesAuthenticatedAudience(t *testing.T) {
 		cookie *http.Cookie
 		count  int
 	}{{nil, 0}, {listener, 1}, {admin, 2}} {
+		w = call("GET", "/stations", "", v.cookie)
+		var stations []Station
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &stations) != nil || (len(stations) > 0) != (v.count > 0) {
+			t.Fatal(w.Code, w.Body.String())
+		}
 		w = call("GET", "/stations/test/tracks", "", v.cookie)
 		var tracks []Track
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &tracks) != nil || len(tracks) != v.count {

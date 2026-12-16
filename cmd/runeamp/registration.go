@@ -423,7 +423,7 @@ func (a *Accounts) registrationSummary(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка БД")
 		return
 	}
-	c := rightsMailConfig()
+	c := mailConfig()
 	respond(w, map[string]any{"pending": n, "queued": queued, "failed": failed, "smtpEnabled": registrationNotifyEnabled() && c.enabled() && c.validate() == nil})
 }
 
