@@ -86,7 +86,7 @@ func TestStationOrderingAndLegacyConfig(t *testing.T) {
 	if _, e := a.db.Exec("INSERT INTO stations(id,config,public) VALUES(?,?,1)", legacy.ID, string(raw)); e != nil {
 		t.Fatal(e)
 	}
-	s := Station{Name: "C64", Public: true, Profile: "balanced", Family: "chiptune", Platform: "Commodore 64", Art: "SID", Color: "purple", HomeHidden: true, ShowEmpty: true, ThemeSlot: "zx"}
+	s := Station{Name: "C64", Public: true, Profile: "balanced", Family: "chiptune", Platform: "Commodore 64", Art: "SID", Color: "purple", HomeHidden: true, ThemeSlot: "zx"}
 	b, _ := json.Marshal(s)
 	w := httptest.NewRecorder()
 	a.stationSave(w, httptest.NewRequest("PUT", "/api/admin/stations", strings.NewReader(string(b))))
@@ -108,7 +108,7 @@ func TestStationOrderingAndLegacyConfig(t *testing.T) {
 	w = httptest.NewRecorder()
 	a.stationList(true)(w, httptest.NewRequest("GET", "/api/stations", nil))
 	var out []Station
-	if json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out) != 2 || out[0].ID != s.ID || !out[0].HomeHidden || out[0].ShowEmpty || out[1].Name != legacy.Name || out[1].HomeHidden {
+	if json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out) != 2 || out[0].ID != s.ID || !out[0].HomeHidden || out[1].Name != legacy.Name || out[1].HomeHidden {
 		t.Fatal(w.Body.String())
 	}
 	// Reopening never inserts preset stations.

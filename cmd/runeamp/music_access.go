@@ -42,14 +42,6 @@ func musicAccessAllowed(role string, levels ...string) bool {
 	}
 }
 
-// A fresh configuration is private. Existing databases stay in legacy mode
-// until the administrator explicitly selects the new access policy.
-func (a *App) initMusicAccess() error {
-	_, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS music_access_config(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT 'private');
- INSERT OR IGNORE INTO music_access_config(id, enabled, visibility) VALUES(1,0,'private');`)
-	return err
-}
-
 func (a *App) musicAccessPolicy(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPut {
 		var p struct {
@@ -76,7 +68,7 @@ func (a *App) musicAccessPolicy(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"enabled": enabled, "visibility": visibility})
 }
 
-// Only visibility changes; legacy fields are retained for rollback.
+// Only visibility changes; historical data is not modified.
 func (a *App) musicAccessTracks(w http.ResponseWriter, r *http.Request) {
 	var p struct {
 		IDs        []string `json:"ids"`
@@ -116,7 +108,7 @@ func (a *App) musicAccessTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	for id := range records {
-		_, err = tx.Exec(`INSERT INTO publication_rights(track_id,license,evidence,visibility,sha256,credit) VALUES(?,'unknown','',?,'','') ON CONFLICT(track_id) DO UPDATE SET visibility=excluded.visibility`, id, p.Visibility)
+		_, err = tx.Exec(`INSERT INTO music_access_tracks(track_id,visibility) VALUES(?,?) ON CONFLICT(track_id) DO UPDATE SET visibility=excluded.visibility`, id, p.Visibility)
 		if err != nil {
 			fail(w, 500, "Ошибка БД")
 			return
@@ -132,25 +124,55 @@ func (a *App) musicAccessTracks(w http.ResponseWriter, r *http.Request) {
 // initSimpleAccess is the production startup path. An inactive old policy
 // becomes private, not an implicit grant of access. Historical records remain.
 func (a *App) initSimpleAccess() error {
-	if _, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS publication_rights(track_id TEXT PRIMARY KEY,license TEXT NOT NULL,evidence TEXT NOT NULL,visibility TEXT NOT NULL,sha256 TEXT NOT NULL,credit TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS publication_folders(source TEXT NOT NULL,path TEXT NOT NULL,visibility TEXT NOT NULL,recursive INTEGER NOT NULL,PRIMARY KEY(source,path));`); err != nil {
+	tx, err := a.db.Begin()
+	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
 	initial := env("RUNEAMP_INITIAL_MUSIC_ACCESS", "private")
 	if initial != "public" && initial != "registered" {
 		initial = "private"
 	}
-	if _, err := a.db.Exec("CREATE TABLE IF NOT EXISTS music_access_config(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL DEFAULT 1,visibility TEXT NOT NULL DEFAULT 'private')"); err != nil {
+	var legacy int
+	if err = tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('publication_policy','publication_rights')").Scan(&legacy); err != nil {
 		return err
 	}
-	if _, err := a.db.Exec("INSERT OR IGNORE INTO music_access_config(id,enabled,visibility) VALUES(1,1,?)", initial); err != nil {
+	if legacy > 0 {
+		initial = "private"
+	}
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS publication_folders(source TEXT NOT NULL,path TEXT NOT NULL,visibility TEXT NOT NULL,recursive INTEGER NOT NULL,PRIMARY KEY(source,path));
+ CREATE TABLE IF NOT EXISTS music_access_config(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL DEFAULT 1,visibility TEXT NOT NULL DEFAULT 'private');
+ CREATE TABLE IF NOT EXISTS music_access_tracks(track_id TEXT PRIMARY KEY,visibility TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS music_access_migrations(id INTEGER PRIMARY KEY);`); err != nil {
 		return err
 	}
-	if _, err := a.db.Exec("UPDATE music_access_config SET enabled=1,visibility='private' WHERE enabled=0"); err != nil {
+	if _, err = tx.Exec("INSERT OR IGNORE INTO music_access_config(id,enabled,visibility) VALUES(1,1,?)", initial); err != nil {
 		return err
 	}
-	a.simpleAccessOnly = true
-	a.rightsEnabled = true
+	if _, err = tx.Exec("UPDATE music_access_config SET enabled=1,visibility='private' WHERE enabled=0"); err != nil {
+		return err
+	}
+	var migrated, oldTracks int
+	if err = tx.QueryRow("SELECT count(*) FROM music_access_migrations WHERE id=1").Scan(&migrated); err != nil {
+		return err
+	}
+	if migrated == 0 {
+		if err = tx.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='publication_rights'").Scan(&oldTracks); err != nil {
+			return err
+		}
+		if oldTracks > 0 {
+			if _, err = tx.Exec("INSERT OR IGNORE INTO music_access_tracks(track_id,visibility) SELECT track_id,CASE WHEN visibility IN ('inherit','private','registered','public') THEN visibility ELSE 'private' END FROM publication_rights"); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec("INSERT INTO music_access_migrations VALUES(1)"); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	a.accessEnabled = true
 	return nil
 }
 
@@ -163,7 +185,7 @@ func (a *App) musicAccessDetails(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Некорректный список треков")
 		return
 	}
-	c, err := a.publicationCatalog()
+	c, err := a.accessCatalog()
 	if err != nil {
 		fail(w, 500, "Ошибка доступа")
 		return

@@ -33,9 +33,6 @@ func yearTag(s string) string {
 	return s[:4]
 }
 func putTag(m *Metadata, key, value string) {
-	if m.licenseTags != nil {
-		collectEmbeddedLicense(m.licenseTags, key, value)
-	}
 	value = safeTag(value)
 	if value == "" {
 		return

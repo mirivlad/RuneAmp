@@ -27,7 +27,6 @@ var errZXMissing = errors.New("Оригинал недоступен")
 var errZXTooLarge = errors.New("ZX-Art: превышен размер ответа")
 
 type zxRecord struct {
-	License       json.RawMessage `json:"license,omitempty"`
 	ID            int64           `json:"id"`
 	Title         string          `json:"title"`
 	InternalTitle string          `json:"internalTitle"`
@@ -60,9 +59,20 @@ type zxClient struct {
 	last   time.Time
 }
 
+// Allow only same-origin HTTPS redirects for the metadata client.
+func zxRedirect(r *http.Request, via []*http.Request) error {
+	if len(via) == 0 || len(via) > 4 || r.Method != "GET" || r.URL.Scheme != "https" || r.URL.User != nil || r.URL.Port() != "" || r.URL.Hostname() != "zxart.ee" {
+		return http.ErrUseLastResponse
+	}
+	first := via[0]
+	if first.Header.Get("Authorization") != "" || first.URL.Scheme != "https" || first.URL.User != nil || first.URL.Port() != "" || first.URL.Hostname() != "zxart.ee" {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
 func newZXClient() *zxClient {
 	c := &http.Client{Timeout: 30 * time.Second}
-	c.CheckRedirect = archiveRedirect
+	c.CheckRedirect = zxRedirect
 	return &zxClient{client: c, origin: zxOrigin, delay: time.Second}
 }
 func (c *zxClient) fetch(ctx context.Context, u string, limit int64) ([]byte, error) {

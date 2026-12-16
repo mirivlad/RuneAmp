@@ -80,7 +80,7 @@ func (a *App) deleteEntry(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Не удалось удалить всё содержимое. Список обновлён; проверьте права доступа.")
 		return
 	}
-	if p.Directory && a.rightsEnabled {
+	if p.Directory && a.accessEnabled {
 		if _, err := a.db.Exec("DELETE FROM publication_folders WHERE source=? AND (path=? OR substr(path,1,length(?)+1)=?||'/')", p.Source, p.Path, p.Path, p.Path); err != nil {
 			log.Printf("folder rights cleanup: %v", err)
 			fail(w, 500, "Папка удалена, но не удалось очистить правила публикации")

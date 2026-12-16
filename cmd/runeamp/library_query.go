@@ -64,7 +64,7 @@ func (a *App) resolveTracks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.RUnlock()
-	ts, ok := a.filterRequestRights(w, r, ts)
+	ts, ok := a.filterRequestAccess(w, r, ts)
 	if !ok {
 		return
 	}
@@ -84,8 +84,6 @@ func trackParent(t Track) string {
 func queryNorm(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 func trackField(t Track, k string) string {
 	switch k {
-	case "license":
-		return t.License
 	case "author":
 		return t.Author
 	case "format":
@@ -103,19 +101,19 @@ func trackField(t Track, k string) string {
 }
 func validGroup(k string) bool {
 	switch k {
-	case "author", "format", "platform", "chip", "group", "year", "license":
+	case "author", "format", "platform", "chip", "group", "year":
 		return true
 	}
 	return false
 }
 
 type libraryQuery struct {
-	Query      string    `json:"query"`
-	Source     string    `json:"source"`
-	Folder     string    `json:"folder"`
-	Recursive  bool      `json:"recursive"`
-	Format     string    `json:"format"`
-	License    string    `json:"license"`
+	Query     string `json:"query"`
+	Source    string `json:"source"`
+	Folder    string `json:"folder"`
+	Recursive bool   `json:"recursive"`
+	Format    string `json:"format"`
+
 	GroupField string    `json:"groupField"`
 	GroupKey   *string   `json:"groupKey"`
 	IDs        *[]string `json:"ids"`
@@ -124,10 +122,6 @@ type libraryQuery struct {
 func (a *App) queryLibrary(w http.ResponseWriter, r *http.Request) {
 	var q libraryQuery
 	if !readQuery(w, r, &q, 4<<20) {
-		return
-	}
-	if q.License != "" && !validLicense(q.License) {
-		fail(w, 400, "Неизвестная лицензия")
 		return
 	}
 	if len(q.Query) > 4096 || len(q.Folder) > 4096 || q.GroupKey != nil && !validGroup(q.GroupField) || q.IDs != nil && len(*q.IDs) > 100000 {
@@ -157,7 +151,7 @@ func (a *App) queryLibrary(w http.ResponseWriter, r *http.Request) {
 		ts = append(ts, t)
 	}
 	a.mu.RUnlock()
-	ts, ok := a.filterRequestRights(w, r, ts)
+	ts, ok := a.filterRequestAccess(w, r, ts)
 	if !ok {
 		return
 	}
@@ -168,9 +162,6 @@ func (a *App) queryLibrary(w http.ResponseWriter, r *http.Request) {
 	query := queryNorm(q.Query)
 	out := ts[:0]
 	for _, t := range ts {
-		if q.License != "" && t.License != q.License {
-			continue
-		}
 		if q.GroupKey != nil && queryNorm(trackField(t, q.GroupField)) != *q.GroupKey {
 			continue
 		}
@@ -203,7 +194,7 @@ func (a *App) libraryTree(w http.ResponseWriter, r *http.Request) {
 	}
 	root := node("", "Корень", "")
 	fmts := map[string]bool{}
-	ts, ok := a.filterRequestRights(w, r, a.trackSnapshot())
+	ts, ok := a.filterRequestAccess(w, r, a.trackSnapshot())
 	if !ok {
 		return
 	}
@@ -254,7 +245,7 @@ func (a *App) libraryGroups(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Неизвестная группа")
 		return
 	}
-	ts, ok := a.filterRequestRights(w, r, a.trackSnapshot())
+	ts, ok := a.filterRequestAccess(w, r, a.trackSnapshot())
 	if !ok {
 		return
 	}
@@ -368,7 +359,7 @@ func (a *App) stationTracks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	role := a.rightsRole(r)
+	role := a.accessRole(r)
 	ts, e := a.selectStationRole(s, role)
 	if e != nil {
 		fail(w, 500, "Ошибка метаданных")
@@ -410,7 +401,7 @@ func (a *App) personalRadio(w http.ResponseWriter, r *http.Request) {
 		t     Track
 		score float64
 	}
-	ts, ok := a.filterRequestRights(w, r, a.trackSnapshot())
+	ts, ok := a.filterRequestAccess(w, r, a.trackSnapshot())
 	if !ok {
 		return
 	}
@@ -524,7 +515,7 @@ func (a *App) libraryPaths(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.RUnlock()
-	ts, e := a.filterRights(ts, true)
+	ts, e := a.filterAccess(ts, true)
 	if e != nil {
 		fail(w, 500, "Ошибка политики публикации")
 		return
@@ -544,7 +535,7 @@ func (a *App) selectStation(s Station) ([]Track, error) {
 	return a.selectStationRole(s, role)
 }
 func (a *App) selectStationRole(s Station, role string) ([]Track, error) {
-	ts, e := a.filterRightsRole(a.trackSnapshot(), role)
+	ts, e := a.filterAccessRole(a.trackSnapshot(), role)
 	if e != nil {
 		return nil, e
 	}
@@ -581,7 +572,7 @@ func (a *App) stationPreview(w http.ResponseWriter, r *http.Request) {
 	// Keep the default public preview for existing callers.
 	var ts []Track
 	var e error
-	adminPreview := r.URL.Query().Get("audience") == "admin" && a.isRightsAdmin(r)
+	adminPreview := r.URL.Query().Get("audience") == "admin" && a.isAccessAdmin(r)
 	if adminPreview {
 		ts, e = a.selectStationRole(s, "admin")
 	} else {
@@ -601,10 +592,10 @@ func (a *App) stationPreview(w http.ResponseWriter, r *http.Request) {
 			counts["listenerCount"] = 0
 			if s.Public {
 				for _, t := range ts {
-					if !a.rightsEnabled || t.PublicAllowed {
+					if !a.accessEnabled || t.PublicAllowed {
 						counts["guestCount"]++
 					}
-					if !a.rightsEnabled || t.ListenerAllowed {
+					if !a.accessEnabled || t.ListenerAllowed {
 						counts["listenerCount"]++
 					}
 				}
@@ -636,7 +627,7 @@ func (a *App) stationCounts(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Ошибка БД")
 		return
 	}
-	ts, e := a.filterRights(a.trackSnapshot(), true)
+	ts, e := a.filterAccess(a.trackSnapshot(), true)
 	if e != nil {
 		fail(w, 500, "Ошибка политики публикации")
 		return
@@ -646,11 +637,11 @@ func (a *App) stationCounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	counts := map[string]int{}
-	own := r.URL.Query().Get("audience") == "admin" && a.isRightsAdmin(r)
+	own := r.URL.Query().Get("audience") == "admin" && a.isAccessAdmin(r)
 	for _, s := range stations {
 		n := 0
 		for _, t := range ts {
-			if (own || !a.rightsEnabled || !s.Public || t.PublicAllowed) && stationMatches(t, s) {
+			if (own || !a.accessEnabled || !s.Public || t.PublicAllowed) && stationMatches(t, s) {
 				n++
 			}
 		}

@@ -20,7 +20,7 @@ func validListenerEmail(s string) bool {
 	return e == nil && a.Address == s && strings.Contains(s, "@")
 }
 func emailVerificationAvailable() bool {
-	c := rightsMailConfig()
+	c := mailConfig()
 	return c.enabled() && c.validate() == nil
 }
 func (a *Accounts) verifyEmail(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +154,7 @@ func (a *Accounts) startEmailVerification() {
 	if !emailVerificationAvailable() {
 		return
 	}
-	config := rightsMailConfig()
+	config := mailConfig()
 	go func() {
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()

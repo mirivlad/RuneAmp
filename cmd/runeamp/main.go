@@ -31,8 +31,6 @@ type MetadataOrigin struct {
 	Method  string `json:"method"`
 }
 type Track struct {
-	LicenseCredit   string                    `json:"licenseCredit,omitempty"`
-	License         string                    `json:"license,omitempty"`
 	ListenerAllowed bool                      `json:"listenerAllowed"`
 	PublicAllowed   bool                      `json:"publicAllowed"`
 	MetadataOrigins map[string]MetadataOrigin `json:"metadataOrigins,omitempty"`
@@ -54,36 +52,27 @@ type Playlist struct {
 	IDs  []string `json:"ids"`
 }
 type App struct {
-	dataDir            string
-	claimsEnabled      bool
-	rightsMailWake     chan struct{}
-	rightsLookupMu     sync.Mutex
-	rightsCatalogMu    sync.Mutex
-	rightsCatalogJob   rightsCatalogJob
-	rightsSearchMu     sync.Mutex
-	rightsSearchCancel context.CancelFunc
-	rightsSearchRateMu sync.Mutex
-	rightsSearchRate   rightsStageRate
-	rightsCopyMu       sync.Mutex
-	accounts           *Accounts
-	rightsEnabled      bool
-	simpleAccessOnly   bool
-	roots              map[string]*os.Root
-	mu                 sync.RWMutex
-	scanMu             sync.Mutex
-	zxMu               sync.Mutex
-	zxCancel           context.CancelFunc
-	zxStop             string
-	archiveMu          sync.Mutex
-	archiveJob         *archiveJob
-	duplicateMu        sync.Mutex
-	duplicateJob       *duplicateJob
-	tracks             map[string]Track
-	db                 *sql.DB
-	slots              chan struct{}
-	uploadSlots        chan struct{}
-	musicWritable      bool
-	pathIDs            map[string]string
+	dataDir string
+
+	accounts      *Accounts
+	accessEnabled bool
+
+	roots         map[string]*os.Root
+	mu            sync.RWMutex
+	scanMu        sync.Mutex
+	zxMu          sync.Mutex
+	zxCancel      context.CancelFunc
+	zxStop        string
+	archiveMu     sync.Mutex
+	archiveJob    *archiveJob
+	duplicateMu   sync.Mutex
+	duplicateJob  *duplicateJob
+	tracks        map[string]Track
+	db            *sql.DB
+	slots         chan struct{}
+	uploadSlots   chan struct{}
+	musicWritable bool
+	pathIDs       map[string]string
 }
 
 const maxUpload = 256 << 20
@@ -177,7 +166,7 @@ func (a *App) library(w http.ResponseWriter, r *http.Request) {
 		ts = append(ts, t)
 	}
 	a.mu.RUnlock()
-	ts, ok := a.filterRequestRights(w, r, ts)
+	ts, ok := a.filterRequestAccess(w, r, ts)
 	if !ok {
 		return
 	}
@@ -449,9 +438,9 @@ func (a *App) playlists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows.Close()
-	if a.rightsEnabled && !a.isRightsAdmin(r) {
+	if a.accessEnabled && !a.isAccessAdmin(r) {
 		// Resolve only the IDs actually referenced by public playlists, preserving
-		// ordering and virtual subsongs. New exact copies blocked by hash are hidden.
+		// ordering and virtual subsongs.
 		candidates := []Track{}
 		seen := map[string]bool{}
 		a.mu.RLock()
@@ -467,9 +456,9 @@ func (a *App) playlists(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.mu.RUnlock()
-		allowed, e := a.filterRightsRole(candidates, a.rightsRole(r))
+		allowed, e := a.filterAccessRole(candidates, a.accessRole(r))
 		if e != nil {
-			fail(w, 500, "Ошибка политики публикации")
+			fail(w, 500, "Ошибка доступа")
 			return
 		}
 		ids := map[string]bool{}
@@ -620,8 +609,8 @@ func main() {
 	mux.HandleFunc("PUT /api/admin/music-access", accounts.require("admin", a.musicAccessPolicy))
 	mux.HandleFunc("PATCH /api/admin/music-access/tracks", accounts.require("admin", a.musicAccessTracks))
 	mux.HandleFunc("POST /api/admin/music-access/details", accounts.require("admin", a.musicAccessDetails))
-	mux.HandleFunc("GET /api/admin/music-access/folder", accounts.require("admin", a.folderRights))
-	mux.HandleFunc("PUT /api/admin/music-access/folder", accounts.require("admin", a.folderRights))
+	mux.HandleFunc("GET /api/admin/music-access/folder", accounts.require("admin", a.folderAccessAPI))
+	mux.HandleFunc("PUT /api/admin/music-access/folder", accounts.require("admin", a.folderAccessAPI))
 	mux.HandleFunc("GET /api/library", a.library)
 	mux.HandleFunc("POST /api/library/resolve", a.resolveTracks)
 	mux.HandleFunc("GET /api/library/info/{id}", a.trackInfo)
@@ -721,7 +710,6 @@ func main() {
 	server := &http.Server{Addr: env("RUNEAMP_LISTEN", ":8080"), Handler: guard(mux, "", ""), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	accounts.startRegistrationMail()
 	accounts.startEmailVerification()
-	// License searches are no longer resumed at startup.
 	log.Printf("RuneAmp listening on %s", server.Addr)
 	log.Fatal(server.ListenAndServe())
 }

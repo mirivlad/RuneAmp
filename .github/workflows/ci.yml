@@ -48,9 +48,9 @@ jobs:
       - name: Build isolated server for sharing regression
         run: go build -o "$RUNNER_TEMP/runeamp-sharing-test" ./cmd/runeamp
       - name: Music access and radio regression
-        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/publication-rights.cjs
+        run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/music-access.cjs
       - name: Music access and radio regression (Firefox)
-        run: RIGHTS_TEST_BROWSER=firefox PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/publication-rights.cjs
+        run: RIGHTS_TEST_BROWSER=firefox PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/music-access.cjs
       - name: Administrative navigation, layout and retro decoding (Chromium)
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" RUNEAMP_TEST_BIN="$RUNNER_TEMP/runeamp-sharing-test" node web/tests/admin-layout.cjs
       - name: Administrative navigation, layout and retro decoding (Firefox)
