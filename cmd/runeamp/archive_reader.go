@@ -215,7 +215,16 @@ func (z *zipImport) readArchive(f *os.File, name, prefix string, depth int) erro
 		}
 		nested := archiveSuffix(rel) != ""
 		_, audio := formats[strings.ToLower(strings.TrimPrefix(path.Ext(rel), "."))]
-		if !nested && (!audio || size > maxUpload) {
+		doc := !nested && releaseDocument(rel) && size > 0 && size <= maxReleaseDocument
+		if doc {
+			target = releaseDocumentTarget(target)
+			room, err := z.releaseDocumentRoom(target)
+			if err != nil {
+				return err
+			}
+			doc = room
+		}
+		if !nested && (!audio && !doc || size > maxUpload) {
 			z.report.Skipped++
 			if _, e = z.consume(src, io.Discard, size, z.budget); e != nil {
 				return e
@@ -233,6 +242,8 @@ func (z *zipImport) readArchive(f *os.File, name, prefix string, depth int) erro
 		limit := int64(maxUpload)
 		if nested {
 			limit = z.limits.upload
+		} else if doc {
+			limit = maxReleaseDocument
 		}
 		if size >= 0 {
 			e = spaceCheck(dst, size)
@@ -250,11 +261,11 @@ func (z *zipImport) readArchive(f *os.File, name, prefix string, depth int) erro
 			e = z.extractNamed(dst, n, rel, path.Dir(target), depth+1)
 		}
 		if e == nil && !nested {
-			if _, ok = makeTrack("music", target, n); !ok {
+			if _, ok = makeTrack("music", target, n); !doc && !ok {
 				z.report.Skipped++
 			} else {
 				if e = dst.Chmod(0644); e == nil {
-					e = z.publishEntry(temp, target, n)
+					e = z.publishEntry(temp, target, n, doc)
 				}
 			}
 		}
@@ -275,7 +286,7 @@ func (z *zipImport) readArchive(f *os.File, name, prefix string, depth int) erro
 		}
 	}
 }
-func (z *zipImport) publishEntry(temp, target string, n int64) error {
+func (z *zipImport) publishEntry(temp, target string, n int64, doc bool) error {
 	if _, e := z.root.Lstat(target); e == nil {
 		z.report.Duplicates++
 		return nil
@@ -307,7 +318,11 @@ func (z *zipImport) publishEntry(temp, target string, n int64) error {
 		}
 		return e
 	}
-	z.report.Tracks++
+	if doc {
+		z.report.Documents++
+	} else {
+		z.report.Tracks++
+	}
 	z.report.Bytes += n
 	return nil
 }

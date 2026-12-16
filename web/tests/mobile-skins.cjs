@@ -11,6 +11,11 @@ const skins=()=>['a','b','broken'].map(id=>({id,name:id,size:archives[id]?.lengt
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');const json=x=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(x))};
  if(selectiveLibrary(req,res,u,tracks,json))return;
  if(u.pathname==='/api/library')return json(tracks);
+ if(u.pathname.startsWith('/api/library/info/')){
+  const t=tracks.find(t=>t.id===u.pathname.split('/').pop());
+  if(!t){res.statusCode=404;return json({error:'Unknown track'})}
+  return json({...t,title:'Information fixture',license:'unknown',state:'identified',sources:[{provider:'ModLand',method:'По MD5',status:'identity',url:'https://modland.com/pub/example.pt3'}]});
+ }
  if(u.pathname==='/api/me')return json({role:'guest',name:''});
  if(u.pathname==='/api/skins')return json(skins());
  if(u.pathname.startsWith('/api/skins/')){const a=archives[u.pathname.split('/').pop()];if(!a){res.statusCode=404;return res.end()}res.setHeader('content-type','application/zip');return res.end(a)}
@@ -27,8 +32,18 @@ try{
  const waitSkin=async(s,explicit)=>p.waitForFunction(([s,e])=>{const v=JSON.parse(localStorage.getItem('runeamp-visual-v1')||'{}');return v.skin===s&&v.explicit===e&&document.querySelector('#playerWindow').classList.contains('imported-skin')===s.startsWith('server:')},[s,explicit]);
  const open=()=>p.locator('#openPlayer').click(),settings=()=>p.locator('#wszShowSettings').click();
  const checkLayout=async()=>{const l=await p.evaluate(()=>{const q=document.querySelector('#queue'),w=document.querySelector('#playerWindow'),b=document.querySelector('#wszShowSettings'),r=b.getBoundingClientRect(),t=document.querySelector(w.classList.contains('imported-skin')?'#wszPanel':'#dragHandle').getBoundingClientRect(),v=visualViewport;return {queue:q.clientHeight,scroll:q.scrollHeight,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.id,top:t.top,headerBottom:t.bottom,headerLimit:document.querySelector('#playerTop').getBoundingClientRect().bottom,bottom:r.bottom,viewTop:v.offsetTop,viewBottom:v.offsetTop+v.height,windowBottom:w.getBoundingClientRect().bottom,scrollTop:w.scrollTop}});assert(l.queue>0&&l.queue<l.viewBottom-l.viewTop&&l.scroll>100000,JSON.stringify(l));assert.equal(l.hit,'wszShowSettings',JSON.stringify(l));assert(l.top>=l.viewTop-1&&l.headerBottom<=l.headerLimit+1&&l.bottom<=l.viewBottom+1&&l.windowBottom<=l.viewBottom+1&&l.scrollTop===0,JSON.stringify(l));};
+ const checkInfo=async(button)=>{
+  await p.locator('#'+button).click();
+  const dialog=p.locator('#rightsInfoDialog');
+  await dialog.locator('#rightsInfoTitle').getByText('Information fixture').waitFor();
+  await dialog.locator('#trackInfoSources').getByText('ModLand').waitFor();
+  const rect=await dialog.evaluate(d=>({left:d.getBoundingClientRect().left,right:d.getBoundingClientRect().right,width:innerWidth,overflow:d.scrollWidth>d.clientWidth+1}));
+  assert(rect.left>=0&&rect.right<=rect.width&&!rect.overflow,JSON.stringify(rect));
+  await dialog.locator('#rightsInfoClose').click();
+  assert(await dialog.isHidden());
+ };
  const checkSizes=async()=>{for(const viewport of [{width:360,height:640},{width:393,height:738},{width:412,height:860},{width:393,height:520}]){await p.setViewportSize(viewport);await p.waitForTimeout(100);await checkLayout()}};
- await p.goto(url);await p.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='27275');await waitSkin('silver',true);await open();
+ await p.goto(url);await p.waitForFunction(()=>document.querySelector('#playlistcount').textContent==='27275');await waitSkin('silver',true);await checkInfo('miniInfo');await open();await checkInfo('playerInfo');
  const currentVisible=()=>p.waitForFunction(()=>{const q=document.querySelector('#queue'),r=q.querySelector('.track.current');if(!r)return false;const a=q.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top>=a.top-1&&b.bottom<=a.bottom+1});
  await currentVisible();await p.locator('#queue').evaluate(e=>e.scrollTop=0);await p.waitForFunction(()=>document.querySelector('#queue').scrollTop===0);await p.locator('#minimize').click();await open();await currentVisible();
  await p.locator('#nativeSkinSettings').click();await p.locator('#autoFollow').uncheck();await p.locator('#nativeSkinSettings').click();await p.locator('#queue').evaluate(e=>e.scrollTop=0);await p.locator('#minimize').click();await open();await p.waitForTimeout(100);assert.equal(await p.locator('#queue').evaluate(e=>e.scrollTop),0);
@@ -39,7 +54,7 @@ try{
  await checkSizes();await p.setViewportSize({width:393,height:738});await p.locator('#queue').evaluate(e=>e.scrollTop=e.scrollHeight);await p.waitForFunction(()=>Array.from(document.querySelectorAll('#queue .track')).some(e=>e.textContent.includes('song27274')));
  await checkLayout();await p.locator('#nativeSkinSettings').click();await checkLayout();await p.locator('#skin').selectOption('default');await waitSkin('server:a',false);
  await settings();await p.locator('#skin').selectOption('server:broken');await p.waitForFunction(()=>document.querySelector('#playerNotice').textContent.includes('Скин недоступен'));await waitSkin('server:a',false);
- await p.locator('#skin').selectOption('server:b');await waitSkin('server:b',true);await checkSizes();await p.setViewportSize({width:393,height:738});await p.locator('#eqToggle').click();await settings();await checkLayout();await p.locator('#eqToggle').click();await settings();
+ await p.locator('#skin').selectOption('server:b');await waitSkin('server:b',true);await checkInfo('playerInfo');await checkSizes();await p.setViewportSize({width:393,height:738});await p.locator('#eqToggle').click();await settings();await checkLayout();await p.locator('#eqToggle').click();await settings();
  await p.locator('#wszMin').click();await open();await waitSkin('server:b',true);
  await settings();await p.locator('#skin').selectOption('default');await waitSkin('server:a',false);
  await p.locator('#wszMin').click();preferred='b';await open();await waitSkin('server:b',false);

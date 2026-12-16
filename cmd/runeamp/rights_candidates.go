@@ -72,7 +72,7 @@ func (a *App) rightsCandidates(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string][]licenseCandidate{}
 	// Reuse directory evidence across tracks in one batch.
-	cache := map[string]*licenseCandidate{}
+	cache := newRightsLocalCache()
 	for _, id := range ids {
 		a.mu.RLock()
 		t, ok := a.lookupTrackLocked(id)
@@ -85,7 +85,7 @@ func (a *App) rightsCandidates(w http.ResponseWriter, r *http.Request) {
 	respond(w, out)
 }
 
-func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate) []licenseCandidate {
+func (a *App) localRightsCandidates(t Track, cache *rightsLocalCache) []licenseCandidate {
 	out := []licenseCandidate{}
 	dir := path.Dir(t.Path)
 	stem := strings.TrimSuffix(t.Path, path.Ext(t.Path))
@@ -93,6 +93,7 @@ func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate)
 	// Release documentation often lives beside a module or one folder above
 	// it. Keep ancestor search bounded, and treat these texts as candidates.
 	for i := 0; i < 3; i++ {
+		out = append(out, a.importedReleaseCandidates(t, dir, cache)...)
 		for _, name := range []string{"LICENSE", "LICENSE.txt", "COPYING", "COPYING.txt", "license.txt", "README", "README.txt", "README.TXT", "README.md", "readme.txt", "FILE_ID.DIZ", "file_id.diz", "RELEASE.NFO", "release.nfo", "readme.1st"} {
 			paths = append(paths, path.Join(dir, name))
 		}
@@ -108,8 +109,8 @@ func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate)
 		}
 		seen[p] = true
 		key := t.Source + "\x00" + p
-		if _, exists := cache[key]; !exists {
-			cache[key] = nil
+		if _, exists := cache.files[key]; !exists {
+			cache.files[key] = nil
 			f, e := a.roots[t.Source].Open(p)
 			if e != nil {
 				continue
@@ -135,9 +136,9 @@ func (a *App) localRightsCandidates(t Track, cache map[string]*licenseCandidate)
 			if len([]rune(text)) > 1000 {
 				text = string([]rune(text)[:1000])
 			}
-			cache[key] = &licenseCandidate{License: license, Source: t.Source + "/" + p, Text: text}
+			cache.files[key] = &licenseCandidate{License: license, Source: t.Source + "/" + p, Text: text}
 		}
-		if c := cache[key]; c != nil {
+		if c := cache.files[key]; c != nil {
 			out = append(out, *c)
 		}
 	}

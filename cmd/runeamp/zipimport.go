@@ -28,6 +28,7 @@ const (
 type zipReport struct {
 	Path        string   `json:"path"`
 	Tracks      int      `json:"tracks"`
+	Documents   int      `json:"documents"`
 	Archives    int      `json:"archives"`
 	Duplicates  int      `json:"duplicates"`
 	Skipped     int      `json:"skipped"`
@@ -318,11 +319,25 @@ func (z *zipImport) extractZIP(archive *zip.Reader, prefix string, depth int) er
 			}
 			continue
 		}
-		if entry.UncompressedSize64 > uint64(maxUpload) {
+		doc := releaseDocument(rel)
+		limit := int64(maxUpload)
+		if doc {
+			limit = maxReleaseDocument
+			target = releaseDocumentTarget(target)
+			room, err := z.releaseDocumentRoom(target)
+			if err != nil {
+				return err
+			}
+			if !room {
+				z.report.Skipped++
+				continue
+			}
+		}
+		if entry.UncompressedSize64 > uint64(limit) || (doc && entry.UncompressedSize64 == 0) {
 			z.report.Skipped++
 			continue
 		}
-		if _, ok := makeTrack("music", target, int64(entry.UncompressedSize64)); !ok {
+		if _, ok := makeTrack("music", target, int64(entry.UncompressedSize64)); !doc && !ok {
 			z.report.Skipped++
 			continue
 		}
@@ -347,7 +362,7 @@ func (z *zipImport) extractZIP(archive *zip.Reader, prefix string, depth int) er
 		if e != nil {
 			return e
 		}
-		n, e := z.copyEntry(entry, dst, maxUpload)
+		n, e := z.copyEntry(entry, dst, limit)
 		ce := dst.Close()
 		if ce != nil {
 			return ce
@@ -372,7 +387,11 @@ func (z *zipImport) extractZIP(archive *zip.Reader, prefix string, depth int) er
 			z.warn(target, false, e)
 			continue
 		}
-		z.report.Tracks++
+		if doc {
+			z.report.Documents++
+		} else {
+			z.report.Tracks++
+		}
 		z.report.Bytes += n
 	}
 	return nil
@@ -525,6 +544,14 @@ func (a *App) importZIP(w http.ResponseWriter, r *http.Request) {
 				return e
 			}
 			if d.IsDir() {
+				// Only the importer creates this reserved hidden directory.
+				// It contains bounded plain documents, never playable tracks.
+				if d.Name() == releaseDocumentDir {
+					if !validDirectory(path.Join(full, path.Dir(p))) {
+						return errors.New("Слишком длинный путь")
+					}
+					return fs.SkipDir
+				}
 				return nil
 			}
 			if !validDirectory(path.Join(full, p)) {

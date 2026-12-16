@@ -92,7 +92,7 @@ func (a *App) rightsTrackKnown(ctx context.Context, id string) (bool, error) {
 	}
 	return lic != "" && lic != "unknown", e
 }
-func (a *App) prepareLocalRightsWork(ctx context.Context, id string, plan *rightsLookupPlan, cache map[string]*licenseCandidate) rightsLocalWork {
+func (a *App) prepareLocalRightsWork(ctx context.Context, id string, plan *rightsLookupPlan, cache *rightsLocalCache) rightsLocalWork {
 	w := rightsLocalWork{Result: rightsSearchResult{ID: id, State: "missing", Updated: time.Now().Unix()}}
 	t, f, e := a.get(id)
 	if e != nil {
@@ -214,7 +214,7 @@ func (a *App) finishRightsWork(ctx context.Context, w *rightsLocalWork, localOnl
 		}
 	}
 	if err == nil && ctx.Err() == nil {
-		latest := a.localRightsCandidates(t, map[string]*licenseCandidate{})
+		latest := a.localRightsCandidates(t, newRightsLocalCache())
 		current, ok := automaticRight(t, latest, res.External)
 		if !ok || current.License != v.License || current.Evidence != v.Evidence {
 			err = errors.New("Локальная лицензия изменилась")
@@ -248,7 +248,7 @@ func (a *App) runRightsSearchWithPlan(ctx context.Context, plan *rightsLookupPla
 		return e
 	}
 	a.startRightsStage("local", remaining)
-	cache := map[string]*licenseCandidate{}
+	cache := newRightsLocalCache()
 	// Complete the entire local phase before issuing any per-track network IO.
 	const batchSize = 128
 	for ctx.Err() == nil {
@@ -276,8 +276,8 @@ func (a *App) runRightsSearchWithPlan(ctx context.Context, plan *rightsLookupPla
 				batch = append(batch, item{work: rightsLocalWork{Result: rightsSearchResult{ID: id}}, skip: true})
 				continue
 			}
-			if len(cache) > 12000 {
-				cache = map[string]*licenseCandidate{}
+			if len(cache.files)+len(cache.releases)+cache.releaseCount > 12000 {
+				cache = newRightsLocalCache()
 			}
 			w := a.prepareLocalRightsWork(ctx, id, plan, cache)
 			if ctx.Err() != nil {
@@ -381,7 +381,7 @@ func (a *App) runRightsSearchWithPlan(ctx context.Context, plan *rightsLookupPla
 			stale = se != nil || st.ModTime().UnixNano() != w.Modified || st.Size() != w.Track.Size || rightsStageIdentity(t) != w.Identity
 		}
 		if stale {
-			w = a.prepareLocalRightsWork(ctx, id, plan, map[string]*licenseCandidate{})
+			w = a.prepareLocalRightsWork(ctx, id, plan, newRightsLocalCache())
 		}
 		if ctx.Err() != nil {
 			return nil

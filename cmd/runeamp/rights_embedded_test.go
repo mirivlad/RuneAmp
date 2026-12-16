@@ -32,7 +32,7 @@ func TestEmbeddedRightsAudioTags(t *testing.T) {
 			if !ok {
 				t.Fatal("track missing")
 			}
-			got := a.localRightsCandidates(tr, map[string]*licenseCandidate{})
+			got := a.localRightsCandidates(tr, newRightsLocalCache())
 			if len(got) != 1 || got[0].License != "CC-BY-4.0" || !strings.Contains(got[0].Source, "[тег ") {
 				t.Fatal(format, got)
 			}
