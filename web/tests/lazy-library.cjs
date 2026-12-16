@@ -18,7 +18,7 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-lazy-e2e-')),delay=ms=>
  const station={name:'ZX only',id:'',public:true,description:'',query:'',folder:'ZX',formats:['pt3'],author:'',platform:'',chip:'',group:'',year:'',profile:'random'};
  const st=await p.request.put(url+'/api/admin/stations',{headers,data:station}).then(r=>r.json());assert(st.id);
  const empty=await p.request.put(url+'/api/admin/stations',{headers,data:{...station,name:'Empty but published',folder:'Missing'}}).then(r=>r.json());assert(empty.id);
- await p.goto(url);await p.locator('#customStations button').filter({hasText:'ZX only'}).waitFor();await p.locator('#customStations button').filter({hasText:'Empty but published'}).waitFor();
+ await p.goto(url);await p.locator('#customStations button').filter({hasText:'ZX only'}).waitFor();assert.equal(await p.locator('#customStations button').filter({hasText:'Empty but published'}).count(),0);
  assert(!requests.some(s=>s.startsWith('/api/library')),'home must not fetch library');
  assert(await p.locator('#customStationsEmpty').isHidden());
  await p.locator('#customStations button').filter({hasText:'ZX only'}).click();await p.waitForFunction(()=>document.querySelector('#queuecount').textContent==='3 треков');
@@ -33,5 +33,5 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'runeamp-lazy-e2e-')),delay=ms=>
  await p.locator('#listsNav').click();await p.getByRole('button',{name:'Открыть Tiny list'}).click();await p.waitForFunction(()=>document.querySelector('#detailCount')?.textContent==='2 треков');
  assert(requests.includes('/api/library/resolve'));assert(!requests.includes('/api/library'));
  assert.deepEqual(errors,[]);
- console.log('PASS actual server: 2004 tracks; home has no library traffic, published empty station visible, station subset, root/folder/search queries, playlist resolve');
+ console.log('PASS actual server: 2004 tracks; home has no library traffic, published empty station hidden, station subset, root/folder/search queries, playlist resolve');
 }finally{await browser?.close();if(server){server.kill();await Promise.race([new Promise(r=>server.once('exit',r)),delay(1000)])}fs.rmSync(root,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exitCode=1});
