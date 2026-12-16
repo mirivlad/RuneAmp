@@ -107,6 +107,9 @@ type rightsQuerier interface {
 }
 
 func loadAudienceRights(q rightsQuerier, c *publicationCatalog, track *Track) error {
+	if err := q.QueryRow("SELECT enabled,visibility FROM music_access_config WHERE id=1").Scan(&c.simpleAccess, &c.accessDefault); err != nil {
+		return err
+	}
 	c.audiences = map[string]audiencePolicy{}
 	rows, e := q.Query("SELECT role,config FROM publication_audiences")
 	if e != nil {
@@ -210,6 +213,13 @@ func (c publicationCatalog) allowedTrack(t Track, role string) bool {
 		return true
 	}
 	base, _, ok := splitSongID(t.ID)
+	if c.simpleAccess {
+		if !ok {
+			return false
+		}
+		folder, _ := c.folderAccess(t.Source, path.Dir(t.Path))
+		return musicAccessAllowed(role, c.accessDefault, folder, c.right(t.ID).Visibility)
+	}
 	if !ok || c.targets[base] {
 		return false
 	}

@@ -20,12 +20,14 @@ type publicationRight struct {
 	Hash            string `json:"-"`
 }
 type publicationCatalog struct {
-	policy    string
-	records   map[string]publicationRight
-	blocked   map[int64]map[string]bool
-	targets   map[string]bool
-	audiences map[string]audiencePolicy
-	folders   map[string]folderRight
+	simpleAccess  bool
+	accessDefault string
+	policy        string
+	records       map[string]publicationRight
+	blocked       map[int64]map[string]bool
+	targets       map[string]bool
+	audiences     map[string]audiencePolicy
+	folders       map[string]folderRight
 }
 
 func validLicense(s string) bool {
@@ -55,6 +57,9 @@ func (a *App) initRights() error {
  CREATE TABLE IF NOT EXISTS rights_archive_cache(hash TEXT PRIMARY KEY,result TEXT NOT NULL,updated INTEGER NOT NULL);`)
 	if err == nil {
 		_, err = a.db.Exec("INSERT OR IGNORE INTO publication_policy VALUES(1,?)", initial)
+	}
+	if err == nil {
+		err = a.initMusicAccess()
 	}
 	if err == nil {
 		err = a.initAudienceRights()
@@ -165,6 +170,9 @@ func (a *App) rightsRole(r *http.Request) string {
 func (a *App) isRightsAdmin(r *http.Request) bool { return a.rightsRole(r) == "admin" }
 func (a *App) trackAudienceFlags(c publicationCatalog, t Track, buf *[]byte) (bool, bool) {
 	guest, listener := c.allowedTrack(t, "guest"), c.allowedTrack(t, "listener")
+	if c.simpleAccess {
+		return guest, listener
+	}
 	if (guest || listener) && len(c.blocked[t.Size]) > 0 {
 		if *buf == nil {
 			*buf = make([]byte, 128<<10)
@@ -248,6 +256,9 @@ func (a *App) mayServe(r *http.Request, t Track, f *os.File) bool {
 	c.records[id] = v
 	if !c.allowedTrack(t, role) {
 		return false
+	}
+	if c.simpleAccess {
+		return tx.Commit() == nil
 	}
 	blocked := map[string]bool{}
 	if a.claimsEnabled {
