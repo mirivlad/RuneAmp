@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,12 @@ func TestITWorkDeclaration(t *testing.T) {
 		{"conflict", body + "\n\nAll rights reserved.", false},
 		{"later-condition", body + "\n\nDo not redistribute.", false},
 		{"personal-only", body + "\n\nPersonal use only.", false},
+		{"prohibited", body + "\n\nRedistribution is prohibited.", false},
+		{"forbidden", body + "\n\nCopying forbidden.", false},
+		{"not-distributed", body + "\n\nThis is not to be distributed.", false},
+		{"private-only", body + "\n\nPrivate use only.", false},
+		{"russian-restriction", body + "\n\nРаспространение запрещено.", false},
+		{"do-not-share", body + "\n\nDo not share this song.", false},
 		{"wrong-title", "Other song\nby Example Artist\nlicensed under creative commons attribution-noncommercial-sharealike 3.0 international\nhttps://creativecommons.org/licenses/by-nc-sa/3.0/", false},
 		{"wrong-version", strings.Replace(body, "3.0 License", "4.0 License", 1), false},
 		{"additional-license", body + "\n\nSPDX-License-Identifier: CC0-1.0", false},
@@ -132,15 +139,28 @@ func TestRightsLibraryEmbeddedSample(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	total, examined, candidates, applied := 0, 0, 0, 0
+	limit := 25
+	if raw := os.Getenv("RUNEAMP_TEST_RIGHTS_SAMPLE_LIMIT"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			t.Fatal("invalid RUNEAMP_TEST_RIGHTS_SAMPLE_LIMIT")
+		}
+		limit = n
+	}
+	total, examined, candidates, applied, denied := 0, 0, 0, 0, 0
 	for _, format := range formats {
 		list := entries[format]
 		total += len(list)
 		sort.Slice(list, func(i, j int) bool { return list[i].key < list[j].key })
-		selected := list[:min(25, len(list))]
-		hits, grants := 0, 0
+		selected := list[:min(limit, len(list))]
+		hits, grants, inaccessible := 0, 0, 0
 		for _, e := range selected {
 			f, err := os.Open(e.path)
+			if os.IsPermission(err) {
+				inaccessible++
+				t.Logf("unreadable: %s", e.path)
+				continue
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,12 +187,13 @@ func TestRightsLibraryEmbeddedSample(t *testing.T) {
 				}
 			}
 		}
-		examined += len(selected)
+		examined += len(selected) - inaccessible
+		denied += inaccessible
 		candidates += hits
 		applied += grants
-		t.Logf("%s: %d/%d examined, %d with embedded rights language, %d work-level grants", format, len(selected), len(list), hits, grants)
+		t.Logf("%s: %d/%d examined, %d unreadable, %d with embedded rights language, %d work-level grants", format, len(selected)-inaccessible, len(list), inaccessible, hits, grants)
 	}
-	t.Logf("library sample: %d/%d files across selected formats, %d with rights language, %d recognized work-level declarations", examined, total, candidates, applied)
+	t.Logf("library sample: %d/%d files across selected formats, %d unreadable in sample, %d with rights language, %d recognized work-level declarations", examined, total, denied, candidates, applied)
 }
 
 func TestITWorkDeclarationOnlineConflict(t *testing.T) {
@@ -211,5 +232,13 @@ func TestITWorkDeclarationOnlineConflict(t *testing.T) {
 				t.Fatal(calls, v, tc.want)
 			}
 		})
+	}
+}
+
+func TestRetroRestrictionHint(t *testing.T) {
+	for _, text := range []string{"Redistribution prohibited", "Copying forbidden", "Распространение запрещено", "Do not share"} {
+		if got := retroLicenseHint(text); got != "unknown" {
+			t.Errorf("%q: got %q; want manual review", text, got)
+		}
 	}
 }

@@ -19,7 +19,7 @@ var itWorkBy = regexp.MustCompile(`(?i)^by (.{1,120})$`)
 var itWorkLicense = regexp.MustCompile(`(?i)^licensed under (?:a |the )?(.+)$`)
 var ccWorkURL = regexp.MustCompile(`^https://creativecommons\.org/licenses/(by(?:-nc-sa|-sa|-nc)?)/(1\.0|2\.0|2\.5|3\.0|4\.0)/?$`)
 var itBlankParagraph = regexp.MustCompile(`\n[ \t]*\n+`)
-var extraRightsWords = regexp.MustCompile(`(?i)\b(?:copyright|restriction[s]?|rights reserved|not licensed|not permitted|not allowed|no redistribution|no distribution|no copying|do not distribute|do not redistribute|no commercial use|personal use only|only for personal use|not for distribution|not for redistribution|contact (?:me|the author) for permission|unless authorized)\b`)
+var extraRightsWords = regexp.MustCompile(`(?i)\b(?:copyright|restriction[s]?|rights reserved|not licensed|not permitted|not allowed|no redistribution|no distribution|no copying|do not distribute|do not redistribute|no commercial use|personal use only|only for personal use|not for distribution|not for redistribution|contact (?:me|the author) for permission|unless authorized|prohibit\w*|forbid(?:den|s)?|not (?:to be )?(?:distributed|redistributed|copied|shared|released)|(?:distribution|redistribution|copying|sharing) (?:is )?(?:restricted|not allowed|not permitted|not authorized)|private use only|(?:do not|don\x27t) (?:copy|share|upload|publish)|(?:without|requires?) (?:prior |written |explicit )?(?:consent|authorization))\b|согласие автора|запрещено|запрет`)
 
 func itGrantLicense(text string) string {
 	fields := strings.Fields(text)

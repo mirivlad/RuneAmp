@@ -348,7 +348,7 @@ func retroLicenseHint(text string) string {
 	if lic := detectLicense(text); lic != "" {
 		return lic
 	}
-	if retroRightsWords.MatchString(text) {
+	if retroRightsWords.MatchString(text) || extraRightsWords.MatchString(text) {
 		return "unknown"
 	}
 	return ""
