@@ -1,0 +1,138 @@
+# Reviewed unfixable HIGH/CRITICAL findings in the final RuneAmp image.
+# Verified against https://security-tracker.debian.org/tracker/ on 2026-12-30:
+# Debian trixie has no fixed package version for these CVEs yet.
+# Reachability analysis and review procedure: docs/DOCKER-SECURITY.md.
+# Re-check before the expiry date and whenever Debian publishes a fix.
+vulnerabilities:
+  - id: CVE-2025-69720
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (infocmp CLI in ncurses); infocmp is not used by RuneAmp and the server does not read terminal input."
+  - id: CVE-2026-109089
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libXi); requires a malicious X server; the headless container has no X11 server or display."
+  - id: CVE-2026-109090
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libXi); requires a malicious X server; the headless container has no X11 server or display."
+  - id: CVE-2026-113351
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (expat XML parser); RuneAmp has no XML import path and ffmpeg runs with forced audio demuxers and -protocol_whitelist file,pipe."
+  - id: CVE-2026-115490
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (mbedTLS TLS client); RuneAmp uses Go crypto/tls and ffmpeg is restricted to -protocol_whitelist file,pipe, so mbedTLS handshake code is unreachable."
+  - id: CVE-2026-115506
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (expat XML parser); RuneAmp has no XML import path and ffmpeg runs with forced audio demuxers and -protocol_whitelist file,pipe."
+  - id: CVE-2026-116375
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (mbedTLS TLS client); RuneAmp uses Go crypto/tls and ffmpeg is restricted to -protocol_whitelist file,pipe, so mbedTLS handshake code is unreachable."
+  - id: CVE-2026-117610
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (expat XML parser); RuneAmp has no XML import path and ffmpeg runs with forced audio demuxers and -protocol_whitelist file,pipe."
+  - id: CVE-2026-118370
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (expat XML parser); RuneAmp has no XML import path and ffmpeg runs with forced audio demuxers and -protocol_whitelist file,pipe."
+  - id: CVE-2026-119373
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libsqlite3); RuneAmp uses pure-Go modernc.org/sqlite; libsqlite3 is linked only by unused base util-linux liblastlog2."
+  - id: CVE-2026-119374
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libsqlite3); RuneAmp uses pure-Go modernc.org/sqlite; libsqlite3 is linked only by unused base util-linux liblastlog2."
+  - id: CVE-2026-119379
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libsqlite3); RuneAmp uses pure-Go modernc.org/sqlite; libsqlite3 is linked only by unused base util-linux liblastlog2."
+  - id: CVE-2026-119586
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (sqlite3 shell .recover); sqlite3 CLI is not installed and RuneAmp uses pure-Go modernc.org/sqlite."
+  - id: CVE-2026-137717
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (krb5 KDC/kadmind); the container runs no KDC/kadmind and RuneAmp does not use Kerberos authentication."
+  - id: CVE-2026-137992
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (expat XML parser); RuneAmp has no XML import path and ffmpeg runs with forced audio demuxers and -protocol_whitelist file,pipe."
+  - id: CVE-2026-144713
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (krb5 KDC/kadmind); the container runs no KDC/kadmind and RuneAmp does not use Kerberos authentication."
+  - id: CVE-2026-144715
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (krb5 KDC/kadmind); the container runs no KDC/kadmind and RuneAmp does not use Kerberos authentication."
+  - id: CVE-2026-146838
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (glibc CP1255 wcrtomb/wcsrtombs overflow); the Go server is static (CGO_ENABLED=0) and no CP1255 conversion path is used for uploaded data."
+  - id: CVE-2026-154739
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libsqlite3 FTS5); RuneAmp uses pure-Go modernc.org/sqlite; libsqlite3 is linked only by unused base util-linux liblastlog2."
+  - id: CVE-2026-154740
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libsqlite3 FTS5); RuneAmp uses pure-Go modernc.org/sqlite; libsqlite3 is linked only by unused base util-linux liblastlog2."
+  - id: CVE-2026-16554
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (cJSON 32-bit-only integer overflow); image is amd64 and RuneAmp uses Go encoding/json instead of cJSON."
+  - id: CVE-2026-16742
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (systemd-homed local privilege escalation); the container does not run systemd-homed and runs one non-root UID 10001 process with cap_drop ALL."
+  - id: CVE-2026-29036
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (cJSON JSON Patch); RuneAmp uses Go encoding/json and does not call cJSON APIs."
+  - id: CVE-2026-37555
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libsndfile IMA ADPCM overflow); ffmpeg uses native codecs for RuneAmp formats, input is a local file descriptor with -protocol_whitelist file,pipe."
+  - id: CVE-2026-52490
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (tiffcrop CLI tool, not shipped by libtiff6); RuneAmp does not parse TIFF."
+  - id: CVE-2026-54369
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libacl pathname symlink traversal); archive reader streams entries without writing to the filesystem and the container has no untrusted local users."
+  - id: CVE-2026-6653
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libxml2 XML parser); RuneAmp restricts archive formats (no XAR) and uses forced audio demuxers with file/pipe protocol whitelist; residual risk accepted until Debian fix."
+  - id: CVE-2026-67215
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (cJSON recursion DoS); RuneAmp uses Go encoding/json and does not call cJSON APIs."
+  - id: CVE-2026-67216
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (cJSON comparison complexity); RuneAmp uses Go encoding/json and does not call cJSON APIs."
+  - id: CVE-2026-74860
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libxml2 Python bindings); Python and libxml2 bindings are not installed or used by RuneAmp."
+  - id: CVE-2026-76642
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (util-linux mount helpers); container runs without mount capabilities and never invokes util-linux helpers."
+  - id: CVE-2026-78408
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (util-linux nsenter); RuneAmp never invokes nsenter and runs non-root with cap_drop ALL."
+  - id: CVE-2026-78409
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (util-linux X-mount.subdir); container runs without mount capabilities and never invokes util-linux helpers."
+  - id: CVE-2026-78410
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (util-linux restricted bind mounts); container runs without mount capabilities and never invokes util-linux helpers."
+  - id: CVE-2026-86138
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libxml2 XML parser); RuneAmp restricts archive formats (no XAR) and uses forced audio demuxers with file/pipe protocol whitelist; residual risk accepted until Debian fix."
+  - id: CVE-2026-86140
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libxml2 XML parser); RuneAmp restricts archive formats (no XAR) and uses forced audio demuxers with file/pipe protocol whitelist; residual risk accepted until Debian fix."
+  - id: CVE-2026-86142
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libxml2 XML parser); RuneAmp restricts archive formats (no XAR) and uses forced audio demuxers with file/pipe protocol whitelist; residual risk accepted until Debian fix."
+  - id: CVE-2026-86143
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libxml2 XML parser); RuneAmp restricts archive formats (no XAR) and uses forced audio demuxers with file/pipe protocol whitelist; residual risk accepted until Debian fix."
+  - id: CVE-2026-86144
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libxml2 XML parser); RuneAmp restricts archive formats (no XAR) and uses forced audio demuxers with file/pipe protocol whitelist; residual risk accepted until Debian fix."
+  - id: CVE-2026-87933
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (cJSON MergePatch); RuneAmp uses Go encoding/json and does not call cJSON APIs."
+  - id: CVE-2026-88806
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libX11); requires a malicious X server; the headless container has no X11 server or display."
+  - id: CVE-2026-88807
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (libXrender); requires a malicious X server; the headless container has no X11 server or display."
+  - id: CVE-2026-91094
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (dpkg quilt source package unpacking); no package installation or source unpacking happens in the runtime container."
+  - id: CVE-2026-9538
+    expired_at: 2027-06-30
+    statement: "Debian trixie unfixed (Perl Archive::Tar); RuneAmp never invokes perl and archive imports use the libarchive helper."

@@ -85,9 +85,38 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/chip-panel.cjs
       - name: Mobile queue and skin regression
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/mobile-skins.cjs
+  image-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build final image for vulnerability scan
+        run: docker build --pull -t runeamp:ci-scan .
+      - name: Fail on fixable vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: runeamp:ci-scan
+          version: v0.77.0
+          scanners: vuln
+          vuln-type: os,library
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+      - name: Fail on unreviewed HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: runeamp:ci-scan
+          version: v0.77.0
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          trivyignores: .trivyignore.yaml
+          exit-code: '1'
+          format: table
   image:
     if: github.event_name != 'pull_request'
-    needs: test
+    needs: [test, image-scan]
     runs-on: ubuntu-latest
     permissions:
       contents: read
