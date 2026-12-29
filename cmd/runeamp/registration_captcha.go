@@ -95,5 +95,8 @@ func (a *Accounts) checkCaptcha(id, answer string) bool {
 	defer a.captchaMu.Unlock()
 	c, ok := a.captchas[id]
 	delete(a.captchas, id)
-	return ok && time.Now().Before(c.Until) && subtle.ConstantTimeCompare([]byte(c.Digits), []byte(answer)) == 1
+	if id == "" || answer == "" || !ok {
+		return false
+	}
+	return time.Now().Before(c.Until) && subtle.ConstantTimeCompare([]byte(c.Digits), []byte(answer)) == 1
 }

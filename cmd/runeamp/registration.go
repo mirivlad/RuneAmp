@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -130,10 +129,7 @@ func (a *Accounts) allowRegistration(r *http.Request) bool {
 	}
 	// Never trust forwarded addresses supplied by clients. At a reverse
 	// proxy this intentionally limits the shared peer; configure nginx too.
-	peer, _, e := net.SplitHostPort(r.RemoteAddr)
-	if e != nil {
-		peer = r.RemoteAddr
-	}
+	peer := peerAddress(r)
 	if a.registrationPeers == nil {
 		a.registrationPeers = map[string]registrationAttempt{}
 	}
@@ -156,13 +152,15 @@ func (a *Accounts) allowRegistration(r *http.Request) bool {
 }
 
 type registerInput struct {
-	Name          string
-	Password      string
-	Invite        string
-	Website       string
-	CaptchaID     string
-	CaptchaAnswer string
-	Email         string
+	Name          string `json:"name"`
+	Password      string `json:"password"`
+	Invite        string `json:"invite"`
+	Website       string `json:"website"`
+	CaptchaID     string `json:"captchaID"`
+	CaptchaAnswer string `json:"captchaAnswer"`
+	Email         string `json:"email"`
+	Remember      bool   `json:"remember"`
+	RememberMe    *bool  `json:"rememberMe,omitempty"`
 }
 
 func (a *Accounts) register(w http.ResponseWriter, r *http.Request, p registerInput, id Identity) bool {

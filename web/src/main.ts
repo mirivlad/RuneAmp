@@ -440,13 +440,14 @@ handle.onpointermove=e=>{if(!drag||drag.pointer!==e.pointerId)return;win.style.l
 const end=(e:PointerEvent)=>{if(!drag||drag.pointer!==e.pointerId)return;drag=undefined;const b=win.getBoundingClientRect();try{localStorage.setItem('runeamp-window',JSON.stringify({x:b.left,y:b.top}))}catch{}};handle.onpointerup=end;handle.onpointercancel=end;handle.onlostpointercapture=end}
 bindDrag(el('dragHandle'));bindDrag(el('wszDrag'));bindDrag(el('chipDrag'));
 win.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();if(!el('chipPanel').hidden)setChipOpen(false,true);else showPlayer(false)}if(e.key==='Tab'&&mobile.matches&&!document.body.classList.contains('visual-docked-mobile')){const nodes=Array.from(win.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(n=>!n.hasAttribute('disabled')&&n.getClientRects().length>0);if(!nodes.length)return;if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes.at(-1)?.focus()}else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0].focus()}}});
-const auth=el<HTMLDialogElement>('authDialog');function openAuth(){el('authError').textContent='';input('loginPassword').value='';input('registrationInvite').value='';input('registrationEmail').value='';el<HTMLDetailsElement>('emailVerificationPanel').open=false;if(!auth.open)auth.showModal();btn('register').hidden=true;el('registrationHint').textContent='Загрузка настроек регистрации…';void refreshRegistrationInfo()}
+const auth=el<HTMLDialogElement>('authDialog');
+function openAuth(){authRegisterMode=false;registrationLoaded=false;el('authError').textContent='';input('loginPassword').value='';input('registrationInvite').value='';input('registrationEmail').value='';input('rememberMe').checked=false;el<HTMLDetailsElement>('emailVerificationPanel').open=false;clearCaptcha();el('registrationHint').textContent='Загрузка настроек регистрации…';paintAuthMode();if(!auth.open)auth.showModal();void refreshRegistrationInfo()}
 function applyRole(){
  const admin=identityReady&&identity.role==='admin',signed=identityReady&&identity.role!=='guest';
  btn('adminNav').hidden=!admin;btn('manageStations').hidden=btn('createStation').hidden=!admin;btn('playlistSelected').hidden=!signed;select('source').hidden=!admin;if(!admin)select('source').value='all';
  el('saveTools').hidden=!signed;select('saveScope').hidden=!admin;const publicOption=select('saveScope').options[1];publicOption.hidden=!admin;publicOption.disabled=!admin;if(!admin)select('saveScope').value='personal';
  btn('manageShares').hidden=!signed;btn('userNewList').hidden=!signed;select('listsScope').hidden=!signed;if(!signed)select('listsScope').value='public';else if(select('listsScope').value==='public'&&identity.role!=='guest')select('listsScope').value='all';
- el('personalHome').hidden=!signed;btn('account').textContent=signed?identity.name+' · Выйти':'Войти';installServiceIcons();
+ el('personalHome').hidden=!signed;btn('account').textContent=signed?identity.name+' · Выйти':'Войти';btn('passwordOpen').hidden=identity.role!=='listener';if(identity.role!=='listener'&&el<HTMLDialogElement>('passwordDialog').open)el<HTMLDialogElement>('passwordDialog').close();installServiceIcons();
  btn('radioPersonal').title='Предпочтения сохраняются в этом браузере';btn('favorites').title=btn('recent').title='Данные сохраняются в этом браузере';
 }
 async function setIdentity(id:Identity){
@@ -459,44 +460,67 @@ async function setIdentity(id:Identity){
 async function initIdentity(){if(identityCheck||authBusy)return;identityCheck=true;const epoch=authEpoch;try{const id=await api<Identity>('me');if(epoch===authEpoch&&!authBusy)await setIdentity(id)}catch(e){if(!identityReady){identityReady=true;void restoreSmartStation();applyRole();routePage();void fetchSaved()}message(String(e))}finally{identityCheck=false}}
 type RegistrationMode='disabled'|'open'|'approval'|'invite';
 type RegistrationInfo={mode:RegistrationMode,captcha:boolean,emailVerification:boolean,emailAvailable:boolean};
-let registrationMode:RegistrationMode='disabled',registrationCaptcha=false,registrationEmailVerify=false,captchaID='',captchaEpoch=0;
+let registrationMode:RegistrationMode='disabled',registrationCaptcha=false,registrationEmailVerify=false,registrationEmailAvailable=false,registrationLoaded=false,captchaID='',captchaEpoch=0,authRegisterMode=false;
+function registrationEnabled(){return registrationLoaded&&registrationMode!=='disabled'&&!(registrationEmailVerify&&!registrationEmailAvailable)}
+function clearCaptcha(){
+ captchaEpoch++;captchaID='';input('captchaAnswer').value='';el('captchaStatus').textContent='';
+ const im=el<HTMLImageElement>('captchaImage'),au=el<HTMLAudioElement>('captchaAudio');im.removeAttribute('src');au.removeAttribute('src');au.load();
+}
+function paintAuthMode(){
+ const reg=authRegisterMode,needCaptcha=reg&&registrationCaptcha;
+ el('authTitle').textContent=reg?'Регистрация в RuneAmp':'Вход в RuneAmp';
+ btn('login').hidden=reg;btn('register').hidden=!registrationEnabled();btn('register').textContent=reg?'Зарегистрироваться':'Создать аккаунт';
+ btn('authBack').hidden=!reg;el('rememberLabel').hidden=reg;
+ el('registrationInviteLabel').hidden=!reg||registrationMode!=='invite';el('registrationEmailLabel').hidden=!reg||!registrationEmailVerify;
+ el('registrationHint').hidden=!reg||!el('registrationHint').textContent;el('registrationCaptchaBox').hidden=!needCaptcha;
+ btn('login').disabled=authBusy;btn('register').disabled=authBusy||(needCaptcha&&!captchaID);btn('captchaRefresh').disabled=authBusy;
+}
+function enterLoginMode(){
+ if(authBusy)return;authRegisterMode=false;el('authError').textContent='';clearCaptcha();paintAuthMode();
+}
+function enterRegisterMode(){
+ if(authBusy||!registrationEnabled())return;authRegisterMode=true;el('authError').textContent='';clearCaptcha();paintAuthMode();
+ if(registrationCaptcha)void loadRegistrationCaptcha();
+}
 function paintRegistrationInfo(p:RegistrationInfo){
- const mode=p.mode;registrationMode=mode;registrationCaptcha=!!p.captcha&&mode!=='disabled';registrationEmailVerify=!!p.emailVerification&&mode!=='disabled';
- btn('register').hidden=mode==='disabled';el('registrationInviteLabel').hidden=mode!=='invite';
- el('registrationEmailLabel').hidden=!registrationEmailVerify;el('registrationCaptchaBox').hidden=!registrationCaptcha;
+ const mode=p.mode;registrationLoaded=true;registrationMode=mode;registrationCaptcha=!!p.captcha&&mode!=='disabled';registrationEmailVerify=!!p.emailVerification&&mode!=='disabled';registrationEmailAvailable=!!p.emailAvailable;
  el('registrationHint').textContent=({disabled:'Регистрация отключена.',open:'Можно создать аккаунт. Пароль от 8 символов.',approval:'Новый аккаунт должен подтвердить администратор.',invite:'Для создания аккаунта необходим одноразовый код приглашения.'})[mode]??'Регистрация недоступна.';
- if(registrationEmailVerify&&!p.emailAvailable){btn('register').hidden=true;el('registrationHint').textContent+=' SMTP временно недоступен.'}
- if(registrationCaptcha)void loadRegistrationCaptcha();else{captchaEpoch++;captchaID='';btn('register').disabled=false}
+ if(registrationEmailVerify&&!registrationEmailAvailable)el('registrationHint').textContent+=' SMTP временно недоступен.';
+ if(authRegisterMode&&!registrationEnabled()){authRegisterMode=false;clearCaptcha()}
+ paintAuthMode();
+ if(auth.open&&authRegisterMode){if(registrationCaptcha&&!captchaID&&!authBusy)void loadRegistrationCaptcha();else if(!registrationCaptcha)clearCaptcha()}
 }
 async function loadRegistrationCaptcha(){
- const epoch=++captchaEpoch;captchaID='';input('captchaAnswer').value='';btn('register').disabled=true;btn('captchaRefresh').disabled=true;
+ const epoch=++captchaEpoch;captchaID='';input('captchaAnswer').value='';paintAuthMode();btn('captchaRefresh').disabled=true;
  el('captchaStatus').textContent='Загрузка проверки…';
  try{
   const c=await api<{id:string}>('registration/challenge','POST');
-  if(epoch!==captchaEpoch||!auth.open)return;
+  if(epoch!==captchaEpoch||!auth.open||!authRegisterMode)return;
   captchaID=c.id;el<HTMLImageElement>('captchaImage').src='/api/registration/challenge/'+encodeURIComponent(c.id)+'/image';
   el<HTMLAudioElement>('captchaAudio').src='/api/registration/challenge/'+encodeURIComponent(c.id)+'/audio';
   el('captchaStatus').textContent='';btn('register').disabled=authBusy
  }catch(e){if(epoch===captchaEpoch)el('captchaStatus').textContent=String(e)}
- finally{if(epoch===captchaEpoch)btn('captchaRefresh').disabled=false}
+ finally{if(epoch===captchaEpoch){btn('captchaRefresh').disabled=false;paintAuthMode()}}
 }
 btn('captchaRefresh').onclick=()=>void loadRegistrationCaptcha();
 async function refreshRegistrationInfo(){
- try{paintRegistrationInfo(await api<RegistrationInfo>('registration'))}catch(e){paintRegistrationInfo({mode:'disabled',captcha:false,emailVerification:false,emailAvailable:false});el('registrationHint').textContent='Не удалось загрузить настройки регистрации: '+String(e)}
+ try{paintRegistrationInfo(await api<RegistrationInfo>('registration'))}catch(e){registrationLoaded=true;paintRegistrationInfo({mode:'disabled',captcha:false,emailVerification:false,emailAvailable:false});el('registrationHint').textContent='Не удалось загрузить настройки регистрации: '+String(e)}
 }
 async function authenticate(register:boolean){
- if(authBusy||identity.role!=='guest'||register&&(registrationMode==='disabled'||registrationCaptcha&&!captchaID))return;
+ if(authBusy||identity.role!=='guest')return;
+ if(register?(!authRegisterMode||!registrationEnabled()||(registrationCaptcha&&!captchaID)):authRegisterMode)return;
  const name=input('loginName').value,password=input('loginPassword').value;
- authBusy=true;authEpoch++;btn('login').disabled=btn('register').disabled=true;
+ authBusy=true;authEpoch++;paintAuthMode();
  let renew=false;
  try{
-  const result=await api<Identity&{status?:string}>(register?'register':'login','POST',JSON.stringify({name,password,...(register?{invite:input('registrationInvite').value,website:input('registrationWebsite').value,email:input('registrationEmail').value,captchaID,captchaAnswer:input('captchaAnswer').value}:{})}));
+  const body=register?{name,password,invite:input('registrationInvite').value,website:input('registrationWebsite').value,email:input('registrationEmail').value,captchaID,captchaAnswer:input('captchaAnswer').value}:{name,password,remember:input('rememberMe').checked};
+  const result=await api<Identity&{status?:string}>(register?'register':'login','POST',JSON.stringify(body));
   input('loginPassword').value='';input('registrationInvite').value='';input('registrationEmail').value='';
   if(result.status==='pending'){el('authError').textContent='Заявка отправлена. После подтверждения войдите с выбранным логином и паролем.';renew=registrationCaptcha;return}
   if(result.status==='email_pending'){el('authError').textContent='Проверьте почту и введите полученный код. До подтверждения вход невозможен.';el<HTMLDetailsElement>('emailVerificationPanel').open=true;renew=registrationCaptcha;return}
   auth.close();await setIdentity(result)
  }catch(e){el('authError').textContent=String(e);renew=register&&registrationCaptcha;if(!register&&String(e).includes('электронной почты'))el<HTMLDetailsElement>('emailVerificationPanel').open=true}
- finally{authBusy=false;btn('login').disabled=false;if(renew&&auth.open)void loadRegistrationCaptcha();else btn('register').disabled=registrationCaptcha&&!captchaID}
+ finally{authBusy=false;if(renew&&auth.open&&authRegisterMode)void loadRegistrationCaptcha();else paintAuthMode()}
 }
 btn('verifyEmail').onclick=async()=>{
  if(authBusy)return;authBusy=true;btn('verifyEmail').disabled=true;
@@ -508,7 +532,25 @@ btn('resendEmail').onclick=async()=>{
  try{await api('registration/resend-email','POST',JSON.stringify({name:input('loginName').value,password:input('loginPassword').value}));el('authError').textContent='Новое письмо поставлено в очередь.'}
  catch(e){el('authError').textContent=String(e)}finally{authBusy=false;btn('resendEmail').disabled=false}
 };
-el<HTMLFormElement>('authForm').onsubmit=e=>{e.preventDefault();void authenticate(false)};btn('register').onclick=()=>void authenticate(true);btn('authClose').onclick=()=>auth.close();auth.addEventListener('close',()=>{captchaEpoch++;captchaID='';input('captchaAnswer').value='';input('registrationEmail').value='';input('emailVerificationCode').value='';el<HTMLAudioElement>('captchaAudio').removeAttribute('src');el<HTMLAudioElement>('captchaAudio').load()});btn('account').onclick=async()=>{if(authBusy)return;if(identity.role==='guest'){openAuth();return}authBusy=true;authEpoch++;try{await setIdentity(await api<Identity>('logout','POST'))}catch(e){message(String(e))}finally{authBusy=false}};
+el<HTMLFormElement>('authForm').onsubmit=e=>{e.preventDefault();void authenticate(authRegisterMode)};
+btn('register').onclick=()=>{if(authBusy)return;if(!authRegisterMode)enterRegisterMode();else void authenticate(true)};
+btn('authBack').onclick=enterLoginMode;btn('authClose').onclick=()=>auth.close();
+auth.addEventListener('close',()=>{authRegisterMode=false;clearCaptcha();input('registrationEmail').value='';input('emailVerificationCode').value='';input('loginPassword').value='';paintAuthMode()});
+btn('account').onclick=async()=>{if(authBusy)return;if(identity.role==='guest'){openAuth();return}authBusy=true;authEpoch++;try{await setIdentity(await api<Identity>('logout','POST'))}catch(e){message(String(e))}finally{authBusy=false}};
+const passwordDialog=el<HTMLDialogElement>('passwordDialog');
+function openPasswordDialog(){el('passwordStatus').textContent='';input('passwordCurrent').value='';input('passwordNew').value='';input('passwordConfirm').value='';if(!passwordDialog.open)passwordDialog.showModal()}
+btn('passwordOpen').onclick=openPasswordDialog;btn('passwordCancel').onclick=()=>passwordDialog.close();
+passwordDialog.addEventListener('close',()=>{input('passwordCurrent').value='';input('passwordNew').value='';input('passwordConfirm').value='';el('passwordStatus').textContent=''});
+el<HTMLFormElement>('passwordForm').onsubmit=async e=>{
+ e.preventDefault();if(authBusy)return;
+ const current=input('passwordCurrent').value,next=input('passwordNew').value,confirm=input('passwordConfirm').value;
+ if(next!==confirm){el('passwordStatus').textContent='Новые пароли не совпадают';return}
+ if(next.length<8){el('passwordStatus').textContent='Новый пароль должен быть не короче 8 символов';return}
+ authBusy=true;btn('passwordSave').disabled=true;el('passwordStatus').textContent='Сохранение…';
+ try{await api('account/password','PUT',JSON.stringify({currentPassword:current,newPassword:next}));passwordDialog.close();await setIdentity({name:'',role:'guest'});message('Пароль изменён. Войдите заново.')}
+ catch(e){el('passwordStatus').textContent=String(e)}
+ finally{authBusy=false;btn('passwordSave').disabled=false;input('passwordCurrent').value='';input('passwordNew').value='';input('passwordConfirm').value=''}
+};
 function routePage(){
  const wantsAdmin=location.pathname==='/admin';if(!wantsAdmin||identity.role!=='admin'){input('inviteCode').value='';el('inviteCreated').hidden=true}if(location.pathname!=='/playlists'&&!wantsAdmin)el('listEditor').hidden=true;
  if(wantsAdmin&&identityReady&&identity.role==='listener'){window.history.replaceState(null,'','/');message('Раздел доступен только администратору.')}

@@ -687,6 +687,7 @@ func main() {
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) { accounts.auth(w, r, false) })
 	mux.HandleFunc("POST /api/register", func(w http.ResponseWriter, r *http.Request) { accounts.auth(w, r, true) })
 	mux.HandleFunc("POST /api/logout", accounts.logout)
+	mux.HandleFunc("PUT /api/account/password", accounts.require("listener", accounts.changePassword))
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /api/personal-playlists", accounts.require("listener", accounts.personal))
 	}
