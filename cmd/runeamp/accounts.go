@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -16,17 +17,30 @@ import (
 	"time"
 )
 
+const (
+	sessionLifetime   = 12 * time.Hour
+	rememberLifetime  = 30 * 24 * time.Hour
+	loginWindow       = time.Minute
+	loginPeerLimit    = 30
+	loginFailureLimit = 5
+)
+
 type Identity struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
+}
+type loginAttempt struct {
+	Until time.Time
+	Count int
 }
 type Accounts struct {
 	db                   *sql.DB
 	admin, password      string
 	secure               bool
+	trustedProxies       []*net.IPNet
 	mu                   sync.Mutex
-	window               time.Time
-	attempts             int
+	loginPeers           map[string]loginAttempt
+	loginFailures        map[string]loginAttempt
 	slots                chan struct{}
 	registrationSlots    chan struct{}
 	captchaMu            sync.Mutex
@@ -39,14 +53,72 @@ type Accounts struct {
 }
 
 func newAccounts(db *sql.DB, admin, pass string) (*Accounts, error) {
-	_, e := db.Exec(`CREATE TABLE IF NOT EXISTS listeners(name TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, hash BLOB NOT NULL);
+	trusted, e := loadTrustedProxies()
+	if e != nil {
+		return nil, e
+	}
+	_, e = db.Exec(`CREATE TABLE IF NOT EXISTS listeners(name TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, hash BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, expires INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS personal_playlists(owner TEXT NOT NULL,name TEXT NOT NULL,ids TEXT NOT NULL,PRIMARY KEY(owner,name));`)
-	a := &Accounts{db: db, admin: admin, password: pass, secure: os.Getenv("RUNEAMP_SECURE_COOKIE") == "1", slots: make(chan struct{}, 2), registrationSlots: make(chan struct{}, 1)}
+ CREATE TABLE IF NOT EXISTS personal_playlists(owner TEXT NOT NULL,name TEXT NOT NULL,ids TEXT NOT NULL,PRIMARY KEY(owner,name));
+ CREATE TABLE IF NOT EXISTS admin_credential(id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL);`)
+	a := &Accounts{db: db, admin: admin, password: pass, secure: os.Getenv("RUNEAMP_SECURE_COOKIE") == "1", trustedProxies: trusted, slots: make(chan struct{}, 2), registrationSlots: make(chan struct{}, 1)}
 	if e == nil {
 		e = a.initRegistration()
 	}
+	if e == nil {
+		e = a.syncAdminCredential()
+	}
 	return a, e
+}
+
+// If the administrator password changes between restarts, revoke all admin sessions.
+func (a *Accounts) syncAdminCredential() error {
+	if a.password == "" {
+		return nil
+	}
+	var name string
+	var salt, stored []byte
+	e := a.db.QueryRow("SELECT name,salt,hash FROM admin_credential WHERE id=1").Scan(&name, &salt, &stored)
+	if e == sql.ErrNoRows {
+		salt = make([]byte, 16)
+		if _, e = rand.Read(salt); e != nil {
+			return e
+		}
+		tx, e := a.db.Begin()
+		if e != nil {
+			return e
+		}
+		defer tx.Rollback()
+		if _, e = tx.Exec("INSERT INTO admin_credential(id,name,salt,hash) VALUES(1,?,?,?)", a.admin, salt, key(a.password, salt)); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("DELETE FROM sessions WHERE role='admin'"); e != nil {
+			return e
+		}
+		return tx.Commit()
+	}
+	if e != nil {
+		return e
+	}
+	if name == a.admin && subtle.ConstantTimeCompare(key(a.password, salt), stored) == 1 {
+		return nil
+	}
+	newSalt := make([]byte, 16)
+	if _, e = rand.Read(newSalt); e != nil {
+		return e
+	}
+	tx, e := a.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec("UPDATE admin_credential SET name=?,salt=?,hash=? WHERE id=1", a.admin, newSalt, key(a.password, newSalt)); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM sessions WHERE role='admin'"); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 func hashToken(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 func (a *Accounts) who(r *http.Request) Identity {
@@ -64,8 +136,16 @@ func (a *Accounts) who(r *http.Request) Identity {
 	}
 	return i
 }
-func (a *Accounts) cookie(w http.ResponseWriter, r *http.Request, token string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: "runeamp_session", Value: token, Path: "/", HttpOnly: true, Secure: a.secure || r.TLS != nil, SameSite: http.SameSiteLaxMode, MaxAge: age})
+func (a *Accounts) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, ttl time.Duration, persistent bool) {
+	c := &http.Cookie{Name: "runeamp_session", Value: token, Path: "/", HttpOnly: true, Secure: a.secure || r.TLS != nil, SameSite: http.SameSiteLaxMode}
+	if token == "" {
+		c.MaxAge = -1
+		c.Expires = time.Unix(1, 0)
+	} else if persistent {
+		c.MaxAge = int(ttl / time.Second)
+		c.Expires = time.Now().Add(ttl)
+	}
+	http.SetCookie(w, c)
 }
 func (a *Accounts) me(w http.ResponseWriter, r *http.Request) { respond(w, a.who(r)) }
 
@@ -75,21 +155,71 @@ func key(password string, salt []byte) []byte {
 	b, _ := pbkdf2.Key(sha256.New, password, salt, 600000, 32)
 	return b
 }
-func (a *Accounts) allowAttempt() bool {
+func pruneLoginAttempts(m map[string]loginAttempt, now time.Time) {
+	for k, v := range m {
+		if !now.Before(v.Until) {
+			delete(m, k)
+		}
+	}
+}
+func (a *Accounts) allowLogin(r *http.Request, user string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if time.Since(a.window) > time.Minute {
-		a.window = time.Now()
-		a.attempts = 0
+	now := time.Now()
+	if a.loginPeers == nil {
+		a.loginPeers = map[string]loginAttempt{}
 	}
-	if a.attempts >= 30 {
+	if a.loginFailures == nil {
+		a.loginFailures = map[string]loginAttempt{}
+	}
+	if len(a.loginPeers) > 512 {
+		pruneLoginAttempts(a.loginPeers, now)
+	}
+	if len(a.loginFailures) > 512 {
+		pruneLoginAttempts(a.loginFailures, now)
+	}
+	peer := a.clientAddress(r)
+	if len(a.loginPeers) >= 4096 {
+		if _, ok := a.loginPeers[peer]; !ok {
+			return false
+		}
+	}
+	p := a.loginPeers[peer]
+	if !now.Before(p.Until) {
+		p = loginAttempt{Until: now.Add(loginWindow)}
+	}
+	if p.Count >= loginPeerLimit {
 		return false
 	}
-	a.attempts++
-	return true
+	p.Count++
+	a.loginPeers[peer] = p
+	f := a.loginFailures[user]
+	if !now.Before(f.Until) {
+		f = loginAttempt{Until: now.Add(loginWindow)}
+	}
+	return f.Count < loginFailureLimit
+}
+func (a *Accounts) loginFailed(user string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.loginFailures == nil {
+		a.loginFailures = map[string]loginAttempt{}
+	}
+	now := time.Now()
+	f := a.loginFailures[user]
+	if !now.Before(f.Until) {
+		f = loginAttempt{Until: now.Add(loginWindow)}
+	}
+	f.Count++
+	a.loginFailures[user] = f
+}
+func (a *Accounts) loginSucceeded(user string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.loginFailures, user)
 }
 func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
-	if (register && !a.allowRegistration(r)) || (!register && !a.allowAttempt()) {
+	if register && !a.allowRegistration(r) {
 		fail(w, 429, "Слишком много попыток, попробуйте через минуту")
 		return
 	}
@@ -111,7 +241,13 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 		return
 	}
 	p.Name = strings.TrimSpace(p.Name)
-	id := Identity{strings.ToLower(p.Name), "listener"}
+	user := strings.ToLower(p.Name)
+	id := Identity{user, "listener"}
+	var verifiedSalt, verifiedHash []byte
+	if !register && !a.allowLogin(r, user) {
+		fail(w, 429, "Слишком много попыток, попробуйте через минуту")
+		return
+	}
 	if register {
 		if !a.register(w, r, p, id) {
 			return
@@ -119,6 +255,7 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 	} else if strings.EqualFold(p.Name, a.admin) && a.password != "" {
 		got, want := sha256.Sum256([]byte(p.Password)), sha256.Sum256([]byte(a.password))
 		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			a.loginFailed(user)
 			fail(w, 401, "Неверный логин или пароль")
 			return
 		}
@@ -130,6 +267,7 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 		e := a.db.QueryRow("SELECT l.salt,l.hash,s.status FROM listeners l JOIN listener_state s ON s.name=l.name WHERE l.name=?", id.Name).Scan(&salt, &expected, &status)
 		got := key(p.Password, salt)
 		if subtle.ConstantTimeCompare(got, expected) != 1 || e != nil {
+			a.loginFailed(user)
 			fail(w, 401, "Неверный логин или пароль")
 			return
 		}
@@ -141,6 +279,7 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 			fail(w, 403, "Аккаунт ожидает подтверждения или заблокирован")
 			return
 		}
+		verifiedSalt, verifiedHash = salt, expected
 	}
 	a.revoke(r)
 	raw := make([]byte, 32)
@@ -149,22 +288,38 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 		return
 	}
 	token := hex.EncodeToString(raw)
-	age := 30 * 86400
-	if id.Role == "admin" {
-		age = 12 * 3600
+	ttl := sessionLifetime
+	remember := !register && (p.Remember || p.RememberMe != nil && *p.RememberMe)
+	if remember {
+		ttl = rememberLifetime
 	}
-	a.db.Exec("DELETE FROM sessions WHERE expires<=?", time.Now().Unix())
-	res, e := a.db.Exec("INSERT INTO sessions(token,name,role,expires) SELECT ?,?,?,? WHERE ?='admin' OR EXISTS(SELECT 1 FROM listener_state WHERE name=? AND status='active')", hashToken(token), id.Name, id.Role, time.Now().Unix()+int64(age), id.Role, id.Name)
+	now := time.Now().Unix()
+	a.db.Exec("DELETE FROM sessions WHERE expires<=?", now)
+	var res sql.Result
+	var e error
+	if !register && id.Role == "listener" {
+		res, e = a.db.Exec("INSERT INTO sessions(token,name,role,expires) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM listeners l JOIN listener_state s ON s.name=l.name WHERE l.name=? AND l.salt=? AND l.hash=? AND s.status='active')", hashToken(token), id.Name, id.Role, now+int64(ttl/time.Second), id.Name, verifiedSalt, verifiedHash)
+	} else {
+		res, e = a.db.Exec("INSERT INTO sessions(token,name,role,expires) SELECT ?,?,?,? WHERE ?='admin' OR EXISTS(SELECT 1 FROM listener_state WHERE name=? AND status='active')", hashToken(token), id.Name, id.Role, now+int64(ttl/time.Second), id.Role, id.Name)
+	}
 	if e != nil {
 		fail(w, 500, "Ошибка входа")
 		return
 	}
 	n, e := res.RowsAffected()
 	if e != nil || n != 1 {
+		if !register && id.Role == "listener" {
+			a.loginFailed(user)
+			fail(w, 401, "Неверный логин или пароль")
+			return
+		}
 		fail(w, 403, "Аккаунт недоступен")
 		return
 	}
-	a.cookie(w, r, token, age)
+	if !register {
+		a.loginSucceeded(user)
+	}
+	a.setSessionCookie(w, r, token, ttl, remember)
 	respond(w, id)
 }
 func (a *Accounts) revoke(r *http.Request) {
@@ -174,7 +329,7 @@ func (a *Accounts) revoke(r *http.Request) {
 }
 func (a *Accounts) logout(w http.ResponseWriter, r *http.Request) {
 	a.revoke(r)
-	a.cookie(w, r, "", -1)
+	a.setSessionCookie(w, r, "", 0, false)
 	respond(w, Identity{"", "guest"})
 }
 func (a *Accounts) require(role string, h http.HandlerFunc) http.HandlerFunc {

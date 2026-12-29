@@ -163,7 +163,9 @@ func TestRegistrationRateAndHoneypot(t *testing.T) {
 		t.Fatal(count, e)
 	}
 	// Independent login budget is not exhausted by registration requests.
-	if !ac.allowAttempt() {
+	loginReq := httptest.NewRequest("POST", "/login", nil)
+	loginReq.RemoteAddr = "192.0.2.99:12345"
+	if !ac.allowLogin(loginReq, "someone") {
 		t.Fatal("registration blocked login budget")
 	}
 }

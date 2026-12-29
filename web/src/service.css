@@ -476,6 +476,8 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #service .account-admin-row .tools { justify-content:flex-start; flex-wrap:wrap; }
 #service #inviteCode { width:min(100%,36rem); box-sizing:border-box; }
 #service #inviteCreated { padding:12px; border:1px solid var(--app-line); border-radius:8px; }
+#authDialog .auth-check { display:flex !important; flex-direction:row !important; align-items:center; gap:8px; }
+#authDialog .auth-check input { flex:none; width:auto; accent-color:var(--modal-accent,#83a5ff); }
 #authDialog [hidden] { display:none !important; }
 
 #authDialog #registrationCaptchaBox { display:grid; gap:8px; margin:8px 0; }
@@ -484,6 +486,11 @@ body.light #service main button.rating[aria-pressed=true].negative{color:#983d24
 #authDialog #emailVerificationPanel { margin:8px 0; }
 #authDialog #emailVerificationPanel summary { cursor:pointer; }
 #authDialog { max-height:calc(100dvh - 32px); overflow:auto; }
+#passwordDialog { max-height:calc(100dvh - 32px); overflow:auto; }
+body #passwordDialog { width:min(440px,calc(100vw - 24px)); }
+body #passwordDialog form { display:grid; gap:10px; min-width:0; }
+body #passwordDialog form > label { display:grid; gap:6px; min-width:0; }
+body #passwordDialog input { width:100%; }
 
 /* Shared appearance for service dialogs that live outside #service.
    Keep the player and its visualizer in their own skin styles. */
