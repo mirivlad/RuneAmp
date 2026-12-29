@@ -127,9 +127,7 @@ func (a *Accounts) allowRegistration(r *http.Request) bool {
 	if a.registrationAttempts >= 15 {
 		return false
 	}
-	// Never trust forwarded addresses supplied by clients. At a reverse
-	// proxy this intentionally limits the shared peer; configure nginx too.
-	peer := peerAddress(r)
+	peer := a.clientAddress(r)
 	if a.registrationPeers == nil {
 		a.registrationPeers = map[string]registrationAttempt{}
 	}

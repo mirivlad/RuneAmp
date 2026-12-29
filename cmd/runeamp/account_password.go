@@ -29,27 +29,34 @@ func (a *Accounts) changePassword(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "Слишком много попыток, попробуйте через минуту")
 		return
 	}
-	var salt, expected []byte
-	var status string
-	e := a.db.QueryRow("SELECT l.salt,l.hash,s.status FROM listeners l JOIN listener_state s ON s.name=l.name WHERE l.name=?", id.Name).Scan(&salt, &expected, &status)
-	if e != nil || status != "active" || subtle.ConstantTimeCompare(key(p.CurrentPassword, salt), expected) != 1 {
-		a.loginFailed(attemptKey)
-		fail(w, 403, "Неверный текущий пароль")
-		return
-	}
 	newSalt := make([]byte, 16)
-	if _, e = rand.Read(newSalt); e != nil {
+	if _, e := rand.Read(newSalt); e != nil {
 		fail(w, 500, "Ошибка смены пароля")
 		return
 	}
+	newHash := key(p.NewPassword, newSalt)
 	tx, e := a.db.Begin()
 	if e != nil {
 		fail(w, 500, "Ошибка смены пароля")
 		return
 	}
 	defer tx.Rollback()
-	if _, e = tx.Exec("UPDATE listeners SET salt=?,hash=? WHERE name=?", newSalt, key(p.NewPassword, newSalt), id.Name); e != nil {
+	var salt, expected []byte
+	var status string
+	if e = tx.QueryRow("SELECT l.salt,l.hash,s.status FROM listeners l JOIN listener_state s ON s.name=l.name WHERE l.name=?", id.Name).Scan(&salt, &expected, &status); e != nil || status != "active" || subtle.ConstantTimeCompare(key(p.CurrentPassword, salt), expected) != 1 {
+		a.loginFailed(attemptKey)
+		fail(w, 403, "Неверный текущий пароль")
+		return
+	}
+	res, e := tx.Exec("UPDATE listeners SET salt=?,hash=? WHERE name=? AND salt=? AND hash=?", newSalt, newHash, id.Name, salt, expected)
+	if e != nil {
 		fail(w, 500, "Ошибка смены пароля")
+		return
+	}
+	n, e := res.RowsAffected()
+	if e != nil || n != 1 {
+		a.loginFailed(attemptKey)
+		fail(w, 403, "Пароль уже изменён; попробуйте снова")
 		return
 	}
 	if _, e = tx.Exec("DELETE FROM sessions WHERE name=? AND role='listener'", id.Name); e != nil {

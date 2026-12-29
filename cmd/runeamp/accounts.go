@@ -37,6 +37,7 @@ type Accounts struct {
 	db                   *sql.DB
 	admin, password      string
 	secure               bool
+	trustedProxies       []*net.IPNet
 	mu                   sync.Mutex
 	loginPeers           map[string]loginAttempt
 	loginFailures        map[string]loginAttempt
@@ -52,11 +53,15 @@ type Accounts struct {
 }
 
 func newAccounts(db *sql.DB, admin, pass string) (*Accounts, error) {
-	_, e := db.Exec(`CREATE TABLE IF NOT EXISTS listeners(name TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, hash BLOB NOT NULL);
+	trusted, e := loadTrustedProxies()
+	if e != nil {
+		return nil, e
+	}
+	_, e = db.Exec(`CREATE TABLE IF NOT EXISTS listeners(name TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, hash BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS personal_playlists(owner TEXT NOT NULL,name TEXT NOT NULL,ids TEXT NOT NULL,PRIMARY KEY(owner,name));
  CREATE TABLE IF NOT EXISTS admin_credential(id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL);`)
-	a := &Accounts{db: db, admin: admin, password: pass, secure: os.Getenv("RUNEAMP_SECURE_COOKIE") == "1", slots: make(chan struct{}, 2), registrationSlots: make(chan struct{}, 1)}
+	a := &Accounts{db: db, admin: admin, password: pass, secure: os.Getenv("RUNEAMP_SECURE_COOKIE") == "1", trustedProxies: trusted, slots: make(chan struct{}, 2), registrationSlots: make(chan struct{}, 1)}
 	if e == nil {
 		e = a.initRegistration()
 	}
@@ -79,8 +84,18 @@ func (a *Accounts) syncAdminCredential() error {
 		if _, e = rand.Read(salt); e != nil {
 			return e
 		}
-		_, e = a.db.Exec("INSERT INTO admin_credential(id,name,salt,hash) VALUES(1,?,?,?)", a.admin, salt, key(a.password, salt))
-		return e
+		tx, e := a.db.Begin()
+		if e != nil {
+			return e
+		}
+		defer tx.Rollback()
+		if _, e = tx.Exec("INSERT INTO admin_credential(id,name,salt,hash) VALUES(1,?,?,?)", a.admin, salt, key(a.password, salt)); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("DELETE FROM sessions WHERE role='admin'"); e != nil {
+			return e
+		}
+		return tx.Commit()
 	}
 	if e != nil {
 		return e
@@ -140,13 +155,6 @@ func key(password string, salt []byte) []byte {
 	b, _ := pbkdf2.Key(sha256.New, password, salt, 600000, 32)
 	return b
 }
-func peerAddress(r *http.Request) string {
-	peer, _, e := net.SplitHostPort(r.RemoteAddr)
-	if e != nil {
-		peer = r.RemoteAddr
-	}
-	return peer
-}
 func pruneLoginAttempts(m map[string]loginAttempt, now time.Time) {
 	for k, v := range m {
 		if !now.Before(v.Until) {
@@ -170,7 +178,7 @@ func (a *Accounts) allowLogin(r *http.Request, user string) bool {
 	if len(a.loginFailures) > 512 {
 		pruneLoginAttempts(a.loginFailures, now)
 	}
-	peer := peerAddress(r)
+	peer := a.clientAddress(r)
 	if len(a.loginPeers) >= 4096 {
 		if _, ok := a.loginPeers[peer]; !ok {
 			return false
@@ -235,6 +243,7 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 	p.Name = strings.TrimSpace(p.Name)
 	user := strings.ToLower(p.Name)
 	id := Identity{user, "listener"}
+	var verifiedSalt, verifiedHash []byte
 	if !register && !a.allowLogin(r, user) {
 		fail(w, 429, "Слишком много попыток, попробуйте через минуту")
 		return
@@ -270,9 +279,7 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 			fail(w, 403, "Аккаунт ожидает подтверждения или заблокирован")
 			return
 		}
-	}
-	if !register {
-		a.loginSucceeded(user)
+		verifiedSalt, verifiedHash = salt, expected
 	}
 	a.revoke(r)
 	raw := make([]byte, 32)
@@ -286,16 +293,31 @@ func (a *Accounts) auth(w http.ResponseWriter, r *http.Request, register bool) {
 	if remember {
 		ttl = rememberLifetime
 	}
-	a.db.Exec("DELETE FROM sessions WHERE expires<=?", time.Now().Unix())
-	res, e := a.db.Exec("INSERT INTO sessions(token,name,role,expires) SELECT ?,?,?,? WHERE ?='admin' OR EXISTS(SELECT 1 FROM listener_state WHERE name=? AND status='active')", hashToken(token), id.Name, id.Role, time.Now().Unix()+int64(ttl/time.Second), id.Role, id.Name)
+	now := time.Now().Unix()
+	a.db.Exec("DELETE FROM sessions WHERE expires<=?", now)
+	var res sql.Result
+	var e error
+	if !register && id.Role == "listener" {
+		res, e = a.db.Exec("INSERT INTO sessions(token,name,role,expires) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM listeners l JOIN listener_state s ON s.name=l.name WHERE l.name=? AND l.salt=? AND l.hash=? AND s.status='active')", hashToken(token), id.Name, id.Role, now+int64(ttl/time.Second), id.Name, verifiedSalt, verifiedHash)
+	} else {
+		res, e = a.db.Exec("INSERT INTO sessions(token,name,role,expires) SELECT ?,?,?,? WHERE ?='admin' OR EXISTS(SELECT 1 FROM listener_state WHERE name=? AND status='active')", hashToken(token), id.Name, id.Role, now+int64(ttl/time.Second), id.Role, id.Name)
+	}
 	if e != nil {
 		fail(w, 500, "Ошибка входа")
 		return
 	}
 	n, e := res.RowsAffected()
 	if e != nil || n != 1 {
+		if !register && id.Role == "listener" {
+			a.loginFailed(user)
+			fail(w, 401, "Неверный логин или пароль")
+			return
+		}
 		fail(w, 403, "Аккаунт недоступен")
 		return
+	}
+	if !register {
+		a.loginSucceeded(user)
 	}
 	a.setSessionCookie(w, r, token, ttl, remember)
 	respond(w, id)

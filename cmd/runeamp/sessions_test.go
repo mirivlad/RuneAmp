@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -242,5 +243,199 @@ func TestAccountBlockRevokesAllSessions(t *testing.T) {
 	}
 	if whoAmI(ac, admin).Role != "admin" {
 		t.Fatal("block affected admin session")
+	}
+}
+
+func TestConcurrentPasswordChangesOnlyOneSucceeds(t *testing.T) {
+	app := setup(t)
+	app.db.SetMaxOpenConns(1)
+	ac, e := newAccounts(app.db, "admin", "admin-secret")
+	if e != nil {
+		t.Fatal(e)
+	}
+	cookie := registerCookie(t, ac, "alice", "old-password", "192.0.2.50:1000")
+	type changeResult struct {
+		code int
+		body string
+	}
+	start := make(chan struct{})
+	results := make(chan changeResult, 2)
+	var wg sync.WaitGroup
+	for _, next := range []string{"new-password-a", "new-password-b"} {
+		wg.Add(1)
+		go func(next string) {
+			defer wg.Done()
+			<-start
+			r := httptest.NewRequest("PUT", "/api/account/password", strings.NewReader(fmt.Sprintf(`{"currentPassword":"old-password","newPassword":%q}`, next)))
+			r.RemoteAddr = "192.0.2.51:1000"
+			r.AddCookie(cookie)
+			w := httptest.NewRecorder()
+			ac.changePassword(w, r)
+			results <- changeResult{w.Code, w.Body.String()}
+		}(next)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	winner := ""
+	for res := range results {
+		if res.code == 200 {
+			if winner != "" {
+				t.Fatal("two concurrent password changes succeeded")
+			}
+			winner = res.body
+		} else if res.code != 403 {
+			t.Fatalf("unexpected concurrent password change status: %d %s", res.code, res.body)
+		}
+	}
+	if winner == "" {
+		t.Fatal("no concurrent password change succeeded")
+	}
+	loginCookie(t, ac, `{"name":"alice","password":"old-password"}`, "192.0.2.52:1000", 401)
+	var good string
+	// Exactly one of the new passwords must be active.
+	for _, candidate := range []string{"new-password-a", "new-password-b"} {
+		w := authCall(t, func(w http.ResponseWriter, r *http.Request) { ac.auth(w, r, false) }, fmt.Sprintf(`{"name":"alice","password":%q}`, candidate), nil, "192.0.2.53:1000")
+		if w.Code == 200 {
+			if good != "" {
+				t.Fatal("both new passwords became active")
+			}
+			good = candidate
+		} else if w.Code != 401 {
+			t.Fatalf("unexpected login status for %s: %d %s", candidate, w.Code, w.Body.String())
+		}
+	}
+	if good == "" {
+		t.Fatal("no new password became active")
+	}
+}
+
+func TestPasswordChangeRevokesConcurrentOldPasswordLogin(t *testing.T) {
+	app := setup(t)
+	app.db.SetMaxOpenConns(1)
+	ac, e := newAccounts(app.db, "admin", "admin-secret")
+	if e != nil {
+		t.Fatal(e)
+	}
+	cookie := registerCookie(t, ac, "alice", "old-password", "192.0.2.60:1000")
+	sampleSalt := make([]byte, 16)
+	started := time.Now()
+	_ = key("measure", sampleSalt)
+	keyDuration := time.Since(started)
+	changeDone := make(chan int, 1)
+	go func() {
+		r := httptest.NewRequest("PUT", "/api/account/password", strings.NewReader(`{"currentPassword":"old-password","newPassword":"new-password"}`))
+		r.RemoteAddr = "192.0.2.61:1000"
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		ac.changePassword(w, r)
+		changeDone <- w.Code
+	}()
+	time.Sleep(keyDuration / 2)
+	loginDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := authCall(t, func(w http.ResponseWriter, r *http.Request) { ac.auth(w, r, false) }, `{"name":"alice","password":"old-password"}`, nil, "192.0.2.62:1000")
+		loginDone <- w
+	}()
+	if code := <-changeDone; code != 200 {
+		t.Fatalf("password change failed: %d", code)
+	}
+	loginW := <-loginDone
+	if loginW.Code == 200 || len(loginW.Result().Cookies()) != 0 {
+		t.Fatalf("old password login succeeded during password change: %d %s", loginW.Code, loginW.Body.String())
+	}
+	var sessions int
+	if e := app.db.QueryRow("SELECT count(*) FROM sessions WHERE name='alice' AND role='listener'").Scan(&sessions); e != nil || sessions != 0 {
+		t.Fatalf("session survived password change: %d %v", sessions, e)
+	}
+	loginCookie(t, ac, `{"name":"alice","password":"new-password"}`, "192.0.2.63:1000", 200)
+}
+
+func TestAdminCredentialMigrationRevokesLegacyAdminSessions(t *testing.T) {
+	app := setup(t)
+	app.db.SetMaxOpenConns(1)
+	if _, e := app.db.Exec(`CREATE TABLE listeners(name TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, hash BLOB NOT NULL);
+ CREATE TABLE sessions(token TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, expires INTEGER NOT NULL);
+ CREATE TABLE personal_playlists(owner TEXT NOT NULL,name TEXT NOT NULL,ids TEXT NOT NULL,PRIMARY KEY(owner,name));`); e != nil {
+		t.Fatal(e)
+	}
+	listenerSalt := make([]byte, 16)
+	if _, e := app.db.Exec("INSERT INTO listeners(name,salt,hash) VALUES('alice',?,?)", listenerSalt, key("listener-pass", listenerSalt)); e != nil {
+		t.Fatal(e)
+	}
+	expires := time.Now().Add(time.Hour).Unix()
+	adminToken := strings.Repeat("a", 64)
+	listenerToken := strings.Repeat("b", 64)
+	if _, e := app.db.Exec("INSERT INTO sessions(token,name,role,expires) VALUES(?,?,?,?)", hashToken(adminToken), "admin", "admin", expires); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := app.db.Exec("INSERT INTO sessions(token,name,role,expires) VALUES(?,?,?,?)", hashToken(listenerToken), "alice", "listener", expires); e != nil {
+		t.Fatal(e)
+	}
+	ac, e := newAccounts(app.db, "admin", "new-admin-password")
+	if e != nil {
+		t.Fatal(e)
+	}
+	adminReq := httptest.NewRequest("GET", "/api/me", nil)
+	adminReq.AddCookie(&http.Cookie{Name: "runeamp_session", Value: adminToken})
+	if id := ac.who(adminReq); id.Role != "guest" {
+		t.Fatal("legacy admin session survived admin_credential migration")
+	}
+	listenerReq := httptest.NewRequest("GET", "/api/me", nil)
+	listenerReq.AddCookie(&http.Cookie{Name: "runeamp_session", Value: listenerToken})
+	if id := ac.who(listenerReq); id.Role != "listener" {
+		t.Fatal("migration revoked listener session")
+	}
+	loginCookie(t, ac, `{"name":"admin","password":"new-admin-password"}`, "192.0.2.70:1000", 200)
+}
+
+func TestTrustedProxyClientRateLimit(t *testing.T) {
+	t.Setenv("RUNEAMP_TRUSTED_PROXIES", "127.0.0.1/32")
+	app := setup(t)
+	app.db.SetMaxOpenConns(1)
+	ac, e := newAccounts(app.db, "admin", "admin-secret")
+	if e != nil {
+		t.Fatal(e)
+	}
+	request := func(remote, xff string) *http.Request {
+		r := httptest.NewRequest("POST", "/api/login", nil)
+		r.RemoteAddr = remote
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		return r
+	}
+	proxy := "127.0.0.1:1234"
+	for i := 0; i < loginPeerLimit; i++ {
+		if !ac.allowLogin(request(proxy, "203.0.113.10"), fmt.Sprintf("a%d", i)) {
+			t.Fatal("client A limited early", i)
+		}
+	}
+	if ac.allowLogin(request(proxy, "203.0.113.10"), "a-more") {
+		t.Fatal("client A limit not enforced")
+	}
+	if !ac.allowLogin(request(proxy, "203.0.113.11"), "b0") {
+		t.Fatal("client B was blocked by another client behind the same proxy")
+	}
+	for i := 0; i < loginPeerLimit; i++ {
+		spoofed := fmt.Sprintf("198.51.100.%d, 203.0.113.12", i)
+		if !ac.allowLogin(request(proxy, spoofed), fmt.Sprintf("c%d", i)) {
+			t.Fatal("client C limited early with varying left XFF", i)
+		}
+	}
+	if ac.allowLogin(request(proxy, "198.51.100.99, 203.0.113.12"), "c-more") {
+		t.Fatal("spoofed left XFF entries bypassed client C limit")
+	}
+	if !ac.allowLogin(request(proxy, "203.0.113.13"), "d0") {
+		t.Fatal("client D blocked by spoofed left entries")
+	}
+	// Headers from an untrusted source must be ignored.
+	for i := 0; i < loginPeerLimit; i++ {
+		if !ac.allowLogin(request("192.0.2.80:4321", fmt.Sprintf("203.0.113.%d", 100+i)), fmt.Sprintf("u%d", i)) {
+			t.Fatal("untrusted peer limited early", i)
+		}
+	}
+	if ac.allowLogin(request("192.0.2.80:4321", "203.0.113.200"), "u-more") {
+		t.Fatal("untrusted X-Forwarded-For bypassed peer limit")
 	}
 }
