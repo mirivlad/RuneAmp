@@ -88,19 +88,39 @@ trixie на дату аудита нет (для части CVE исправле
 
 ## Проверка в CI
 
-В `.github/workflows/ci.yml` добавлен job `image-scan` (выполняется для PR и push):
+В `.github/workflows/ci.yml` образ собирается один раз, проверяется и только затем
+публикуется без повторной сборки:
 
-1. `docker build --pull -t runeamp:ci-scan .` — собирает именно итоговый образ;
-2. Trivy v0.77.0 (`aquasecurity/trivy-action@v0.36.0`): падение при любой
-   исправимой уязвимости любого уровня (`--ignore-unfixed --exit-code 1`, все
-   severity);
-3. Trivy v0.77.0: падение при неразобранной HIGH/CRITICAL без записи в
-   `.trivyignore.yaml` (`--severity HIGH,CRITICAL --ignorefile .trivyignore.yaml`).
+1. Job `image-scan` (выполняется для PR и push, права только `contents: read`):
+   - `docker/metadata-action@v5` формирует те же теги, что и раньше: `latest`
+     (только default branch), semver-версию (для тега `v*`) и `sha-*`;
+   - `docker/build-push-action@v6` собирает образ один раз с `push: false`,
+     `load: true`, `pull: true` в локальный Docker daemon (теги metadata плюс
+     локальный `runeamp:ci-scan`), кеш — `type=gha`;
+   - Trivy v0.77.0 (`aquasecurity/trivy-action@v0.36.0`) сканирует именно
+     `runeamp:ci-scan`: шаг 1 падает при любой исправимой уязвимости любого уровня
+     (`ignore-unfixed: true`, без ignore-файла, все severity), шаг 2 падает при
+     неразобранной HIGH/CRITICAL без записи в `.trivyignore.yaml`;
+   - на push (не на PR) после обоих сканов проверяется, что каждый публикуемый тег
+     указывает на тот же `image_id`, что и проверенный `runeamp:ci-scan`; только затем
+     образ экспортируется в `docker save` tar и загружается как artifact на 1 день.
+     На PR artifact не создаётся, входа в registry и публикации нет.
+2. Job `image` (только `github.event_name == 'push'`, `needs: [test, image-scan]`,
+   права `contents: read`, `packages: write`):
+   - скачивает artifact, загружает `docker load`, сверяет фактический `image_id` с
+     `image_id` проверенного образа из `image-scan`;
+   - выполняет `docker login` в GHCR и для каждого тега из metadata-вывода делает
+     `docker tag` + `docker push` уже проверенного образа (никакой сборки,
+     `build-push-action` с `push: true` в workflow отсутствует);
+   - при несовпадении ID, отсутствии artifact/тегов или ошибке любого предыдущего
+     шага публикация не выполняется. Обходного второго workflow/публикации нет.
 
-Job `image` (публикация в GHCR) теперь требует `needs: [test, image-scan]`, поэтому
-непубликующий PR проверяет и тесты, и итоговый образ, а push в `main`/тег не
-опубликует образ при красном скане. Публикация релизов GitHub workflow не выполняет;
-push рабочей ветки без PR не запускает workflow.
+Проверка текущего состояния registry (30.12.2026): `ghcr.io/mirivlad/runeamp:latest`,
+`0.16.6` и `sha-0872656` указывают на один digest
+`sha256:ed8aaa43457b5e4d53ae416b511fafa99c8de2b4431566ed17a8a27b86afaf94`
+(релиз 0.16.6, коммит `0872656`); `latest` соответствует релизу. PR #39 не
+публикует образ и не меняет `latest`/существующие теги. Публикация релизов GitHub
+workflow не выполняет; push рабочей ветки без PR workflow не запускает.
 
 ## Проверки и совместимость
 

@@ -87,10 +87,33 @@ jobs:
         run: PLAYWRIGHT_MODULE="$RUNNER_TEMP/runeamp-browser/node_modules/playwright" node web/tests/mobile-skins.cjs
   image-scan:
     runs-on: ubuntu-latest
+    outputs:
+      image_id: ${{ steps.publish-meta.outputs.image_id }}
+      tags: ${{ steps.publish-meta.outputs.tags }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build final image for vulnerability scan
-        run: docker build --pull -t runeamp:ci-scan .
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/mirivlad/runeamp
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha
+      - name: Build final image once
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          pull: true
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            runeamp:ci-scan
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=runeamp
+          cache-to: type=gha,scope=runeamp,mode=max,ignore-error=true
       - name: Fail on fixable vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -114,34 +137,100 @@ jobs:
           trivyignores: .trivyignore.yaml
           exit-code: '1'
           format: table
+      - name: Verify scanned image matches publication tags
+        id: publish-meta
+        if: github.event_name == 'push'
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect --format '{{.Id}}' runeamp:ci-scan)"
+          [ -n "$image_id" ] || { echo "Scanned image id is empty" >&2; exit 1; }
+          [ -n "$IMAGE_TAGS" ] || { echo "No tags generated for publication" >&2; exit 1; }
+          tags_csv=""
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            case "$tag" in
+              ghcr.io/mirivlad/runeamp:*) ;;
+              *) echo "Unexpected publication tag: $tag" >&2; exit 1 ;;
+            esac
+            tag_id="$(docker image inspect --format '{{.Id}}' "$tag")"
+            if [ "$tag_id" != "$image_id" ]; then
+              echo "Tag $tag points to $tag_id, expected scanned image $image_id" >&2
+              exit 1
+            fi
+            tags_csv="${tags_csv:+$tags_csv,}$tag"
+          done <<< "$IMAGE_TAGS"
+          [ -n "$tags_csv" ] || { echo "No publication tags" >&2; exit 1; }
+          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
+          echo "tags=$tags_csv" >> "$GITHUB_OUTPUT"
+          echo "Scanned image $image_id matches: $tags_csv"
+      - name: Export scanned image archive
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p ci-artifact
+          docker save --output ci-artifact/runeamp-image.tar runeamp:ci-scan
+      - name: Upload scanned image archive
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: runeamp-scanned-image
+          path: ci-artifact/runeamp-image.tar
+          if-no-files-found: error
+          retention-days: 1
   image:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push'
     needs: [test, image-scan]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - name: Download scanned image archive
+        uses: actions/download-artifact@v4
+        with:
+          name: runeamp-scanned-image
+          path: ci-artifact-download
+      - name: Verify and load scanned image archive
+        env:
+          EXPECTED_IMAGE_ID: ${{ needs.image-scan.outputs.image_id }}
+        run: |
+          set -euo pipefail
+          [ -n "$EXPECTED_IMAGE_ID" ] || { echo "Missing scanned image id" >&2; exit 1; }
+          archive="$(find ci-artifact-download -type f -name runeamp-image.tar -print -quit)"
+          [ -n "$archive" ] || { echo "Missing scanned image archive" >&2; exit 1; }
+          docker load --input "$archive"
+          loaded_id="$(docker image inspect --format '{{.Id}}' runeamp:ci-scan)"
+          if [ "$loaded_id" != "$EXPECTED_IMAGE_ID" ]; then
+            echo "Loaded image $loaded_id does not match scanned image $EXPECTED_IMAGE_ID" >&2
+            exit 1
+          fi
+          echo "Loaded scanned image $loaded_id"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ghcr.io/mirivlad/runeamp
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=sha
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=runeamp
-          cache-to: type=gha,scope=runeamp,mode=max,ignore-error=true
+      - name: Push exact scanned image tags
+        env:
+          EXPECTED_IMAGE_ID: ${{ needs.image-scan.outputs.image_id }}
+          TAGS_CSV: ${{ needs.image-scan.outputs.tags }}
+        run: |
+          set -euo pipefail
+          [ -n "$EXPECTED_IMAGE_ID" ] || { echo "Missing scanned image id" >&2; exit 1; }
+          [ -n "$TAGS_CSV" ] || { echo "No tags to push" >&2; exit 1; }
+          loaded_id="$(docker image inspect --format '{{.Id}}' runeamp:ci-scan)"
+          if [ "$loaded_id" != "$EXPECTED_IMAGE_ID" ]; then
+            echo "Image id changed before push: $loaded_id != $EXPECTED_IMAGE_ID" >&2
+            exit 1
+          fi
+          IFS=',' read -r -a tags <<< "$TAGS_CSV"
+          for tag in "${tags[@]}"; do
+            [ -n "$tag" ] || continue
+            case "$tag" in
+              ghcr.io/mirivlad/runeamp:*) ;;
+              *) echo "Unexpected publication tag: $tag" >&2; exit 1 ;;
+            esac
+            docker tag runeamp:ci-scan "$tag"
+            docker push "$tag"
+          done
