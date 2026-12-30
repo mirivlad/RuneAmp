@@ -97,8 +97,9 @@ jobs:
         id: meta
         with:
           images: ghcr.io/mirivlad/runeamp
+          flavor: |
+            latest=auto
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha
       - name: Build final image once
@@ -147,7 +148,21 @@ jobs:
           image_id="$(docker image inspect --format '{{.Id}}' runeamp:ci-scan)"
           [ -n "$image_id" ] || { echo "Scanned image id is empty" >&2; exit 1; }
           [ -n "$IMAGE_TAGS" ] || { echo "No tags generated for publication" >&2; exit 1; }
+          latest_tag="ghcr.io/mirivlad/runeamp:latest"
           tags_csv=""
+          has_latest=0
+          has_sha=0
+          has_version=0
+          expected_version=""
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            case "$GITHUB_REF" in
+              refs/tags/v*) expected_version="${GITHUB_REF#refs/tags/v}" ;;
+              *) echo "Unsupported release tag: $GITHUB_REF" >&2; exit 1 ;;
+            esac
+          elif [ "${GITHUB_REF_TYPE:-}" != "branch" ]; then
+            echo "Unsupported ref type: ${GITHUB_REF_TYPE:-}" >&2
+            exit 1
+          fi
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
             case "$tag" in
@@ -159,9 +174,34 @@ jobs:
               echo "Tag $tag points to $tag_id, expected scanned image $image_id" >&2
               exit 1
             fi
+            if [ "$tag" = "$latest_tag" ]; then
+              has_latest=1
+            elif [ -n "$expected_version" ] && [ "$tag" = "ghcr.io/mirivlad/runeamp:$expected_version" ]; then
+              has_version=1
+            elif [[ "$tag" == ghcr.io/mirivlad/runeamp:sha-* ]]; then
+              has_sha=1
+            else
+              echo "Unexpected publication tag for $GITHUB_REF: $tag" >&2
+              exit 1
+            fi
             tags_csv="${tags_csv:+$tags_csv,}$tag"
           done <<< "$IMAGE_TAGS"
           [ -n "$tags_csv" ] || { echo "No publication tags" >&2; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+            if [ "$has_latest" -ne 0 ]; then
+              echo "latest must not be published on branch pushes" >&2
+              exit 1
+            fi
+            if [ "$has_sha" -ne 1 ] || [ "$has_version" -ne 0 ]; then
+              echo "Branch push must publish only sha tags" >&2
+              exit 1
+            fi
+          else
+            if [ "$has_latest" -ne 1 ] || [ "$has_version" -ne 1 ] || [ "$has_sha" -ne 1 ]; then
+              echo "Release tag must publish latest, version and sha tags" >&2
+              exit 1
+            fi
+          fi
           echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
           echo "tags=$tags_csv" >> "$GITHUB_OUTPUT"
           echo "Scanned image $image_id matches: $tags_csv"
@@ -181,6 +221,9 @@ jobs:
   image:
     if: github.event_name == 'push'
     needs: [test, image-scan]
+    concurrency:
+      group: runeamp-ghcr-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -224,13 +267,30 @@ jobs:
             echo "Image id changed before push: $loaded_id != $EXPECTED_IMAGE_ID" >&2
             exit 1
           fi
+          latest_tag="ghcr.io/mirivlad/runeamp:latest"
           IFS=',' read -r -a tags <<< "$TAGS_CSV"
+          has_latest=0
           for tag in "${tags[@]}"; do
             [ -n "$tag" ] || continue
             case "$tag" in
               ghcr.io/mirivlad/runeamp:*) ;;
               *) echo "Unexpected publication tag: $tag" >&2; exit 1 ;;
             esac
+            if [ "$tag" = "$latest_tag" ]; then
+              has_latest=1
+            fi
+          done
+          if [ "${GITHUB_REF_TYPE:-}" = "branch" ] && [ "$has_latest" -ne 0 ]; then
+            echo "latest must not be pushed from a branch" >&2
+            exit 1
+          fi
+          for tag in "${tags[@]}"; do
+            [ -n "$tag" ] || continue
+            [ "$tag" = "$latest_tag" ] && continue
             docker tag runeamp:ci-scan "$tag"
             docker push "$tag"
           done
+          if [ "$has_latest" -eq 1 ]; then
+            docker tag runeamp:ci-scan "$latest_tag"
+            docker push "$latest_tag"
+          fi

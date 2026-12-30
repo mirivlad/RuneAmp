@@ -92,8 +92,9 @@ trixie на дату аудита нет (для части CVE исправле
 публикуется без повторной сборки:
 
 1. Job `image-scan` (выполняется для PR и push, права только `contents: read`):
-   - `docker/metadata-action@v5` формирует те же теги, что и раньше: `latest`
-     (только default branch), semver-версию (для тега `v*`) и `sha-*`;
+   - `docker/metadata-action@v5` с `flavor: latest=auto` формирует: на обычном
+     push в `main` — только `sha-*`; на push тега `v*` — semver-версию (например
+     `0.16.7`), `latest` и `sha-*`. Обычный push `main` не обновляет `latest`;
    - `docker/build-push-action@v6` собирает образ один раз с `push: false`,
      `load: true`, `pull: true` в локальный Docker daemon (теги metadata плюс
      локальный `runeamp:ci-scan`), кеш — `type=gha`;
@@ -102,25 +103,33 @@ trixie на дату аудита нет (для части CVE исправле
      (`ignore-unfixed: true`, без ignore-файла, все severity), шаг 2 падает при
      неразобранной HIGH/CRITICAL без записи в `.trivyignore.yaml`;
    - на push (не на PR) после обоих сканов проверяется, что каждый публикуемый тег
-     указывает на тот же `image_id`, что и проверенный `runeamp:ci-scan`; только затем
-     образ экспортируется в `docker save` tar и загружается как artifact на 1 день.
-     На PR artifact не создаётся, входа в registry и публикации нет.
+     указывает на тот же `image_id`, что и проверенный `runeamp:ci-scan`; отдельно
+     проверяются инварианты: `main` публикует только `sha-*` без `latest`, а тег
+     `v*` — `latest`, соответствующую semver-версию и `sha-*`. Только затем образ
+     экспортируется в `docker save` tar и загружается как artifact на 1 день. На PR
+     artifact не создаётся, входа в registry и публикации нет.
 2. Job `image` (только `github.event_name == 'push'`, `needs: [test, image-scan]`,
-   права `contents: read`, `packages: write`):
+   права `contents: read`, `packages: write`, `concurrency: runeamp-ghcr-publish` с
+   `cancel-in-progress: false` — одновременные публикации сериализуются, гонка
+   обновления тегов исключена):
    - скачивает artifact, загружает `docker load`, сверяет фактический `image_id` с
      `image_id` проверенного образа из `image-scan`;
    - выполняет `docker login` в GHCR и для каждого тега из metadata-вывода делает
      `docker tag` + `docker push` уже проверенного образа (никакой сборки,
-     `build-push-action` с `push: true` в workflow отсутствует);
-   - при несовпадении ID, отсутствии artifact/тегов или ошибке любого предыдущего
-     шага публикация не выполняется. Обходного второго workflow/публикации нет.
+     `build-push-action` с `push: true` в workflow отсутствует); `latest` при
+     наличии пушится последним, после semver-тега и `sha-*`, и только для `v*`-тега;
+   - при несовпадении ID, отсутствии artifact/тегов, попытке публикации `latest`
+     из branch-push или ошибке любого предыдущего шага публикация не выполняется.
+     Обходного второго workflow/публикации нет.
 
-Проверка текущего состояния registry (30.12.2026): `ghcr.io/mirivlad/runeamp:latest`,
-`0.16.6` и `sha-0872656` указывают на один digest
+На момент аудита 30.12.2026 (до выпуска 0.16.7) `ghcr.io/mirivlad/runeamp:latest`,
+`0.16.6` и `sha-0872656` указывали на один digest
 `sha256:ed8aaa43457b5e4d53ae416b511fafa99c8de2b4431566ed17a8a27b86afaf94`
-(релиз 0.16.6, коммит `0872656`); `latest` соответствует релизу. PR #39 не
-публикует образ и не меняет `latest`/существующие теги. Публикация релизов GitHub
-workflow не выполняет; push рабочей ветки без PR workflow не запускает.
+(релиз 0.16.6, коммит `0872656`). После каждого релиза проверяется, что digest
+`latest` совпадает с digest последнего semver-тега: оба тега пушатся из одного
+проверенного `image_id` в tag-workflow, а обычный push `main` `latest` не трогает.
+PR #39 не публикует образ и не меняет `latest`/существующие теги. Публикация
+GitHub Release workflow не выполняет; push рабочей ветки без PR workflow не запускает.
 
 ## Проверки и совместимость
 
