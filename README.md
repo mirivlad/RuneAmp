@@ -6,7 +6,7 @@
 Go, SQLite, TypeScript, Web Audio, WebAssembly.
 GPL-3.0. Один контейнер, без внешней БД.
 
-**Текущая версия: 0.16.6.** [Релизы](https://github.com/mirivlad/RuneAmp/releases) · [История изменений](CHANGELOG.md) · [Темы сервиса](SERVICE-THEMES.md).
+**Текущая версия: 0.16.7.** [Релизы](https://github.com/mirivlad/RuneAmp/releases) · [История изменений](CHANGELOG.md) · [Темы сервиса](SERVICE-THEMES.md).
 
 RuneAmp объединяет современную музыкальную библиотеку, классический проигрыватель в стиле Winamp и браузерные декодеры ретромузыки. Подходит для больших коллекций обычного аудио, чиптюна и трекерной музыки. Не требует установки клиента.
 
@@ -122,6 +122,7 @@ RuneAmp объединяет современную музыкальную би�
 - RUNEAMP_LEGACY_ENCODING — необязательная кодировка старых метаданных: cp1251 или cp866.
 
 Образ ghcr.io/mirivlad/runeamp:latest публикуется CI после успешной сборки main.
+Итоговый образ автоматически сканируется Trivy в CI; результаты аудита, проверка CVE и обоснованные исключения для неисправимых находок описаны в [docs/DOCKER-SECURITY.md](docs/DOCKER-SECURITY.md).
 Если пакет закрыт, авторизуйтесь в GHCR или соберите образ из исходников:
 
     docker compose -f compose.yaml -f compose.build.yaml up -d --build
